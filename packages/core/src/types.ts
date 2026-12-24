@@ -1,4 +1,4 @@
-import type { BranchKey, ClassId, FactionId, RouteId } from '@crown/data';
+import type { BranchKey, ClassId, FactionId, RouteId, StarLevel } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
 
@@ -17,8 +17,10 @@ export interface Obstacle {
 }
 
 export interface DeploymentSlot {
-  slotIndex: number;
+  slotIndex: number; // 0..11 (4x3 grid)
   playerIndex: number;
+  row: number; // 0 = front, 2 = back
+  col: number; // 0..3
   x: number;
   z: number;
 }
@@ -42,42 +44,63 @@ export interface ArenaMap {
   obstacles: Obstacle[];
 }
 
-export interface SquadInstance {
+export interface HeroInstance {
   uid: string;
   defId: string;
-  slotIndex: number | null; // 0..5 on field, null if on bench
-  benchIndex: number | null; // 0..1 on bench, null if on field
+  star: StarLevel;
+  slotIndex: number | null; // 0..11 on field, null if on bench
+  benchIndex: number | null; // 0..6 on bench, null if on field
   route: RouteId;
-  branch: BranchKey | null;
-  mastery: boolean;
-  artifactId: string | null;
+  tier2Branch: BranchKey | null; // unlocked at 2★
+  tier3Branch: BranchKey | null; // unlocked at 3★
+  artifactId: string | null; // equipped Hero Item
   investedGold: number;
   purchasedThisRound: boolean;
 }
 
-export interface GhostSquadSnapshot {
+export interface GhostHeroSnapshot {
   uid: string;
   defId: string;
+  star: StarLevel;
   slotIndex: number;
   route: RouteId;
-  branch: BranchKey | null;
-  mastery: boolean;
+  tier2Branch: BranchKey | null;
+  tier3Branch: BranchKey | null;
   artifactId: string | null;
+}
+
+export interface PendingDraft {
+  kind: 'doctrine' | 'item';
+  options: string[];
 }
 
 export interface ActiveSynergyInfo {
   id: FactionId | ClassId;
   kind: 'faction' | 'class';
   count: number;
-  activeTierCount: number | null; // null if inactive, else 2 or 4
+  activeTierCount: number | null;
+  nextTierCount: number;
   description: string;
 }
 
+export interface FactionSynergyBonus {
+  armor: number;
+  healMult: number;
+  regenPct: number;
+  damageMult: number;
+  atkSpeedMult: number;
+  lifesteal: number;
+  hpMult: number;
+  skeletonOnDeathChance: number;
+}
+
 export interface ComputedPlayerSynergies {
+  uniqueHeroCount: number;
   factionCounts: Record<FactionId, number>;
   classCounts: Record<ClassId, number>;
   activeList: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  factionBonuses: Record<FactionId, FactionSynergyBonus>;
   allArmor: number;
   allHealMult: number;
   allRegenPct: number;
@@ -85,8 +108,7 @@ export interface ComputedPlayerSynergies {
   allAtkSpeedMult: number;
   allLifesteal: number;
   allHpMult: number;
-  skeletonOnCommanderDeath: number;
-  skeletonOnSoldierDeathChance: number;
+  skeletonOnDeathChance: number;
   tankHpMult: number;
   tankArmor: number;
   tankReflect: number;
@@ -98,8 +120,12 @@ export interface ComputedPlayerSynergies {
   cooldownReduction: number;
   extraSpellCharges: number;
   assassinMoveSpeedMult: number;
-  assassinCommanderBonus: number;
+  assassinHeroBonus: number;
   assassinSiegeBonus: number;
+  summonerHpMult: number;
+  summonerDmgMult: number;
+  siegeBonus: number;
+  siegeAoeBonus: number;
 }
 
 export interface PlayerState {
@@ -118,31 +144,37 @@ export interface PlayerState {
   loseStreak: number;
   ready: boolean;
   shop: (string | null)[];
-  squads: SquadInstance[];
-  globalRelics: string[];
-  artifactInventory: string[]; // unequipped commander artifacts
-  pendingDraft: string[] | null;
+  heroes: HeroInstance[];
+  doctrines: string[];
+  itemInventory: string[];
+  pendingDraft: PendingDraft | null;
   freeRepositionsLeft: number;
+  freeRerollsLeft: number;
+  lastMergedUid: string | null;
+  mergeSeq: number;
   lastRoundGoldEarned: number;
   lastRoundObeliskGold: number;
   lastRoundDamageTaken: number;
-  lastRoundDeployment: GhostSquadSnapshot[];
+  lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }
 
-export type UnitRole = 'soldier' | 'commander' | 'summon';
+export type UnitRole = 'hero' | 'summon';
 
 export interface UnitEntity {
   id: string;
   playerId: string;
   playerIndex: number;
-  squadUid: string;
-  squadDefId: string;
-  branch: BranchKey | null;
-  mastery: boolean;
+  heroUid: string;
+  heroDefId: string;
+  star: StarLevel;
+  tier2Branch: BranchKey | null;
+  tier3Branch: BranchKey | null;
   artifactId: string | null;
   faction: FactionId;
-  classId: ClassId;
+  effectiveFactions: FactionId[];
+  primaryClass: ClassId;
+  classes: ClassId[];
   role: UnitRole;
   summonKind?: 'imp' | 'skeleton';
   route: RouteId;
@@ -161,11 +193,15 @@ export interface UnitEntity {
   atkCooldown: number;
   atkTimer: number;
   aoeRadius: number;
+  cleaveRatio: number;
   lifesteal: number;
   reflect: number;
   siegeBonus: number;
-  commanderBonus: number;
-  prioritizeCommander: boolean;
+  heroBonus: number;
+  prioritizeBackline: boolean;
+  doubleStrikeChance: number;
+  reviveAllyOnce: boolean;
+  revivedUsed: boolean;
   healAmount: number;
   healRadius: number;
   healCooldown: number;
@@ -182,7 +218,6 @@ export interface UnitEntity {
   deathExplodeRatio: number;
   deathExplodeRadius: number;
   towerDmgTakenMult: number;
-  // Commander aura & summon stats
   auraRadius: number;
   auraArmor: number;
   auraDamageMult: number;
@@ -190,7 +225,6 @@ export interface UnitEntity {
   auraMoveSpeedMult: number;
   auraLifesteal: number;
   auraAoeRadiusMult: number;
-  auraCommanderBonus: number;
   auraHealPerSec: number;
   auraEnemyBurnDps: number;
   auraEnemySlow: number;
@@ -202,7 +236,6 @@ export interface UnitEntity {
   summonKindSpawn?: 'imp' | 'skeleton';
   summonHp: number;
   summonDamage: number;
-  // Status effects (ticking timers)
   stunTimer: number;
   poisonTimer: number;
   poisonDotDps: number;
@@ -212,21 +245,17 @@ export interface UnitEntity {
   antiHealAmount: number;
   armorBuffTimer: number;
   armorBuffAmount: number;
-  // Live state
   alive: boolean;
-  commanderAlive: boolean;
   attackSeq: number;
   rallyTarget: Vec2 | null;
   rallyTimer: number;
   targetId: string | null;
-  // Frame-computed aura bonuses
   frameArmorBonus: number;
   frameDmgMult: number;
   frameAtkSpeedMult: number;
   frameMoveSpeedMult: number;
   frameLifestealBonus: number;
   frameAoeMult: number;
-  frameCommanderBonus: number;
   frameHpMultBonus: number;
   frameAntiHeal: number;
   frameSlow: number;
@@ -269,7 +298,7 @@ export interface ObeliskState {
   captureRadius: number;
   ownerPlayerId: string | null;
   capturingPlayerId: string | null;
-  progress: number; // 0..1
+  progress: number;
   contested: boolean;
   strikeTimer: number;
   goldEarnedThisRound: Record<string, number>;
@@ -280,7 +309,7 @@ export interface ProjectileEntity {
   playerId: string;
   playerIndex: number;
   sourceUnitId: string;
-  kind: 'arrow' | 'bolt' | 'fireball' | 'bomb' | 'light' | 'tower';
+  kind: 'arrow' | 'bolt' | 'fireball' | 'bomb' | 'light' | 'boulder' | 'tower';
   x: number;
   z: number;
   startX: number;
@@ -300,11 +329,12 @@ export interface ProjectileEntity {
   poisonDuration: number;
   slowFactor: number;
   antiHeal: number;
+  stunDuration: number;
   fireZoneDps: number;
   fireZoneRadius: number;
   fireZoneDuration: number;
   siegeBonus: number;
-  commanderBonus: number;
+  heroBonus: number;
   lifesteal: number;
   fromTower: boolean;
 }
@@ -330,7 +360,8 @@ export type VfxEventType =
   | 'obelisk_lightning'
   | 'horn'
   | 'spell_cast'
-  | 'commander_died'
+  | 'hero_died'
+  | 'revive'
   | 'explosion'
   | 'summon'
   | 'castle_hit'
@@ -356,9 +387,10 @@ export interface VfxEvent {
   isCrit?: boolean;
 }
 
-export interface SquadDamageStat {
-  squadUid: string;
+export interface HeroDamageStat {
+  heroUid: string;
   defId: string;
+  star: StarLevel;
   playerId: string;
   playerIndex: number;
   damage: number;
@@ -386,7 +418,7 @@ export interface BattleState {
   projectiles: ProjectileEntity[];
   zones: ZoneEffect[];
   controls: Record<string, BattlePlayerControls>;
-  damageBySquad: Record<string, SquadDamageStat>;
+  damageByHero: Record<string, HeroDamageStat>;
   vfxQueue: VfxEvent[];
   finished: boolean;
   winnerSurvivorId: string | null;
@@ -396,7 +428,7 @@ export interface RoundSummary {
   round: number;
   survivorPlayerId: string | null;
   obeliskOwnerId: string | null;
-  damageStats: SquadDamageStat[];
+  damageStats: HeroDamageStat[];
   playerDeltas: Array<{
     playerId: string;
     name: string;
@@ -438,10 +470,10 @@ export interface PublicEnemyView {
   fortificationsLevel: number;
   guildLevel: number;
   ready: boolean;
-  squadCountOnField: number;
-  globalRelics: string[];
+  heroCountOnField: number;
+  doctrines: string[];
   synergies: ActiveSynergyInfo[];
-  lastRoundDeployment: GhostSquadSnapshot[];
+  lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }
 
@@ -464,10 +496,11 @@ export interface CompactUnitFrame {
   id: string;
   playerId: string;
   playerIndex: number;
-  squadUid: string;
-  squadDefId: string;
-  branch: BranchKey | null;
-  mastery: boolean;
+  heroUid: string;
+  heroDefId: string;
+  star: StarLevel;
+  tier2Branch: BranchKey | null;
+  tier3Branch: BranchKey | null;
   artifactId: string | null;
   faction: FactionId;
   classId: ClassId;
@@ -479,7 +512,6 @@ export interface CompactUnitFrame {
   hp: number;
   maxHp: number;
   alive: boolean;
-  commanderAlive: boolean;
   auraRadius: number;
   stunned: boolean;
   attackSeq: number;
@@ -536,26 +568,25 @@ export interface BattleFrame {
     color: string;
     alpha: number;
   }>;
-  damageStats: SquadDamageStat[];
+  damageStats: HeroDamageStat[];
   controls: Record<string, BattlePlayerControls>;
   events: VfxEvent[];
 }
 
 export type PlanningCommand =
   | { type: 'reroll_shop' }
-  | { type: 'buy_squad'; shopIndex: number }
-  | { type: 'sell_squad'; squadUid: string }
-  | { type: 'place_squad'; squadUid: string; slotIndex: number }
-  | { type: 'move_to_bench'; squadUid: string }
-  | { type: 'set_route'; squadUid: string; route: RouteId }
-  | { type: 'choose_branch'; squadUid: string; branch: BranchKey }
-  | { type: 'upgrade_mastery'; squadUid: string }
+  | { type: 'buy_hero'; shopIndex: number }
+  | { type: 'sell_hero'; heroUid: string }
+  | { type: 'place_hero'; heroUid: string; slotIndex: number }
+  | { type: 'move_to_bench'; heroUid: string }
+  | { type: 'set_route'; heroUid: string; route: RouteId }
+  | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
   | { type: 'upgrade_town_hall' }
   | { type: 'upgrade_fortifications' }
   | { type: 'upgrade_guild' }
   | { type: 'pick_draft_artifact'; artifactId: string }
-  | { type: 'equip_artifact'; squadUid: string; artifactId: string }
-  | { type: 'unequip_artifact'; squadUid: string }
+  | { type: 'equip_item'; heroUid: string; artifactId: string }
+  | { type: 'unequip_item'; heroUid: string }
   | { type: 'set_ready'; ready: boolean };
 
 export type BattleCommand =

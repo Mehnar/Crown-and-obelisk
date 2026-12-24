@@ -1,47 +1,54 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, SQUAD_MAP } from '@crown/data';
+import { BALANCE, HERO_MAP } from '@crown/data';
 import { MatchEngine } from '../match.js';
 
-describe('Economy, Shop & Reposition Budget', () => {
-  it('depletes shared pool on buy and returns squad + 75% refund + unequipped artifact on sell', () => {
+describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
+  it('auto-merges 3 identical 1★ heroes into 2★, preserves item, and returns 3 copies on sell', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'One', isBot: false },
         { id: 'p2', name: 'Two', isBot: false },
-        { id: 'p3', name: 'Three', isBot: false },
       ],
       12345,
     );
-
     const p1 = engine.getPlayer('p1')!;
-    const targetDefId = p1.shop[0]!;
-    const def = SQUAD_MAP[targetDefId];
-    const poolBeforeBuy = engine.state.pool[targetDefId];
+    p1.gold = 30;
+    p1.shop = ['light_paladin', 'light_paladin', 'light_paladin', null, null];
+    const poolBefore = engine.state.pool.light_paladin;
 
-    const buyRes = engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 0 });
-    expect(buyRes.ok).toBe(true);
-    expect(p1.squads.length).toBe(1);
-    expect(p1.gold).toBe(BALANCE.startingGold - def.cost);
-    expect(p1.shop[0]).toBeNull();
-    // Pool was already decremented during roll; buying does not double-decrement
-    expect(engine.state.pool[targetDefId]).toBe(poolBeforeBuy);
+    // Buy 1st & 2nd
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 }).ok).toBe(true);
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 1 }).ok).toBe(true);
+    expect(p1.heroes.length).toBe(2);
+    expect(p1.heroes.every((h) => h.star === 1)).toBe(true);
 
-    // Give squad an artifact & branch so we verify refund and artifact return
-    const sq = p1.squads[0];
-    p1.artifactInventory.push('vampire_chalice');
-    expect(engine.applyPlanningCommand('p1', { type: 'equip_artifact', squadUid: sq.uid, artifactId: 'vampire_chalice' }).ok).toBe(true);
-    expect(sq.artifactId).toBe('vampire_chalice');
+    // Equip item on 1st paladin before merge
+    p1.itemInventory.push('vampire_chalice');
+    const firstUid = p1.heroes[0].uid;
+    expect(engine.applyPlanningCommand('p1', { type: 'equip_item', heroUid: firstUid, artifactId: 'vampire_chalice' }).ok).toBe(true);
 
+    // Buy 3rd -> instant 3-in-1 merge into 2★!
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 2 }).ok).toBe(true);
+    expect(p1.heroes.length).toBe(1);
+    expect(p1.heroes[0].star).toBe(2);
+    expect(p1.heroes[0].artifactId).toBe('vampire_chalice');
+    expect(p1.heroes[0].investedGold).toBe(HERO_MAP.light_paladin.cost * 3);
+
+    // Free 2★ evolution choice!
+    expect(engine.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: p1.heroes[0].uid, star: 2, branch: 'branchB' }).ok).toBe(true);
+    // 3★ evolution locked until 3★
+    expect(engine.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: p1.heroes[0].uid, star: 3, branch: 'branchA' }).ok).toBe(false);
+
+    // Selling 2★ returns 3 copies to shared pool + item back to inventory
     const goldBeforeSell = p1.gold;
-    const sellRes = engine.applyPlanningCommand('p1', { type: 'sell_squad', squadUid: sq.uid });
-    expect(sellRes.ok).toBe(true);
-    expect(p1.squads.length).toBe(0);
-    expect(p1.gold).toBe(goldBeforeSell + Math.floor(sq.investedGold * BALANCE.sellRefundRatio));
-    expect(p1.artifactInventory).toContain('vampire_chalice');
-    expect(engine.state.pool[targetDefId]).toBe(poolBeforeBuy + 1);
+    expect(engine.applyPlanningCommand('p1', { type: 'sell_hero', heroUid: p1.heroes[0].uid }).ok).toBe(true);
+    expect(p1.heroes.length).toBe(0);
+    expect(p1.itemInventory).toContain('vampire_chalice');
+    expect(engine.state.pool.light_paladin).toBe(poolBefore + 3);
+    expect(p1.gold).toBe(goldBeforeSell + Math.max(1, Math.floor(3 * BALANCE.sellRefundRatio)));
   });
 
-  it('enforces Town Hall field slot limits and uses 2 bench slots before blocking', () => {
+  it('cascades 9 copies into a 3★ hero and allows merge-buy when bench is full', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'One', isBot: false },
@@ -51,34 +58,45 @@ describe('Economy, Shop & Reposition Budget', () => {
     );
     const p1 = engine.getPlayer('p1')!;
     p1.gold = 50;
-    // Force deterministic tier 1 shop
-    p1.shop = ['light_paladin', 'light_archer', 'dark_orc', 'undead_golem'];
 
-    // Town Hall Lv1 -> 2 field slots
-    expect(engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 0 }).ok).toBe(true);
-    expect(engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 1 }).ok).toBe(true);
-    expect(p1.squads.filter((s) => s.slotIndex !== null).length).toBe(2);
+    // Fill 3 field + 7 bench slots; include 2 light_archer copies on bench
+    p1.shop = ['light_paladin', 'dark_orc', 'undead_golem', 'light_archer', 'light_archer'];
+    for (let i = 0; i < 5; i++) engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
+    p1.shop = ['light_cleric', 'dark_bomber', 'undead_crossbow', 'dark_imp_master', 'undead_necro'];
+    for (let i = 0; i < 5; i++) engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
 
-    // Next 2 go to bench
-    expect(engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 2 }).ok).toBe(true);
-    expect(engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 3 }).ok).toBe(true);
-    expect(p1.squads.filter((s) => s.benchIndex !== null).length).toBe(2);
+    expect(p1.heroes.filter((h) => h.slotIndex !== null).length).toBe(3);
+    expect(p1.heroes.filter((h) => h.benchIndex !== null).length).toBe(7);
 
-    // Cannot place bench squad into empty field slot at TH Lv1
-    const benchSq = p1.squads.find((s) => s.benchIndex !== null)!;
-    const placeRes = engine.applyPlanningCommand('p1', {
-      type: 'place_squad',
-      squadUid: benchSq.uid,
-      slotIndex: 5,
-    });
-    expect(placeRes.ok).toBe(false);
+    // Buying a random non-merging unit should be blocked when bench is full
+    p1.shop = ['light_catapult', 'light_archer', null, null, null];
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 }).ok).toBe(false);
+    // Buying 3rd light_archer SUCCEEDS because it merges immediately!
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 1 }).ok).toBe(true);
+    expect(p1.heroes.some((h) => h.defId === 'light_archer' && h.star === 2)).toBe(true);
 
-    // Upgrade Town Hall -> Lv2 (3 slots)
-    expect(engine.applyPlanningCommand('p1', { type: 'upgrade_town_hall' }).ok).toBe(true);
-    expect(engine.applyPlanningCommand('p1', { type: 'place_squad', squadUid: benchSq.uid, slotIndex: 5 }).ok).toBe(true);
+    // Test 9-copy full cascade into 3★
+    const e2 = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+      ],
+      43,
+    );
+    const u1 = e2.getPlayer('p1')!;
+    u1.gold = 50;
+    u1.shop = ['dark_orc', 'dark_orc', 'dark_orc', 'dark_orc', 'dark_orc'];
+    for (let i = 0; i < 5; i++) e2.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
+    u1.shop = ['dark_orc', 'dark_orc', 'dark_orc', 'dark_orc', null];
+    for (let i = 0; i < 4; i++) e2.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
+
+    expect(u1.heroes.length).toBe(1);
+    expect(u1.heroes[0].star).toBe(3);
+    expect(e2.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: u1.heroes[0].uid, star: 2, branch: 'branchA' }).ok).toBe(true);
+    expect(e2.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: u1.heroes[0].uid, star: 3, branch: 'branchB' }).ok).toBe(true);
   });
 
-  it('tracks free reposition budget for old squads and charges extra 1g', () => {
+  it('tracks free reroll doctrine and reposition budget', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'One', isBot: false },
@@ -87,22 +105,27 @@ describe('Economy, Shop & Reposition Budget', () => {
       99,
     );
     const p1 = engine.getPlayer('p1')!;
-    p1.shop = ['light_paladin', 'light_archer', null, null];
-    engine.applyPlanningCommand('p1', { type: 'buy_squad', shopIndex: 0 });
-    const sq = p1.squads[0];
-    // Simulate squad carried over from previous round
-    sq.purchasedThisRound = false;
-    const startGold = p1.gold;
+    p1.pendingDraft = { kind: 'doctrine', options: ['free_reroll_doctrine'] };
+    expect(engine.applyPlanningCommand('p1', { type: 'pick_draft_artifact', artifactId: 'free_reroll_doctrine' }).ok).toBe(true);
+    expect(p1.freeRerollsLeft).toBe(1);
 
-    expect(p1.freeRepositionsLeft).toBe(2);
-    expect(engine.applyPlanningCommand('p1', { type: 'place_squad', squadUid: sq.uid, slotIndex: 4 }).ok).toBe(true);
-    expect(p1.freeRepositionsLeft).toBe(1);
-    expect(engine.applyPlanningCommand('p1', { type: 'set_route', squadUid: sq.uid, route: 'left' }).ok).toBe(true);
+    const g0 = p1.gold;
+    expect(engine.applyPlanningCommand('p1', { type: 'reroll_shop' }).ok).toBe(true);
+    expect(p1.gold).toBe(g0); // free reroll consumed!
+    expect(engine.applyPlanningCommand('p1', { type: 'reroll_shop' }).ok).toBe(true);
+    expect(p1.gold).toBe(g0 - BALANCE.rerollCost);
+
+    // Reposition budget on carried-over hero
+    p1.shop = ['light_paladin', null, null, null, null];
+    engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 });
+    const h = p1.heroes[0];
+    h.purchasedThisRound = false;
+    const g1 = p1.gold;
+    expect(engine.applyPlanningCommand('p1', { type: 'place_hero', heroUid: h.uid, slotIndex: 9 }).ok).toBe(true);
+    expect(engine.applyPlanningCommand('p1', { type: 'set_route', heroUid: h.uid, route: 'left' }).ok).toBe(true);
     expect(p1.freeRepositionsLeft).toBe(0);
-    expect(p1.gold).toBe(startGold);
-
-    // 3rd change costs 1 gold
-    expect(engine.applyPlanningCommand('p1', { type: 'set_route', squadUid: sq.uid, route: 'right' }).ok).toBe(true);
-    expect(p1.gold).toBe(startGold - BALANCE.extraRepositionCost);
+    expect(p1.gold).toBe(g1);
+    expect(engine.applyPlanningCommand('p1', { type: 'set_route', heroUid: h.uid, route: 'right' }).ok).toBe(true);
+    expect(p1.gold).toBe(g1 - BALANCE.extraRepositionCost);
   });
 });

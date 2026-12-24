@@ -118,7 +118,7 @@ export class EffectsManager {
           getSharedBasicMat(p.color),
         );
         if (!isElongated) {
-          const s = p.kind === 'bomb' || p.kind === 'fireball' ? 1.15 : p.kind === 'tower' ? 0.95 : 0.65;
+          const s = p.kind === 'boulder' ? 1.4 : p.kind === 'bomb' || p.kind === 'fireball' ? 1.15 : p.kind === 'tower' ? 0.95 : 0.65;
           mesh.scale.setScalar(s);
         }
         this.group.add(mesh);
@@ -126,7 +126,7 @@ export class EffectsManager {
       }
 
       // Parabolic arc height based on flight progress
-      const arcPeak = p.kind === 'bomb' ? 5.2 : p.kind === 'arrow' || p.kind === 'bolt' ? 2.4 : 1.1;
+      const arcPeak = p.kind === 'boulder' ? 6.5 : p.kind === 'bomb' ? 5.2 : p.kind === 'arrow' || p.kind === 'bolt' ? 2.4 : 1.1;
       const y = 1.3 + Math.sin(p.progress * Math.PI) * arcPeak;
       mesh.position.set(p.x, y, p.z);
 
@@ -272,10 +272,12 @@ export class EffectsManager {
         },
       });
       this.spawnRing(ev.x, ev.z, ev.radius ?? 6, color, 1.1);
-    } else if (ev.type === 'commander_died') {
-      this.spawnRing(ev.x, ev.z, 3.8, color, 0.75);
-      this.spawnBurst(ev.x, 1.8, ev.z, 0xf87171, 14, 6, 8, 0.75);
-      this.onScreenShake?.(0.38);
+    } else if (ev.type === 'hero_died') {
+      this.spawnRing(ev.x, ev.z, 2.8, color, 0.65);
+      this.spawnBurst(ev.x, 1.5, ev.z, 0xf87171, 8, 5, 8, 0.6);
+    } else if (ev.type === 'revive') {
+      this.spawnRing(ev.x, ev.z, 3.6, color, 0.9);
+      this.spawnBurst(ev.x, 1.2, ev.z, 0xfde047, 16, 6, -3, 0.85);
     } else if (ev.type === 'castle_hit') {
       this.spawnBurst(ev.x, 2.5, ev.z, 0xd6d3d1, 5, 5, 11, 0.5);
     } else if (ev.type === 'player_eliminated') {

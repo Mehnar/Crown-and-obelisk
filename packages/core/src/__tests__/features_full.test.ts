@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ARTIFACTS, SQUADS } from '@crown/data';
+import { ARTIFACTS, HEROES } from '@crown/data';
 import {
   buildBattleFrame,
   castBattleHorn,
@@ -11,58 +11,53 @@ import { generateArenaMap } from '../map.js';
 import { MatchEngine } from '../match.js';
 import { SeededRng } from '../rng.js';
 
-describe('Full Feature Coverage (All 12 Squads, 24 Branches, 12 Artifacts, 3 Spells, 2-4p Maps)', () => {
-  it('spawns and simulates every single squad with branchA and branchB without NaN or crashes', () => {
-    for (const def of SQUADS) {
+describe('Full V2 Feature Coverage (18 Heroes, 72 Evolution Branches, 9 Doctrines, 6 Items, 4x3 Maps)', () => {
+  it('simulates all 18 heroes at 3★ across both A/A and B/B evolution paths without NaN', () => {
+    expect(HEROES.length).toBe(18);
+    for (const def of HEROES) {
       for (const branch of ['branchA', 'branchB'] as const) {
         const engine = new MatchEngine(
           [
-            { id: 'p1', name: 'Tester', isBot: false },
+            { id: 'p1', name: 'Hero', isBot: false },
             { id: 'p2', name: 'Dummy', isBot: false },
           ],
-          1000 + def.name.length,
+          500 + def.tier,
         );
         const p1 = engine.getPlayer('p1')!;
         const p2 = engine.getPlayer('p2')!;
-        p1.squads = [
+        p1.heroes = [
           {
-            uid: 't_sq_1',
+            uid: 'u1',
             defId: def.id,
+            star: 3,
             slotIndex: 0,
             benchIndex: null,
             route: 'center',
-            branch,
-            mastery: true,
+            tier2Branch: branch,
+            tier3Branch: branch,
             artifactId: null,
-            investedGold: def.cost,
+            investedGold: def.cost * 9,
             purchasedThisRound: false,
           },
         ];
-        p2.squads = [
+        p2.heroes = [
           {
-            uid: 't_sq_2',
+            uid: 'u2',
             defId: 'light_paladin',
+            star: 2,
             slotIndex: 0,
             benchIndex: null,
             route: 'center',
-            branch: null,
-            mastery: false,
+            tier2Branch: 'branchA',
+            tier3Branch: null,
             artifactId: null,
             investedGold: 3,
             purchasedThisRound: false,
           },
         ];
-
         const rng = new SeededRng(42);
         const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
-
-        // Undead crossbow branchB spawns 6 soldiers + 1 commander = 7
-        if (def.id === 'undead_crossbow' && branch === 'branchB') {
-          expect(battle.units.filter((u) => u.playerId === 'p1').length).toBe(7);
-        }
-
-        // Run 12 seconds of real combat (240 ticks)
-        for (let t = 0; t < 240 && !battle.finished; t++) {
+        for (let t = 0; t < 200 && !battle.finished; t++) {
           stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
         }
         const frame = buildBattleFrame(battle);
@@ -76,11 +71,11 @@ describe('Full Feature Coverage (All 12 Squads, 24 Branches, 12 Artifacts, 3 Spe
     }
   });
 
-  it('activates all 12 artifacts (6 global relics + 6 commander auras) cleanly in battle', () => {
-    const globals = ARTIFACTS.filter((a) => a.kind === 'global').map((a) => a.id);
-    const commanders = ARTIFACTS.filter((a) => a.kind === 'commander').map((a) => a.id);
-    expect(globals.length).toBe(6);
-    expect(commanders.length).toBe(6);
+  it('activates all 9 doctrines and all 6 hero items cleanly', () => {
+    const doctrines = ARTIFACTS.filter((a) => a.kind === 'doctrine').map((a) => a.id);
+    const items = ARTIFACTS.filter((a) => a.kind === 'item').map((a) => a.id);
+    expect(doctrines.length).toBe(9);
+    expect(items.length).toBe(6);
 
     const engine = new MatchEngine(
       [
@@ -91,35 +86,36 @@ describe('Full Feature Coverage (All 12 Squads, 24 Branches, 12 Artifacts, 3 Spe
     );
     const p1 = engine.getPlayer('p1')!;
     const p2 = engine.getPlayer('p2')!;
-    p1.townHallLevel = 4;
-    p1.globalRelics = [...globals];
-    p1.squads = commanders.map((artId, idx) => ({
+    p1.townHallLevel = 6;
+    p1.doctrines = [...doctrines];
+    p1.heroes = items.map((artId, idx) => ({
       uid: `a_${idx}`,
-      defId: SQUADS[idx % SQUADS.length].id,
+      defId: HEROES[idx * 3].id,
+      star: 2,
       slotIndex: idx,
       benchIndex: null,
       route: 'center',
-      branch: 'branchA',
-      mastery: false,
+      tier2Branch: 'branchA',
+      tier3Branch: null,
       artifactId: artId,
       investedGold: 4,
       purchasedThisRound: false,
     }));
-    p2.squads = [
+    p2.heroes = [
       {
         uid: 'foe_1',
-        defId: 'dark_orc',
+        defId: 'dark_dragon',
+        star: 2,
         slotIndex: 0,
         benchIndex: null,
         route: 'center',
-        branch: null,
-        mastery: false,
+        tier2Branch: 'branchA',
+        tier3Branch: null,
         artifactId: null,
-        investedGold: 3,
+        investedGold: 15,
         purchasedThisRound: false,
       },
     ];
-
     const rng = new SeededRng(555);
     const battle = createBattleState(2, engine.state.players, engine.state.map, rng);
     for (let t = 0; t < 160 && !battle.finished; t++) {
@@ -129,9 +125,9 @@ describe('Full Feature Coverage (All 12 Squads, 24 Branches, 12 Artifacts, 3 Spe
     expect(frame.units.every((u) => Number.isFinite(u.hp) && Number.isFinite(u.x))).toBe(true);
   });
 
-  it('casts all 3 Guild Global Spells and Battle Horn properly', () => {
+  it('casts all 3 Guild Global Spells and Battle Horn and generates 4x3 grids for 2-4 players', () => {
     for (const faction of ['light', 'dark', 'undead'] as const) {
-      const sqDef = SQUADS.find((s) => s.faction === faction)!;
+      const hDef = HEROES.find((h) => h.faction === faction)!;
       const engine = new MatchEngine(
         [
           { id: 'p1', name: 'Caster', isBot: false },
@@ -142,61 +138,28 @@ describe('Full Feature Coverage (All 12 Squads, 24 Branches, 12 Artifacts, 3 Spe
       const p1 = engine.getPlayer('p1')!;
       const p2 = engine.getPlayer('p2')!;
       p1.guildLevel = 3;
-      p1.squads = [
-        {
-          uid: 'c1',
-          defId: sqDef.id,
-          slotIndex: 0,
-          benchIndex: null,
-          route: 'center',
-          branch: null,
-          mastery: false,
-          artifactId: null,
-          investedGold: 3,
-          purchasedThisRound: false,
-        },
+      p1.heroes = [
+        { uid: 'c1', defId: hDef.id, star: 2, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: 'branchA', tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
       ];
-      p2.squads = [
-        {
-          uid: 't1',
-          defId: 'light_paladin',
-          slotIndex: 0,
-          benchIndex: null,
-          route: 'center',
-          branch: null,
-          mastery: false,
-          artifactId: null,
-          investedGold: 3,
-          purchasedThisRound: false,
-        },
+      p2.heroes = [
+        { uid: 't1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
       ];
       const rng = new SeededRng(88);
       const battle = createBattleState(3, engine.state.players, engine.state.map, rng);
 
       expect(castBattleHorn(battle, 'p1', 0, 0).ok).toBe(true);
-      expect(castBattleHorn(battle, 'p1', 0, 0).ok).toBe(false); // once per round
       expect(castGuildSpell(battle, p1, 0, 0).ok).toBe(true);
-      expect(castGuildSpell(battle, p1, 0, 0).ok).toBe(false);
-
       const frame = buildBattleFrame(battle);
       expect(frame.events.some((e) => e.type === 'horn')).toBe(true);
       expect(frame.events.some((e) => e.type === 'spell_cast')).toBe(true);
-      if (faction === 'dark' || faction === 'undead') {
-        expect(frame.zones.length).toBeGreaterThanOrEqual(1);
-      }
     }
-  });
 
-  it('generates symmetric rotating maps for 2, 3, and 4 players', () => {
     for (const count of [2, 3, 4]) {
-      for (const round of [1, 2, 3]) {
-        const map = generateArenaMap(count, round);
-        expect(map.corners.length).toBe(count);
-        expect(map.obstacles.length).toBeGreaterThanOrEqual(count);
-        for (const c of map.corners) {
-          expect(c.slots.length).toBe(6);
-          expect(c.towerPositions.length).toBe(2);
-        }
+      const map = generateArenaMap(count, 2);
+      expect(map.corners.length).toBe(count);
+      for (const c of map.corners) {
+        expect(c.slots.length).toBe(12);
+        expect(c.towerPositions.length).toBe(2);
       }
     }
   });

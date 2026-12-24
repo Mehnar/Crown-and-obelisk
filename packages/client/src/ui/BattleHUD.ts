@@ -1,6 +1,6 @@
-import { PLAYER_COLORS, SPELL_BY_FACTION, SQUAD_MAP } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, SquadDamageStat } from '../clientTypes.js';
-import { factionIcon } from './icons.js';
+import { BALANCE, HERO_MAP, PLAYER_COLORS, SPELL_BY_FACTION } from '@crown/data';
+import type { BattleFrame, ClientSnapshot, HeroDamageStat } from '../clientTypes.js';
+import { factionIcon, mergeStars } from './icons.js';
 
 export interface BattleHudCallbacks {
   onSelectTargeting: (mode: 'horn' | 'spell' | null) => void;
@@ -15,13 +15,15 @@ export class BattleHUD {
   private summaryEl: HTMLElement;
   private gameoverEl: HTMLElement;
   private cb: BattleHudCallbacks;
+  private portraits: Record<string, string>;
   private logs: string[] = [];
   private activeMode: 'horn' | 'spell' | null = null;
   private lastControlsKey = '';
   private lastHudRefreshMs = 0;
 
-  constructor(cb: BattleHudCallbacks) {
+  constructor(cb: BattleHudCallbacks, portraits: Record<string, string>) {
     this.cb = cb;
+    this.portraits = portraits;
 
     this.obeliskEl = document.createElement('div');
     this.obeliskEl.className = 'panel obelisk-widget';
@@ -94,11 +96,11 @@ export class BattleHUD {
     if (snapshot.phase === 'ROUND_SUMMARY' && snapshot.lastSummary) {
       this.summaryEl.style.display = 'flex';
       const s = snapshot.lastSummary;
-      const topStats = (s.damageStats ?? []).slice(0, 5);
+      const topStats = (s.damageStats ?? []).slice(0, 6);
       const maxDmg = Math.max(1, ...topStats.map((d) => d.damage));
 
       this.summaryEl.innerHTML = `
-        <div class="panel modal-card" style="width:min(520px,100%)">
+        <div class="panel modal-card" style="width:min(540px,100%)">
           <h2 style="text-align:center;color:var(--gold);">Итоги раунда ${s.round}</h2>
           <div style="display:flex;flex-direction:column;gap:6px;">
             ${s.playerDeltas
@@ -121,7 +123,7 @@ export class BattleHUD {
             topStats.length > 0
               ? `
             <div style="margin-top:6px;">
-              <div class="side-title" style="margin-bottom:5px;">Топ урона раунда</div>
+              <div class="side-title" style="margin-bottom:5px;">Топ урона героев</div>
               ${this.renderDamageBarsHtml(topStats, maxDmg)}
             </div>
           `
@@ -191,13 +193,13 @@ export class BattleHUD {
       ${frame.suddenDeathActive ? `<div class="sd-badge">ВНЕЗАПНАЯ СМЕРТЬ</div>` : ''}
     `;
 
-    // Live Damage Meter (Underlords-style!)
+    // Live Damage Meter (Underlords-style with 3D mini portraits & merge stars!)
     if (frame.damageStats && frame.damageStats.length > 0) {
       this.meterEl.style.display = 'flex';
-      const top = frame.damageStats.slice(0, 6);
+      const top = frame.damageStats.slice(0, 7);
       const maxDmg = Math.max(1, ...top.map((d) => d.damage));
       this.meterEl.innerHTML = `
-        <div class="side-title">Урон отрядов</div>
+        <div class="side-title">Урон героев</div>
         ${this.renderDamageBarsHtml(top, maxDmg)}
       `;
     }
@@ -205,17 +207,23 @@ export class BattleHUD {
     if (this.logs.length > 0) this.logEl.style.display = 'flex';
   }
 
-  private renderDamageBarsHtml(stats: SquadDamageStat[], maxDmg: number): string {
+  private renderDamageBarsHtml(stats: HeroDamageStat[], maxDmg: number): string {
     return stats
       .map((st) => {
-        const def = SQUAD_MAP[st.defId];
+        const def = HERO_MAP[st.defId];
         const color = PLAYER_COLORS[st.playerIndex] ?? '#3b82f6';
         const pct = Math.max(4, Math.round((st.damage / maxDmg) * 100));
+        const pSrc = this.portraits[st.defId];
+        const avatar = pSrc
+          ? `<img class="dmg-portrait" src="${pSrc}" alt="" draggable="false" />`
+          : def
+            ? factionIcon(def.faction, 12)
+            : '';
         return `
           <div class="dmg-row">
             <div class="dmg-head">
-              <span style="display:flex;align-items:center;gap:4px;">${def ? factionIcon(def.faction, 11) : ''} ${def?.name ?? st.defId}</span>
-              <span>${st.damage}${st.kills > 0 ? ` <span style="color:#fca5a5">(${st.kills}☠)</span>` : ''}</span>
+              <span class="dmg-name">${avatar} <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${def?.name ?? st.defId}</span> ${mergeStars(st.star)}</span>
+              <span style="white-space:nowrap;">${st.damage}${st.kills > 0 ? ` <span style="color:#fca5a5">(${st.kills}☠)</span>` : ''}</span>
             </div>
             <div class="dmg-track">
               <div class="dmg-fill" style="width:${pct}%;background:${color};"></div>
@@ -242,11 +250,11 @@ export class BattleHUD {
     this.barEl.innerHTML = `
       <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
         <strong>[1] Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
-        <span class="sub">Перенаправить 2 отряда в точку на 6с</span>
+        <span class="sub">Направить до ${BALANCE.hornMaxHeroes} героев на ${BALANCE.hornDurationSec}с</span>
       </button>
       <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
         <strong style="color:${spell.color};display:flex;align-items:center;gap:5px;">${factionIcon(spell.faction, 13)} [2] ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
-        <span class="sub">${spell.description.slice(0, 44)}...</span>
+        <span class="sub">${spell.description}</span>
       </button>
     `;
 

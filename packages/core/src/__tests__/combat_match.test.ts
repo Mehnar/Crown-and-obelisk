@@ -16,12 +16,14 @@ function runFullBotMatch(seed: number) {
   let maxSingleRoundDamage = 0;
   let obeliskStrikeSeen = false;
   let totalBattleTicks = 0;
+  let totalMerges = 0;
 
   while (engine.state.phase !== 'GAME_OVER' && maxRoundSeen < 35) {
     maxRoundSeen = Math.max(maxRoundSeen, engine.state.round);
 
     if (engine.state.phase === 'PLANNING') {
       engine.runBotsPlanning();
+      totalMerges = engine.state.players.reduce((sum, p) => sum + p.mergeSeq, 0);
       engine.startBattleIfReady();
     } else if (engine.state.phase === 'BATTLE') {
       const frame = engine.tickBattle(0.05);
@@ -57,11 +59,12 @@ function runFullBotMatch(seed: number) {
     maxSingleRoundDamage,
     obeliskStrikeSeen,
     totalBattleTicks,
+    totalMerges,
     finalHps: engine.state.players.map((p) => p.hp),
   };
 }
 
-describe('Deterministic 3-Bot Full Match Simulation', () => {
+describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
   it('completes cleanly within 25 rounds, obeys 25 HP cap, and triggers Obelisk strikes', () => {
     const res = runFullBotMatch(20261224);
     expect(res.phase).toBe('GAME_OVER');

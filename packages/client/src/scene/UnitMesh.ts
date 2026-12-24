@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER_COLORS, SQUAD_MAP } from '@crown/data';
+import { HERO_MAP, PLAYER_COLORS } from '@crown/data';
 import type { FactionId } from '@crown/data';
 import type { BattleFrame, ClientSnapshot } from '../clientTypes.js';
 import { buildCharacterRig } from './CharacterBuilder.js';
@@ -14,7 +14,7 @@ interface UnitVisual {
   targetPos: THREE.Vector3;
   targetFacing: number;
   currentFacing: number;
-  isCommander: boolean;
+  star: 1 | 2 | 3;
   lastHp: number;
   lastAttackSeq: number;
   attackTimer: number;
@@ -51,32 +51,51 @@ export class UnitManager {
   public readonly group = new THREE.Group();
   private planningGroup = new THREE.Group();
   private planningRigs: CharacterRig[] = [];
+  private planningHeroGroups = new Map<string, THREE.Group>();
   private battleUnits = new Map<string, UnitVisual>();
   private dyingUnits: DyingUnit[] = [];
   private slashArcs: SlashArcFx[] = [];
-  private pickableSquads: THREE.Object3D[] = [];
+  private pickableHeroes: THREE.Object3D[] = [];
   private lastPlanningKey = '';
   public onUnitHit?: (x: number, z: number, color: string) => void;
-  public onUnitDied?: (x: number, z: number, color: string, isCommander: boolean) => void;
+  public onUnitDied?: (x: number, z: number, color: string, isBig: boolean) => void;
 
   constructor() {
     this.group.add(this.planningGroup);
   }
 
-  public getPickableSquads(): THREE.Object3D[] {
-    return this.pickableSquads;
+  public getPickableHeroes(): THREE.Object3D[] {
+    return this.pickableHeroes;
   }
 
-  public showPlanningPreview(snapshot: ClientSnapshot, selectedSquadUid: string | null): void {
-    const selfPart = snapshot.self.squads
-      .filter((s) => s.slotIndex !== null)
-      .map((s) => `${s.uid}:${s.defId}:${s.slotIndex}:${s.branch ?? ''}:${s.mastery ? 1 : 0}`)
+  public setDraggedHeroPosition(heroUid: string | null, x: number, z: number): void {
+    if (!heroUid) return;
+    const g = this.planningHeroGroups.get(heroUid);
+    if (g) {
+      g.position.set(x, 0.65, z);
+    }
+  }
+
+  public resetDraggedHeroPosition(heroUid: string, snapshot: ClientSnapshot): void {
+    const g = this.planningHeroGroups.get(heroUid);
+    if (!g) return;
+    const h = snapshot.self.heroes.find((it) => it.uid === heroUid);
+    const slot = h?.slotIndex !== null && h?.slotIndex !== undefined
+      ? snapshot.map.corners[snapshot.self.playerIndex]?.slots[h.slotIndex]
+      : null;
+    if (slot) g.position.set(slot.x, 0, slot.z);
+  }
+
+  public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
+    const selfPart = snapshot.self.heroes
+      .filter((h) => h.slotIndex !== null)
+      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}`)
       .join(',');
     const enemyPart = snapshot.players
       .filter((p) => p.id !== snapshot.self.id && p.alive)
-      .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.slotIndex}`).join(',')}]`)
+      .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}`).join(',')}]`)
       .join(';');
-    const key = `${snapshot.round}|${selectedSquadUid ?? ''}|${selfPart}|${enemyPart}`;
+    const key = `${snapshot.round}|${selectedHeroUid ?? ''}|${selfPart}|${enemyPart}`;
     if (key === this.lastPlanningKey) {
       this.planningGroup.visible = true;
       return;
@@ -86,85 +105,74 @@ export class UnitManager {
     this.clearBattleUnits();
     clearAndDisposeGroup(this.planningGroup, SHARED_GEOS);
     this.planningRigs = [];
-    this.pickableSquads = [];
+    this.planningHeroGroups.clear();
+    this.pickableHeroes = [];
 
     const selfCorner = snapshot.map.corners[snapshot.self.playerIndex];
     if (selfCorner) {
-      for (const sq of snapshot.self.squads) {
-        if (sq.slotIndex === null) continue;
-        const slot = selfCorner.slots[sq.slotIndex];
-        const def = SQUAD_MAP[sq.defId];
+      for (const h of snapshot.self.heroes) {
+        if (h.slotIndex === null) continue;
+        const slot = selfCorner.slots[h.slotIndex];
+        const def = HERO_MAP[h.defId];
         if (!slot || !def) continue;
 
-        const squadGroup = new THREE.Group();
-        squadGroup.position.set(slot.x, 0, slot.z);
-        squadGroup.rotation.y = Math.atan2(-slot.x, -slot.z);
+        const hg = new THREE.Group();
+        hg.position.set(slot.x, 0, slot.z);
+        hg.rotation.y = Math.atan2(-slot.x, -slot.z);
 
-        const isSelected = sq.uid === selectedSquadUid;
-        const soldierCount =
-          def.soldierCount +
-          (sq.branch && def[sq.branch].modifiers.extraSoldiers ? def[sq.branch].modifiers.extraSoldiers! : 0);
-
-        const cmdRig = buildCharacterRig({
-          squadDefId: def.id,
-          classId: def.classId,
+        const isSelected = h.uid === selectedHeroUid;
+        const rig = buildCharacterRig({
+          heroDefId: def.id,
+          classId: def.classes[0],
           faction: def.faction,
           playerColorHex: snapshot.self.color,
-          isCommander: true,
+          star: h.star,
           isSummon: false,
           isGhost: false,
-          branch: sq.branch,
-          mastery: sq.mastery,
+          tier2Branch: h.tier2Branch,
+          tier3Branch: h.tier3Branch,
         });
-        cmdRig.root.position.set(0, 0, -0.9);
-        squadGroup.add(cmdRig.root);
-        this.planningRigs.push(cmdRig);
+        hg.add(rig.root);
+        this.planningRigs.push(rig);
 
-        // Aura ring
-        const auraR = def.aura.radius + (sq.branch ? def[sq.branch].modifiers.auraRadiusAdd ?? 0 : 0);
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(auraR - 0.14, auraR, 36),
+        // Star pedestal ring (silver 2★ / gold 3★ / subtle player ring 1★)
+        const pedColor = isSelected ? 0xffffff : h.star === 3 ? 0xfbbf24 : h.star === 2 ? 0xe2e8f0 : FACTION_ACCENT[def.faction];
+        const pedRing = new THREE.Mesh(
+          new THREE.RingGeometry(1.15, 1.38, 24),
           new THREE.MeshBasicMaterial({
-            color: isSelected ? 0xffffff : FACTION_ACCENT[def.faction],
+            color: pedColor,
             transparent: true,
-            opacity: isSelected ? 0.62 : 0.2,
+            opacity: isSelected ? 0.95 : h.star >= 2 ? 0.72 : 0.35,
             side: THREE.DoubleSide,
           }),
         );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.12;
-        squadGroup.add(ring);
+        pedRing.rotation.x = -Math.PI / 2;
+        pedRing.position.y = 0.13;
+        hg.add(pedRing);
 
-        for (let i = 0; i < soldierCount; i++) {
-          const row = Math.floor(i / 2);
-          const col = i % 2 === 0 ? -1 : 1;
-          const sRig = buildCharacterRig({
-            squadDefId: def.id,
-            classId: def.classId,
-            faction: def.faction,
-            playerColorHex: snapshot.self.color,
-            isCommander: false,
-            isSummon: false,
-            isGhost: false,
-            branch: sq.branch,
-            mastery: sq.mastery,
-          });
-          sRig.root.position.set(col * (1.0 + row * 0.22), 0, 0.85 - row * 1.18);
-          squadGroup.add(sRig.root);
-          this.planningRigs.push(sRig);
+        // Pulsing alert ring if hero has an unchosen 2★ or 3★ evolution!
+        const needsEvo = (h.star >= 2 && !h.tier2Branch) || (h.star >= 3 && !h.tier3Branch);
+        if (needsEvo) {
+          const evoRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.5, 1.72, 24),
+            new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+          );
+          evoRing.rotation.x = -Math.PI / 2;
+          evoRing.position.y = 0.16;
+          hg.add(evoRing);
         }
 
-        // Invisible clickable hitbox cylinder for easy picking
         const hit = new THREE.Mesh(
-          new THREE.CylinderGeometry(2.2, 2.2, 3.2, 10),
+          new THREE.CylinderGeometry(1.45, 1.45, 3.4, 8),
           new THREE.MeshBasicMaterial({ visible: false }),
         );
-        hit.position.y = 1.6;
-        hit.userData = { isSquad: true, squadUid: sq.uid, slotIndex: sq.slotIndex };
-        squadGroup.add(hit);
-        this.pickableSquads.push(hit);
+        hit.position.y = 1.7;
+        hit.userData = { isHero: true, heroUid: h.uid, slotIndex: h.slotIndex };
+        hg.add(hit);
+        this.pickableHeroes.push(hit);
 
-        this.planningGroup.add(squadGroup);
+        this.planningHeroGroups.set(h.uid, hg);
+        this.planningGroup.add(hg);
       }
     }
 
@@ -174,42 +182,25 @@ export class UnitManager {
       const corner = snapshot.map.corners[enemy.playerIndex];
       if (!corner) continue;
 
-      for (const gs of enemy.lastRoundDeployment) {
-        const slot = corner.slots[gs.slotIndex];
-        const def = SQUAD_MAP[gs.defId];
+      for (const gh of enemy.lastRoundDeployment) {
+        const slot = corner.slots[gh.slotIndex];
+        const def = HERO_MAP[gh.defId];
         if (!slot || !def) continue;
 
         const ghost = new THREE.Group();
         ghost.position.set(slot.x, 0, slot.z);
         ghost.rotation.y = Math.atan2(-slot.x, -slot.z);
 
-        const cmdRig = buildCharacterRig({
-          squadDefId: def.id,
-          classId: def.classId,
+        const rig = buildCharacterRig({
+          heroDefId: def.id,
+          classId: def.classes[0],
           faction: def.faction,
           playerColorHex: enemy.color,
-          isCommander: true,
+          star: gh.star,
           isSummon: false,
           isGhost: true,
         });
-        cmdRig.root.position.set(0, 0, -0.9);
-        ghost.add(cmdRig.root);
-
-        for (let i = 0; i < def.soldierCount; i++) {
-          const row = Math.floor(i / 2);
-          const col = i % 2 === 0 ? -1 : 1;
-          const sRig = buildCharacterRig({
-            squadDefId: def.id,
-            classId: def.classId,
-            faction: def.faction,
-            playerColorHex: enemy.color,
-            isCommander: false,
-            isSummon: false,
-            isGhost: true,
-          });
-          sRig.root.position.set(col * 1.0, 0, 0.85 - row * 1.18);
-          ghost.add(sRig.root);
-        }
+        ghost.add(rig.root);
         this.planningGroup.add(ghost);
       }
     }
@@ -221,41 +212,33 @@ export class UnitManager {
     const seen = new Set<string>();
 
     for (const u of frame.units) {
-      if (!u.alive) {
-        const old = this.battleUnits.get(u.id);
-        if (old) {
-          this.triggerDeath(old, PLAYER_COLORS[u.playerIndex] ?? '#ffffff');
-          this.battleUnits.delete(u.id);
-        }
-        continue;
-      }
-
+      if (!u.alive) continue;
       seen.add(u.id);
       let vis = this.battleUnits.get(u.id);
+
       if (!vis) {
-        const isCmd = u.role === 'commander';
         const isSum = u.role === 'summon';
         const rig = buildCharacterRig({
-          squadDefId: u.squadDefId,
+          heroDefId: u.heroDefId,
           classId: u.classId,
           faction: u.faction,
           playerColorHex: PLAYER_COLORS[u.playerIndex] ?? '#3b82f6',
-          isCommander: isCmd,
+          star: u.star,
           isSummon: isSum,
           summonKind: u.summonKind,
           isGhost: false,
-          branch: u.branch,
-          mastery: u.mastery,
+          tier2Branch: u.tier2Branch,
+          tier3Branch: u.tier3Branch,
         });
 
         let auraRing: THREE.Mesh | null = null;
-        if (isCmd && u.auraRadius > 0) {
+        if (!isSum && u.auraRadius > 0) {
           auraRing = new THREE.Mesh(
-            new THREE.RingGeometry(u.auraRadius - 0.16, u.auraRadius, 32),
+            new THREE.RingGeometry(u.auraRadius - 0.14, u.auraRadius, 32),
             new THREE.MeshBasicMaterial({
-              color: FACTION_ACCENT[u.faction],
+              color: u.star === 3 ? 0xfbbf24 : FACTION_ACCENT[u.faction],
               transparent: true,
-              opacity: 0.25,
+              opacity: 0.22,
               side: THREE.DoubleSide,
             }),
           );
@@ -264,17 +247,17 @@ export class UnitManager {
           rig.root.add(auraRing);
         }
 
-        const barW = isCmd ? 1.55 : 0.92;
-        const barY = isCmd ? 2.45 : isSum ? 1.85 : 2.15;
+        const barW = isSum ? 0.8 : u.star === 3 ? 1.8 : u.star === 2 ? 1.5 : 1.25;
+        const barY = isSum ? 1.55 : u.heroDefId.includes('dragon') ? 2.85 : u.star === 3 ? 2.55 : 2.3;
         const hpBg = new THREE.Mesh(
-          new THREE.PlaneGeometry(barW, 0.17),
+          new THREE.PlaneGeometry(barW, 0.18),
           new THREE.MeshBasicMaterial({ color: 0x0b1120, side: THREE.DoubleSide }),
         );
         hpBg.position.y = barY;
         rig.root.add(hpBg);
 
         const hpFill = new THREE.Mesh(
-          new THREE.PlaneGeometry(barW - 0.06, 0.11),
+          new THREE.PlaneGeometry(barW - 0.06, 0.12),
           new THREE.MeshBasicMaterial({
             color: PLAYER_COLORS[u.playerIndex] ?? '#3b82f6',
             side: THREE.DoubleSide,
@@ -295,7 +278,7 @@ export class UnitManager {
           targetPos: new THREE.Vector3(u.x, 0, u.z),
           targetFacing: u.facing,
           currentFacing: u.facing,
-          isCommander: isCmd,
+          star: u.star,
           lastHp: u.hp,
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
@@ -308,13 +291,11 @@ export class UnitManager {
         this.battleUnits.set(u.id, vis);
       }
 
-      // Hit flash when HP dropped
       if (u.hp < vis.lastHp - 1) {
         vis.hitFlashTimer = 0.13;
         this.onUnitHit?.(u.x, u.z, '#fde68a');
       }
       vis.lastHp = u.hp;
-
       vis.targetPos.set(u.x, 0, u.z);
       vis.targetFacing = u.facing;
       vis.stunned = u.stunned;
@@ -328,13 +309,9 @@ export class UnitManager {
       }
 
       const ratio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
-      const barW = vis.isCommander ? 1.49 : 0.86;
+      const barW = u.role === 'summon' ? 0.74 : vis.star === 3 ? 1.74 : vis.star === 2 ? 1.44 : 1.19;
       vis.hpFill.scale.x = Math.max(0.001, ratio);
       vis.hpFill.position.x = -(1 - ratio) * (barW * 0.5);
-
-      if (vis.auraRing) {
-        vis.auraRing.visible = u.alive && u.commanderAlive;
-      }
     }
 
     for (const [id, vis] of this.battleUnits.entries()) {
@@ -350,11 +327,11 @@ export class UnitManager {
     vis.hpFill.visible = false;
     if (vis.auraRing) vis.auraRing.visible = false;
     vis.rig.stunStars.visible = false;
-    this.onUnitDied?.(vis.rig.root.position.x, vis.rig.root.position.z, color, vis.isCommander);
+    this.onUnitDied?.(vis.rig.root.position.x, vis.rig.root.position.z, color, vis.star >= 2);
     this.dyingUnits.push({
       rig: vis.rig,
       age: 0,
-      duration: vis.isCommander ? 1.35 : 0.95,
+      duration: vis.star >= 2 ? 1.25 : 0.9,
       fallDir: Math.random() > 0.5 ? 1 : -1,
     });
   }
@@ -367,7 +344,7 @@ export class UnitManager {
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(sharedSlashGeo, mat);
-    mesh.position.set(x + Math.sin(facing) * 0.65, 1.0, z + Math.cos(facing) * 0.65);
+    mesh.position.set(x + Math.sin(facing) * 0.7, 1.0, z + Math.cos(facing) * 0.7);
     mesh.rotation.x = Math.PI / 2;
     mesh.rotation.z = -facing + Math.PI * 0.5;
     this.group.add(mesh);
@@ -375,38 +352,29 @@ export class UnitManager {
   }
 
   public interpolate(dt: number, timeSec: number, cameraQuat: THREE.Quaternion): void {
-    // 1. Animate Planning idle rigs
     if (this.planningGroup.visible) {
       for (let i = 0; i < this.planningRigs.length; i++) {
         animateRigIdle(this.planningRigs[i], timeSec, i * 0.7);
       }
     }
 
-    // 2. Animate Battle units
     for (const vis of this.battleUnits.values()) {
       const dist = vis.rig.root.position.distanceTo(vis.targetPos);
       vis.rig.root.position.lerp(vis.targetPos, Math.min(1, dt * 15));
 
-      // Smooth shortest-angle rotation
       const diff = shortestAngleDiff(vis.currentFacing, vis.targetFacing);
       vis.currentFacing += diff * Math.min(1, dt * 14);
       vis.rig.root.rotation.y = vis.currentFacing;
 
-      // Smoothed movement amount
       const movingTarget = dist > 0.04 ? 1 : 0;
       vis.moveAmount += (movingTarget - vis.moveAmount) * Math.min(1, dt * 10);
-
-      // Base idle / walk / gallop / wing animation
       animateRigLocomotion(vis.rig, timeSec, vis.animSeed, vis.moveAmount);
 
-      // Attack procedural pose
       if (vis.attackTimer > 0) {
         vis.attackTimer = Math.max(0, vis.attackTimer - dt);
-        const t = 1 - vis.attackTimer / vis.attackDur; // 0 -> 1
-        animateRigAttack(vis.rig, t);
+        animateRigAttack(vis.rig, 1 - vis.attackTimer / vis.attackDur);
       }
 
-      // Hit flash emissive pulse
       if (vis.hitFlashTimer > 0) {
         vis.hitFlashTimer = Math.max(0, vis.hitFlashTimer - dt);
         const on = vis.hitFlashTimer > 0;
@@ -422,7 +390,6 @@ export class UnitManager {
         }
       }
 
-      // Stun dizzy stars
       vis.rig.stunStars.visible = vis.stunned;
       if (vis.stunned) {
         vis.rig.stunStars.rotation.y = timeSec * 5.0;
@@ -431,33 +398,23 @@ export class UnitManager {
         vis.rig.head.rotation.z = 0;
       }
 
-      // Rotate ground aura ring gently
-      if (vis.auraRing && vis.auraRing.visible) {
-        vis.auraRing.rotation.z = timeSec * 0.5;
-      }
+      if (vis.auraRing && vis.auraRing.visible) vis.auraRing.rotation.z = timeSec * 0.5;
 
-      // Billboard HP bars cleanly
       vis.hpBg.quaternion.copy(cameraQuat);
       vis.hpFill.quaternion.copy(cameraQuat);
-      // Cancel parent root yaw on HP bar so it stays flat to camera
       const invParent = vis.rig.root.quaternion.clone().invert();
       vis.hpBg.quaternion.premultiply(invParent);
       vis.hpFill.quaternion.premultiply(invParent);
     }
 
-    // 3. Animate dying units (topple + sink cleanly)
     for (let i = this.dyingUnits.length - 1; i >= 0; i--) {
       const du = this.dyingUnits[i];
       du.age += dt;
       const t = Math.min(1, du.age / du.duration);
-      const topple = Math.min(1, t * 2.1);
-      const eased = 1 - Math.pow(1 - topple, 3);
+      const eased = 1 - Math.pow(1 - Math.min(1, t * 2.1), 3);
       du.rig.hips.rotation.x = -eased * (Math.PI * 0.48);
       du.rig.hips.rotation.z = eased * 0.25 * du.fallDir;
-      if (t > 0.5) {
-        const sink = (t - 0.5) / 0.5;
-        du.rig.root.position.y = -sink * 1.1;
-      }
+      if (t > 0.5) du.rig.root.position.y = -((t - 0.5) / 0.5) * 1.1;
       if (t >= 1) {
         this.group.remove(du.rig.root);
         disposeObject3D(du.rig.root, SHARED_GEOS);
@@ -465,7 +422,6 @@ export class UnitManager {
       }
     }
 
-    // 4. Animate slash crescent arcs
     for (let i = this.slashArcs.length - 1; i >= 0; i--) {
       const arc = this.slashArcs[i];
       arc.age += dt;
@@ -474,7 +430,6 @@ export class UnitManager {
       (arc.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
       if (t >= 1) {
         this.group.remove(arc.mesh);
-        arc.mesh.geometry = sharedSlashGeo; // keep shared geometry
         (arc.mesh.material as THREE.Material).dispose();
         this.slashArcs.splice(i, 1);
       }
@@ -504,7 +459,7 @@ export class UnitManager {
 function animateRigIdle(rig: CharacterRig, timeSec: number, seed: number): void {
   const breath = Math.sin(timeSec * 2.4 + seed);
   if (rig.isFloating) {
-    rig.hips.position.y = (rig.squadDefId === 'undead_lich' ? 0.8 : 0.62) + breath * 0.12;
+    rig.hips.position.y = (rig.heroDefId.includes('dragon') ? 0.95 : rig.heroDefId === 'undead_lich' ? 0.8 : 0.68) + breath * 0.12;
   } else {
     rig.torso.position.y = breath * 0.03;
   }
@@ -513,16 +468,12 @@ function animateRigIdle(rig: CharacterRig, timeSec: number, seed: number): void 
     rig.leftWing.rotation.z = flap;
     rig.rightWing.rotation.z = -flap;
   }
-  if (rig.hoverRings) {
-    rig.hoverRings.rotation.y = timeSec * 1.6;
-  }
+  if (rig.hoverRings) rig.hoverRings.rotation.y = timeSec * 1.6;
   if (rig.staffOrb) {
     rig.staffOrb.rotation.y = timeSec * 2.2;
-    rig.staffOrb.position.y = (rig.squadDefId === 'dark_bomber' ? -0.14 : 0.72) + Math.sin(timeSec * 4 + seed) * 0.04;
+    rig.staffOrb.position.y = (rig.heroDefId === 'dark_bomber' ? -0.14 : 0.72) + Math.sin(timeSec * 4 + seed) * 0.04;
   }
-  if (rig.cape) {
-    rig.cape.rotation.x = 0.2 + Math.sin(timeSec * 2.2 + seed) * 0.08;
-  }
+  if (rig.cape) rig.cape.rotation.x = 0.2 + Math.sin(timeSec * 2.2 + seed) * 0.08;
 }
 
 function animateRigLocomotion(rig: CharacterRig, timeSec: number, seed: number, move: number): void {
@@ -530,24 +481,22 @@ function animateRigLocomotion(rig: CharacterRig, timeSec: number, seed: number, 
   const phase = timeSec * strideFreq + seed;
 
   if (rig.isFloating) {
-    const baseY = rig.squadDefId === 'undead_lich' ? 0.82 : 0.62;
+    const baseY = rig.heroDefId.includes('dragon') ? 0.98 : rig.heroDefId === 'undead_lich' ? 0.82 : 0.68;
     rig.hips.position.y = baseY + Math.sin(timeSec * 3.2 + seed) * 0.14;
-    rig.torso.rotation.x = move * 0.18;
-  } else {
+    rig.torso.rotation.x = move * 0.16;
+  } else if (rig.heroDefId !== 'light_catapult') {
     const bob = Math.abs(Math.sin(phase)) * 0.1 * move + Math.sin(timeSec * 2.4 + seed) * 0.025 * (1 - move);
     rig.torso.position.y = bob;
     rig.torso.rotation.x = move * 0.12;
   }
 
-  // Alternating biped legs
-  if (!rig.isMounted && !rig.isFloating) {
+  if (!rig.isMounted && !rig.isFloating && rig.heroDefId !== 'light_catapult') {
     const swing = Math.sin(phase) * 0.58 * move;
     rig.leftLeg.rotation.x = swing;
     rig.rightLeg.rotation.x = -swing;
     rig.leftArm.rotation.x = -swing * 0.6;
     rig.rightArm.rotation.x = swing * 0.45;
   } else if (rig.mountLegs) {
-    // 4-leg horse gallop!
     rig.mountLegs[0].rotation.x = Math.sin(phase) * 0.62 * move;
     rig.mountLegs[1].rotation.x = Math.sin(phase + 0.6) * 0.62 * move;
     rig.mountLegs[2].rotation.x = -Math.sin(phase) * 0.62 * move;
@@ -562,22 +511,18 @@ function animateRigLocomotion(rig: CharacterRig, timeSec: number, seed: number, 
     rig.leftWing.rotation.z = flap;
     rig.rightWing.rotation.z = -flap;
   }
-
-  if (rig.cape) {
-    rig.cape.rotation.x = 0.18 + move * 0.38 + Math.sin(timeSec * 7 + seed) * 0.08;
-  }
-  if (rig.hoverRings) {
-    rig.hoverRings.rotation.y = timeSec * 1.9;
-  }
-  if (rig.staffOrb) {
-    rig.staffOrb.rotation.y = timeSec * 2.8;
-  }
+  if (rig.cape) rig.cape.rotation.x = 0.18 + move * 0.38 + Math.sin(timeSec * 7 + seed) * 0.08;
+  if (rig.hoverRings) rig.hoverRings.rotation.y = timeSec * 1.9;
+  if (rig.staffOrb) rig.staffOrb.rotation.y = timeSec * 2.8;
 }
 
 function animateRigAttack(rig: CharacterRig, t: number): void {
-  // t goes 0 -> 1 over attackDur
+  if (rig.heroDefId === 'light_catapult') {
+    // Catapult arm snap forward!
+    rig.rightArm.rotation.x = t < 0.4 ? (t / 0.4) * 1.3 : 1.3 * (1 - (t - 0.4) / 0.6);
+    return;
+  }
   if (rig.classId === 'tank' || rig.classId === 'assassin') {
-    // Crisp wind-up -> sweeping slash -> recover
     if (t < 0.3) {
       const p = t / 0.3;
       rig.rightArm.rotation.x = -p * 1.5;
@@ -592,18 +537,14 @@ function animateRigAttack(rig: CharacterRig, t: number): void {
       rig.torso.rotation.y = 0.45 * (1 - p);
     }
   } else if (rig.classId === 'ranged') {
-    // Raise & recoil
     const recoil = Math.sin(t * Math.PI);
     rig.rightArm.rotation.x = -0.7 * recoil;
     rig.leftArm.rotation.x = -0.45 * recoil;
     rig.torso.rotation.x -= 0.14 * recoil;
   } else {
-    // Mage staff cast flare overhead
     const raise = Math.sin(t * Math.PI);
     rig.rightArm.rotation.x = -1.65 * raise;
-    if (rig.staffOrb) {
-      rig.staffOrb.scale.setScalar(1 + raise * 0.65);
-    }
+    if (rig.staffOrb) rig.staffOrb.scale.setScalar(1 + raise * 0.65);
   }
 }
 

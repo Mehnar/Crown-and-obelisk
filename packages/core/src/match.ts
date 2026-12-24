@@ -1,9 +1,10 @@
 import { BALANCE, PLAYER_COLORS } from '@crown/data';
 import {
-  equipArtifactOnSquad,
-  generateArtifactDraft,
+  equipItemOnHero,
+  generateDoctrineDraft,
+  generateItemDraft,
   pickDraftArtifact,
-  unequipArtifactFromSquad,
+  unequipItemFromHero,
 } from './artifacts.js';
 import { runBotBattleTick, runBotPlanning } from './bot.js';
 import {
@@ -16,25 +17,25 @@ import {
 } from './combat.js';
 import {
   calculateRoundIncome,
-  chooseSquadBranch,
+  chooseHeroEvolution,
   getFreeRepositionsMax,
-  moveSquadToBench,
-  placeSquadOnSlot,
-  setSquadRoute,
+  getFreeRerollsMax,
+  moveHeroToBench,
+  placeHeroOnSlot,
+  setHeroRoute,
   upgradeFortifications,
   upgradeGuild,
-  upgradeSquadMastery,
   upgradeTownHall,
 } from './economy.js';
 import { generateArenaMap } from './map.js';
 import { SeededRng } from './rng.js';
 import {
-  buySquadFromShop,
+  buyHeroFromShop,
   createInitialPool,
   rerollPlayerShop,
   returnShopToPool,
   rollShopSlots,
-  sellPlayerSquad,
+  sellPlayerHero,
 } from './shop.js';
 import { computePlayerSynergies } from './synergies.js';
 import type {
@@ -42,7 +43,7 @@ import type {
   BattleFrame,
   ClientSnapshot,
   CommandResult,
-  GhostSquadSnapshot,
+  GhostHeroSnapshot,
   MatchState,
   PlanningCommand,
   PlayerState,
@@ -81,17 +82,27 @@ export class MatchEngine {
       loseStreak: 0,
       ready: false,
       shop: rollShopSlots(pool, 1, this.rng),
-      squads: [],
-      globalRelics: [],
-      artifactInventory: [],
+      heroes: [],
+      doctrines: [],
+      itemInventory: [],
       pendingDraft: null,
       freeRepositionsLeft: BALANCE.freeRepositionsPerRound,
+      freeRerollsLeft: 0,
+      lastMergedUid: null,
+      mergeSeq: 0,
       lastRoundGoldEarned: 0,
       lastRoundObeliskGold: 0,
       lastRoundDamageTaken: 0,
       lastRoundDeployment: [],
       eliminatedAtRound: null,
     }));
+
+    // Round 1 starts with a Doctrine Draft (1 of 3)!
+    if (BALANCE.doctrineDraftRounds.includes(1)) {
+      for (const p of playerStates) {
+        p.pendingDraft = generateDoctrineDraft(p, this.rng);
+      }
+    }
 
     this.state = {
       seed,
@@ -107,8 +118,6 @@ export class MatchEngine {
       winnerId: null,
       uidCounter: 0,
     };
-
-    // Give bots initial actions cleanly when ticked
   }
 
   public getPlayer(playerId: string): PlayerState | undefined {
@@ -127,20 +136,18 @@ export class MatchEngine {
     switch (cmd.type) {
       case 'reroll_shop':
         return rerollPlayerShop(this.state, player, this.rng);
-      case 'buy_squad':
-        return buySquadFromShop(this.state, player, cmd.shopIndex);
-      case 'sell_squad':
-        return sellPlayerSquad(this.state, player, cmd.squadUid);
-      case 'place_squad':
-        return placeSquadOnSlot(player, cmd.squadUid, cmd.slotIndex);
+      case 'buy_hero':
+        return buyHeroFromShop(this.state, player, cmd.shopIndex);
+      case 'sell_hero':
+        return sellPlayerHero(this.state, player, cmd.heroUid);
+      case 'place_hero':
+        return placeHeroOnSlot(player, cmd.heroUid, cmd.slotIndex);
       case 'move_to_bench':
-        return moveSquadToBench(player, cmd.squadUid);
+        return moveHeroToBench(player, cmd.heroUid);
       case 'set_route':
-        return setSquadRoute(player, cmd.squadUid, cmd.route);
-      case 'choose_branch':
-        return chooseSquadBranch(player, cmd.squadUid, cmd.branch);
-      case 'upgrade_mastery':
-        return upgradeSquadMastery(player, cmd.squadUid);
+        return setHeroRoute(player, cmd.heroUid, cmd.route);
+      case 'choose_evolution':
+        return chooseHeroEvolution(player, cmd.heroUid, cmd.star, cmd.branch);
       case 'upgrade_town_hall':
         return upgradeTownHall(player);
       case 'upgrade_fortifications':
@@ -149,10 +156,10 @@ export class MatchEngine {
         return upgradeGuild(player);
       case 'pick_draft_artifact':
         return pickDraftArtifact(player, cmd.artifactId);
-      case 'equip_artifact':
-        return equipArtifactOnSquad(player, cmd.squadUid, cmd.artifactId);
-      case 'unequip_artifact':
-        return unequipArtifactFromSquad(player, cmd.squadUid);
+      case 'equip_item':
+        return equipItemOnHero(player, cmd.heroUid, cmd.artifactId);
+      case 'unequip_item':
+        return unequipItemFromHero(player, cmd.heroUid);
       case 'set_ready':
         player.ready = cmd.ready;
         return { ok: true };
@@ -167,7 +174,6 @@ export class MatchEngine {
     if (!player || !player.alive) {
       return { ok: false, error: 'Игрок не найден или выбыл.' };
     }
-
     if (cmd.type === 'cast_horn') {
       return castBattleHorn(this.state.battle, playerId, cmd.x, cmd.z);
     }
@@ -197,28 +203,21 @@ export class MatchEngine {
     if (this.state.phase !== 'PLANNING') return false;
     this.state.phaseTimerSec = Math.max(0, this.state.phaseTimerSec - dt);
     if (this.state.phaseTimerSec <= 0 || this.startBattleIfReady()) {
-      if (this.state.phase === 'PLANNING') {
-        this.enterBattle();
-      }
+      if (this.state.phase === 'PLANNING') this.enterBattle();
       return true;
     }
     return false;
   }
 
   public enterBattle(): void {
-    // Auto-pick any unpicked artifact drafts so players don't lose a relic
     for (const p of this.state.players) {
       if (!p.alive) continue;
-      if (p.pendingDraft && p.pendingDraft.length > 0) {
-        pickDraftArtifact(p, p.pendingDraft[0]);
+      if (p.pendingDraft && p.pendingDraft.options.length > 0) {
+        pickDraftArtifact(p, p.pendingDraft.options[0]);
       }
       p.ready = false;
-      // Clear purchasedThisRound flags after snapshots are locked
-      for (const sq of p.squads) {
-        sq.purchasedThisRound = false;
-      }
+      for (const h of p.heroes) h.purchasedThisRound = false;
     }
-
     this.state.battle = createBattleState(this.state.round, this.state.players, this.state.map, this.rng);
     this.state.phase = 'BATTLE';
     this.state.phaseTimerSec = BALANCE.battleDurationSec;
@@ -228,20 +227,14 @@ export class MatchEngine {
     if (this.state.phase !== 'BATTLE' || !this.state.battle) return null;
 
     for (const p of this.state.players) {
-      if (p.isBot && p.alive) {
-        runBotBattleTick(this.state.battle, p);
-      }
+      if (p.isBot && p.alive) runBotBattleTick(this.state.battle, p);
     }
 
     stepBattle(this.state.battle, this.state.players, this.state.map, this.rng, dt);
     this.state.phaseTimerSec = Math.max(0, BALANCE.battleDurationSec - this.state.battle.elapsedSec);
 
     const frame = buildBattleFrame(this.state.battle);
-
-    if (this.state.battle.finished) {
-      this.finishBattle();
-    }
-
+    if (this.state.battle.finished) this.finishBattle();
     return frame;
   }
 
@@ -251,7 +244,7 @@ export class MatchEngine {
       round: this.state.round,
       survivorPlayerId: battle.winnerSurvivorId,
       obeliskOwnerId: battle.obelisk.ownerPlayerId,
-      damageStats: Object.values(battle.damageBySquad)
+      damageStats: Object.values(battle.damageByHero)
         .map((s) => ({ ...s, damage: Math.round(s.damage), healing: Math.round(s.healing) }))
         .sort((a, b) => b.damage - a.damage)
         .slice(0, 10),
@@ -261,17 +254,17 @@ export class MatchEngine {
     for (const p of this.state.players) {
       if (!p.alive) continue;
 
-      // Save current deployment as public ghost snapshot for next round's planning
-      p.lastRoundDeployment = p.squads
-        .filter((s) => s.slotIndex !== null)
-        .map<GhostSquadSnapshot>((s) => ({
-          uid: s.uid,
-          defId: s.defId,
-          slotIndex: s.slotIndex!,
-          route: s.route,
-          branch: s.branch,
-          mastery: s.mastery,
-          artifactId: s.artifactId,
+      p.lastRoundDeployment = p.heroes
+        .filter((h) => h.slotIndex !== null)
+        .map<GhostHeroSnapshot>((h) => ({
+          uid: h.uid,
+          defId: h.defId,
+          star: h.star,
+          slotIndex: h.slotIndex!,
+          route: h.route,
+          tier2Branch: h.tier2Branch,
+          tier3Branch: h.tier3Branch,
+          artifactId: h.artifactId,
         }));
 
       const castle = battle.castles.find((c) => c.playerId === p.id);
@@ -284,12 +277,8 @@ export class MatchEngine {
       p.lastRoundDamageTaken = dmgTaken;
       p.lastRoundObeliskGold = obeliskGold;
 
-      // Update lose streak (if took damage or wasn't survivor)
-      if (battle.winnerSurvivorId === p.id) {
-        p.loseStreak = 0;
-      } else {
-        p.loseStreak += 1;
-      }
+      if (battle.winnerSurvivorId === p.id) p.loseStreak = 0;
+      else p.loseStreak += 1;
 
       const income = calculateRoundIncome(p, obeliskGold);
       p.gold += income;
@@ -300,14 +289,12 @@ export class MatchEngine {
         p.alive = false;
         p.eliminatedAtRound = this.state.round;
         eliminated = true;
-        // Return squads and shop back to shared pool
         returnShopToPool(this.state.pool, p.shop);
-        for (const sq of p.squads) {
-          if (this.state.pool[sq.defId] !== undefined) {
-            this.state.pool[sq.defId] += 1;
-          }
+        for (const h of p.heroes) {
+          const copies = Math.pow(BALANCE.mergeCount, h.star - 1);
+          if (this.state.pool[h.defId] !== undefined) this.state.pool[h.defId] += copies;
         }
-        p.squads = [];
+        p.heroes = [];
       }
 
       summary.playerDeltas.push({
@@ -352,16 +339,20 @@ export class MatchEngine {
     this.state.phase = 'PLANNING';
     this.state.phaseTimerSec = BALANCE.planningDurationSec;
 
-    const isDraftRound = BALANCE.artifactDraftRounds.includes(this.state.round);
+    const isDoctrineRound = BALANCE.doctrineDraftRounds.includes(this.state.round);
+    const isItemRound = BALANCE.itemDraftRounds.includes(this.state.round);
 
     for (const p of this.state.players) {
       if (!p.alive) continue;
       p.ready = false;
       p.freeRepositionsLeft = getFreeRepositionsMax(p);
+      p.freeRerollsLeft = getFreeRerollsMax(p);
       returnShopToPool(this.state.pool, p.shop);
       p.shop = rollShopSlots(this.state.pool, p.townHallLevel, this.rng);
-      if (isDraftRound) {
-        p.pendingDraft = generateArtifactDraft(p, this.rng);
+      if (isDoctrineRound) {
+        p.pendingDraft = generateDoctrineDraft(p, this.rng);
+      } else if (isItemRound) {
+        p.pendingDraft = generateItemDraft(this.rng);
       }
     }
   }
@@ -386,8 +377,8 @@ export class MatchEngine {
         fortificationsLevel: p.fortificationsLevel,
         guildLevel: p.guildLevel,
         ready: p.ready,
-        squadCountOnField: p.squads.filter((s) => s.slotIndex !== null).length,
-        globalRelics: p.globalRelics,
+        heroCountOnField: p.heroes.filter((h) => h.slotIndex !== null).length,
+        doctrines: p.doctrines,
         synergies: syn.activeList,
         lastRoundDeployment: p.lastRoundDeployment,
         eliminatedAtRound: p.eliminatedAtRound,

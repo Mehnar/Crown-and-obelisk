@@ -1,11 +1,12 @@
 export type FactionId = 'light' | 'dark' | 'undead';
-export type ClassId = 'tank' | 'ranged' | 'mage' | 'assassin';
+export type ClassId = 'tank' | 'ranged' | 'mage' | 'assassin' | 'summoner' | 'siege';
 export type RouteId = 'center' | 'left' | 'right' | 'guard';
-export type SquadTier = 1 | 2 | 3;
+export type HeroTier = 1 | 2 | 3 | 4 | 5;
 export type BranchKey = 'branchA' | 'branchB';
-export type ArtifactKind = 'global' | 'commander';
+export type ArtifactKind = 'doctrine' | 'item';
+export type StarLevel = 1 | 2 | 3;
 
-export interface SquadBaseStats {
+export interface HeroBaseStats {
   hp: number;
   damage: number;
   armor: number;
@@ -16,8 +17,8 @@ export interface SquadBaseStats {
   lifesteal?: number;
   reflect?: number;
   siegeBonus?: number;
-  commanderBonus?: number;
-  prioritizeCommander?: boolean;
+  heroBonus?: number;
+  prioritizeBackline?: boolean;
   healAmount?: number;
   healRadius?: number;
   healCooldown?: number;
@@ -37,10 +38,12 @@ export interface SquadBaseStats {
   fireZoneDuration?: number;
   deathExplodeRatio?: number;
   deathExplodeRadius?: number;
+  reviveAllyOnce?: boolean;
+  cleaveRatio?: number;
+  doubleStrikeChance?: number;
 }
 
 export interface BranchModifiers {
-  extraSoldiers?: number;
   hpMult?: number;
   damageMult?: number;
   armorBonus?: number;
@@ -52,10 +55,13 @@ export interface BranchModifiers {
   lifestealBonus?: number;
   reflectBonus?: number;
   siegeBonusAdd?: number;
-  commanderBonusAdd?: number;
-  prioritizeCommander?: boolean;
+  heroBonusAdd?: number;
+  prioritizeBackline?: boolean;
   healMult?: number;
+  healAmountAdd?: number;
+  healCooldownMult?: number;
   auraRadiusAdd?: number;
+  poisonDpsAdd?: number;
   poisonDpsMult?: number;
   poisonDurationAdd?: number;
   slowFactorAdd?: number;
@@ -63,10 +69,13 @@ export interface BranchModifiers {
   stunDuration?: number;
   knockback?: number;
   summonInterval?: number;
+  summonIntervalMult?: number;
+  summonCountAdd?: number;
   summonCount?: number;
   summonKind?: 'imp' | 'skeleton';
   summonHp?: number;
   summonDamage?: number;
+  summonStatMult?: number;
   fireZoneDps?: number;
   fireZoneRadius?: number;
   fireZoneDuration?: number;
@@ -76,6 +85,14 @@ export interface BranchModifiers {
   auraDamageMultAdd?: number;
   auraAtkSpeedAdd?: number;
   auraLifestealAdd?: number;
+  auraEnemyBurnAdd?: number;
+  auraEnemySlowAdd?: number;
+  auraHealPerSecAdd?: number;
+  reviveAllyOnce?: boolean;
+  cleaveRatio?: number;
+  doubleStrikeChance?: number;
+  critChanceAdd?: number;
+  critMultAdd?: number;
 }
 
 export interface BranchDef {
@@ -85,7 +102,7 @@ export interface BranchDef {
   modifiers: BranchModifiers;
 }
 
-export interface CommanderAuraDef {
+export interface HeroAuraDef {
   name: string;
   radius: number;
   description: string;
@@ -95,28 +112,25 @@ export interface CommanderAuraDef {
   moveSpeedMult?: number;
   lifesteal?: number;
   aoeRadiusMult?: number;
-  commanderBonus?: number;
   healPerSec?: number;
   enemyBurnDps?: number;
   enemySlow?: number;
   enemyAntiHeal?: number;
 }
 
-export interface SquadDef {
+export interface HeroDef {
   id: string;
   name: string;
   faction: FactionId;
-  classId: ClassId;
-  tier: SquadTier;
+  classes: ClassId[];
+  tier: HeroTier;
   cost: number;
-  soldierCount: number;
-  soldier: SquadBaseStats;
-  commanderHpMult: number;
-  commanderDmgMult: number;
-  commanderArmorBonus: number;
-  aura: CommanderAuraDef;
-  branchA: BranchDef;
-  branchB: BranchDef;
+  stats: HeroBaseStats;
+  aura?: HeroAuraDef;
+  tier2A: BranchDef;
+  tier2B: BranchDef;
+  tier3A: BranchDef;
+  tier3B: BranchDef;
   description: string;
 }
 
@@ -124,6 +138,7 @@ export interface SynergyTierDef {
   count: number;
   description: string;
   effects: {
+    factionOnly?: boolean;
     allArmor?: number;
     allHealMult?: number;
     allRegenPct?: number;
@@ -131,8 +146,7 @@ export interface SynergyTierDef {
     allAtkSpeedMult?: number;
     allLifesteal?: number;
     allHpMult?: number;
-    skeletonOnCommanderDeath?: number;
-    skeletonOnSoldierDeathChance?: number;
+    skeletonOnDeathChance?: number;
     classHpMult?: number;
     classArmor?: number;
     classReflect?: number;
@@ -144,8 +158,11 @@ export interface SynergyTierDef {
     cooldownReduction?: number;
     extraSpellCharges?: number;
     classMoveSpeedMult?: number;
-    classCommanderBonus?: number;
+    classHeroBonus?: number;
     classSiegeBonus?: number;
+    summonHpMult?: number;
+    summonDamageMult?: number;
+    siegeAoeBonus?: number;
   };
 }
 
@@ -172,9 +189,17 @@ export interface ArtifactDef {
     deathExplodeRadius?: number;
     roundGoldBonus?: number;
     freeRepositionBonus?: number;
+    freeRerollsPerRound?: number;
+    castleHpDelta?: number;
+    instantGoldBonus?: number;
+    allLifesteal?: number;
+    eliteMaxBoardSize?: number;
+    eliteHpMult?: number;
+    eliteDmgMult?: number;
     obeliskDmgMult?: number;
     obeliskArmorBonus?: number;
     obeliskCaptureMult?: number;
+    // Item (hero-equipped) effects
     auraRadius?: number;
     auraArmor?: number;
     auraHpMult?: number;
@@ -183,7 +208,7 @@ export interface ArtifactDef {
     auraAntiHeal?: number;
     auraAtkSpeedMult?: number;
     auraMoveSpeedMult?: number;
-    commanderHpMult?: number;
+    heroHpMult?: number;
     reflect?: number;
     siegeBonus?: number;
     towerDmgTakenMult?: number;
@@ -218,14 +243,15 @@ export interface BalanceConfig {
   rerollCost: number;
   shopSlots: number;
   benchSlots: number;
+  fieldSlotsCount: number;
   sellRefundRatio: number;
   freeRepositionsPerRound: number;
   extraRepositionCost: number;
-  branchCost: number;
-  masteryCost: number;
-  masteryHpMult: number;
-  masteryDamageMult: number;
-  artifactDraftRounds: number[];
+  mergeCount: number;
+  starHpMult: Record<StarLevel, number>;
+  starDmgMult: Record<StarLevel, number>;
+  doctrineDraftRounds: number[];
+  itemDraftRounds: number[];
   planningDurationSec: number;
   battleDurationSec: number;
   roundSummarySec: number;
@@ -241,18 +267,19 @@ export interface BalanceConfig {
   obeliskStrikeGold: number;
   obeliskMaxGoldPerRound: number;
   hornDurationSec: number;
-  hornMaxSquads: number;
-  poolCountsByTier: Record<SquadTier, number>;
-  shopOddsByTownHall: Record<number, Record<SquadTier, number>>;
+  hornMaxHeroes: number;
+  maxSummonsPerPlayer: number;
+  poolCountsByTier: Record<HeroTier, number>;
+  shopOddsByTownHall: Record<number, Record<HeroTier, number>>;
   townHall: {
     maxLevel: number;
-    upgradeCosts: Record<number, number>; // cost to reach key level (2, 3, 4)
-    maxSquads: Record<number, number>;
+    upgradeCosts: Record<number, number>;
+    maxUnits: Record<number, number>;
     goldBonus: Record<number, number>;
   };
   fortifications: {
     maxLevel: number;
-    upgradeCosts: Record<number, number>; // cost to reach level 2, 3
+    upgradeCosts: Record<number, number>;
     towerCount: Record<number, number>;
     towerHp: Record<number, number>;
     towerDamage: Record<number, number>;
@@ -261,7 +288,7 @@ export interface BalanceConfig {
   };
   guild: {
     maxLevel: number;
-    upgradeCosts: Record<number, number>; // cost to reach level 2, 3
+    upgradeCosts: Record<number, number>;
     spellPowerMult: Record<number, number>;
   };
 }

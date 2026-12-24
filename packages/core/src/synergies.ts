@@ -1,48 +1,93 @@
-import { ARTIFACT_MAP, SQUAD_MAP, SYNERGIES } from '@crown/data';
+import { ARTIFACT_MAP, HERO_MAP, SYNERGIES } from '@crown/data';
 import type { ClassId, FactionId } from '@crown/data';
-import type { ActiveSynergyInfo, ComputedPlayerSynergies, PlayerState } from './types.js';
+import type {
+  ActiveSynergyInfo,
+  ComputedPlayerSynergies,
+  FactionSynergyBonus,
+  PlayerState,
+} from './types.js';
 
-export function computePlayerSynergies(player: PlayerState): ComputedPlayerSynergies {
-  const factionCounts: Record<FactionId, number> = { light: 0, dark: 0, undead: 0 };
-  const classCounts: Record<ClassId, number> = { tank: 0, ranged: 0, mage: 0, assassin: 0 };
+function emptyFactionBonus(): FactionSynergyBonus {
+  return {
+    armor: 0,
+    healMult: 0,
+    regenPct: 0,
+    damageMult: 0,
+    atkSpeedMult: 0,
+    lifesteal: 0,
+    hpMult: 0,
+    skeletonOnDeathChance: 0,
+  };
+}
 
+/**
+ * Returns all factions a hero counts as, accounting for cross-faction Doctrines
+ * like Fall from Grace (Light -> Undead) and Chaos Pact (Undead -> Dark).
+ */
+export function getHeroEffectiveFactions(baseFaction: FactionId, doctrines: string[]): FactionId[] {
+  const factions = new Set<FactionId>([baseFaction]);
   const extraRules: Array<{ from: FactionId; to: FactionId }> = [];
-  for (const relicId of player.globalRelics) {
-    const def = ARTIFACT_MAP[relicId];
+  for (const docId of doctrines) {
+    const def = ARTIFACT_MAP[docId];
     if (def?.effects.extraFactionFrom && def.effects.extraFactionTo) {
       extraRules.push({ from: def.effects.extraFactionFrom, to: def.effects.extraFactionTo });
     }
   }
-
-  const deployed = player.squads.filter((s) => s.slotIndex !== null);
-  for (const sq of deployed) {
-    const def = SQUAD_MAP[sq.defId];
-    if (!def) continue;
-
-    const factions = new Set<FactionId>([def.faction]);
-    // Chain cross-faction rules (e.g. Light -> Undead -> Dark)
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const rule of extraRules) {
-        if (factions.has(rule.from) && !factions.has(rule.to)) {
-          factions.add(rule.to);
-          changed = true;
-        }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const rule of extraRules) {
+      if (factions.has(rule.from) && !factions.has(rule.to)) {
+        factions.add(rule.to);
+        changed = true;
       }
     }
+  }
+  return [...factions];
+}
 
-    for (const f of factions) {
+/**
+ * Computes active synergies strictly by UNIQUE deployed hero defId (Underlords rule!).
+ * Two identical Paladins on the board only count as 1 Light / 1 Tank.
+ */
+export function computePlayerSynergies(player: PlayerState): ComputedPlayerSynergies {
+  const factionCounts: Record<FactionId, number> = { light: 0, dark: 0, undead: 0 };
+  const classCounts: Record<ClassId, number> = {
+    tank: 0,
+    ranged: 0,
+    mage: 0,
+    assassin: 0,
+    summoner: 0,
+    siege: 0,
+  };
+
+  // Strictly deduplicate by hero defId among deployed heroes
+  const seenHeroIds = new Set<string>();
+  for (const h of player.heroes) {
+    if (h.slotIndex === null) continue;
+    if (seenHeroIds.has(h.defId)) continue;
+    seenHeroIds.add(h.defId);
+
+    const def = HERO_MAP[h.defId];
+    if (!def) continue;
+
+    for (const f of getHeroEffectiveFactions(def.faction, player.doctrines)) {
       factionCounts[f] += 1;
     }
-    classCounts[def.classId] += 1;
+    for (const c of def.classes) classCounts[c] += 1;
   }
 
   const result: ComputedPlayerSynergies = {
+    uniqueHeroCount: seenHeroIds.size,
     factionCounts,
     classCounts,
     activeList: [],
     dominantFaction: pickDominantFaction(factionCounts),
+    factionBonuses: {
+      light: emptyFactionBonus(),
+      dark: emptyFactionBonus(),
+      undead: emptyFactionBonus(),
+    },
     allArmor: 0,
     allHealMult: 1,
     allRegenPct: 0,
@@ -50,8 +95,7 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
     allAtkSpeedMult: 1,
     allLifesteal: 0,
     allHpMult: 1,
-    skeletonOnCommanderDeath: 0,
-    skeletonOnSoldierDeathChance: 0,
+    skeletonOnDeathChance: 0,
     tankHpMult: 1,
     tankArmor: 0,
     tankReflect: 0,
@@ -63,8 +107,12 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
     cooldownReduction: 0,
     extraSpellCharges: 0,
     assassinMoveSpeedMult: 1,
-    assassinCommanderBonus: 0,
+    assassinHeroBonus: 0,
     assassinSiegeBonus: 0,
+    summonerHpMult: 1,
+    summonerDmgMult: 1,
+    siegeBonus: 0,
+    siegeAoeBonus: 0,
   };
 
   for (const syn of SYNERGIES) {
@@ -72,14 +120,20 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
       syn.kind === 'faction'
         ? factionCounts[syn.id as FactionId]
         : classCounts[syn.id as ClassId];
-
     if (count === 0) continue;
 
     let bestTier = null;
+    let nextTierCount = syn.tiers[syn.tiers.length - 1].count;
     for (const tier of syn.tiers) {
       if (count >= tier.count) {
         bestTier = tier;
+      } else {
+        nextTierCount = tier.count;
+        break;
       }
+    }
+    if (bestTier && bestTier === syn.tiers[syn.tiers.length - 1]) {
+      nextTierCount = bestTier.count;
     }
 
     const info: ActiveSynergyInfo = {
@@ -87,21 +141,37 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
       kind: syn.kind,
       count,
       activeTierCount: bestTier ? bestTier.count : null,
+      nextTierCount,
       description: bestTier ? bestTier.description : syn.tiers[0].description,
     };
     result.activeList.push(info);
 
     if (!bestTier) continue;
     const e = bestTier.effects;
-    if (e.allArmor) result.allArmor += e.allArmor;
-    if (e.allHealMult) result.allHealMult += e.allHealMult;
-    if (e.allRegenPct) result.allRegenPct += e.allRegenPct;
-    if (e.allDamageMult) result.allDamageMult += e.allDamageMult;
-    if (e.allAtkSpeedMult) result.allAtkSpeedMult += e.allAtkSpeedMult;
-    if (e.allLifesteal) result.allLifesteal += e.allLifesteal;
-    if (e.allHpMult) result.allHpMult += e.allHpMult;
-    if (e.skeletonOnCommanderDeath) result.skeletonOnCommanderDeath += e.skeletonOnCommanderDeath;
-    if (e.skeletonOnSoldierDeathChance) result.skeletonOnSoldierDeathChance = Math.max(result.skeletonOnSoldierDeathChance, e.skeletonOnSoldierDeathChance);
+    if (syn.kind === 'faction' && e.factionOnly) {
+      const fb = result.factionBonuses[syn.id as FactionId];
+      if (e.allArmor) fb.armor += e.allArmor;
+      if (e.allHealMult) fb.healMult += e.allHealMult;
+      if (e.allRegenPct) fb.regenPct += e.allRegenPct;
+      if (e.allDamageMult) fb.damageMult += e.allDamageMult;
+      if (e.allAtkSpeedMult) fb.atkSpeedMult += e.allAtkSpeedMult;
+      if (e.allLifesteal) fb.lifesteal += e.allLifesteal;
+      if (e.allHpMult) fb.hpMult += e.allHpMult;
+      if (e.skeletonOnDeathChance) {
+        fb.skeletonOnDeathChance = Math.max(fb.skeletonOnDeathChance, e.skeletonOnDeathChance);
+      }
+    } else {
+      if (e.allArmor) result.allArmor += e.allArmor;
+      if (e.allHealMult) result.allHealMult += e.allHealMult;
+      if (e.allRegenPct) result.allRegenPct += e.allRegenPct;
+      if (e.allDamageMult) result.allDamageMult += e.allDamageMult;
+      if (e.allAtkSpeedMult) result.allAtkSpeedMult += e.allAtkSpeedMult;
+      if (e.allLifesteal) result.allLifesteal += e.allLifesteal;
+      if (e.allHpMult) result.allHpMult += e.allHpMult;
+      if (e.skeletonOnDeathChance) {
+        result.skeletonOnDeathChance = Math.max(result.skeletonOnDeathChance, e.skeletonOnDeathChance);
+      }
+    }
 
     if (syn.id === 'tank') {
       if (e.classHpMult) result.tankHpMult += e.classHpMult;
@@ -118,8 +188,14 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
       if (e.extraSpellCharges) result.extraSpellCharges += e.extraSpellCharges;
     } else if (syn.id === 'assassin') {
       if (e.classMoveSpeedMult) result.assassinMoveSpeedMult += e.classMoveSpeedMult;
-      if (e.classCommanderBonus) result.assassinCommanderBonus += e.classCommanderBonus;
+      if (e.classHeroBonus) result.assassinHeroBonus += e.classHeroBonus;
       if (e.classSiegeBonus) result.assassinSiegeBonus += e.classSiegeBonus;
+    } else if (syn.id === 'summoner') {
+      if (e.summonHpMult) result.summonerHpMult += e.summonHpMult;
+      if (e.summonDamageMult) result.summonerDmgMult += e.summonDamageMult;
+    } else if (syn.id === 'siege') {
+      if (e.classSiegeBonus) result.siegeBonus += e.classSiegeBonus;
+      if (e.siegeAoeBonus) result.siegeAoeBonus += e.siegeAoeBonus;
     }
   }
 

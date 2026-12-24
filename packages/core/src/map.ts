@@ -3,7 +3,7 @@ import type { ArenaMap, DeploymentSlot, Obstacle, PlayerCorner } from './types.j
 
 /**
  * Generates a symmetric parametric arena for 2, 3, or 4 players.
- * Castles sit evenly around a circle; obstacles rotate each round to force adaptation.
+ * Each corner has a 4x3 = 12 deployment slot grid in front of the Castle & Towers.
  */
 export function generateArenaMap(playerCount: number, round: number): ArenaMap {
   const n = Math.max(2, Math.min(4, playerCount));
@@ -12,34 +12,38 @@ export function generateArenaMap(playerCount: number, round: number): ArenaMap {
 
   const corners: PlayerCorner[] = [];
   for (let i = 0; i < n; i++) {
-    // Place player 0 at bottom-ish (+Z) facing toward (0,0) for natural RTS view
     const angle = Math.PI / 2 + (i * 2 * Math.PI) / n;
     const cx = Math.cos(angle) * castleRing;
     const cz = Math.sin(angle) * castleRing;
 
-    // Direction from castle toward center (0, 0)
     const inX = -Math.cos(angle);
     const inZ = -Math.sin(angle);
-    // Tangent vector (to player's right when facing center)
     const tanX = -inZ;
     const tanZ = inX;
 
     const towerPositions: [{ x: number; z: number }, { x: number; z: number }] = [
-      { x: round2(cx + inX * 6.8 + tanX * -4.2), z: round2(cz + inZ * 6.8 + tanZ * -4.2) },
-      { x: round2(cx + inX * 6.8 + tanX * 4.2), z: round2(cz + inZ * 6.8 + tanZ * 4.2) },
+      { x: round2(cx + inX * 6.5 + tanX * -5.4), z: round2(cz + inZ * 6.5 + tanZ * -5.4) },
+      { x: round2(cx + inX * 6.5 + tanX * 5.4), z: round2(cz + inZ * 6.5 + tanZ * 5.4) },
     ];
 
-    // 6 deployment slots in 2 staggered rows (front 3 closer to center, back 3 behind)
-    const slots: DeploymentSlot[] = [
-      // Front row (0, 1, 2)
-      { slotIndex: 0, playerIndex: i, x: round2(cx + inX * 14.5 + tanX * -6.0), z: round2(cz + inZ * 14.5 + tanZ * -6.0) },
-      { slotIndex: 1, playerIndex: i, x: round2(cx + inX * 15.2), z: round2(cz + inZ * 15.2) },
-      { slotIndex: 2, playerIndex: i, x: round2(cx + inX * 14.5 + tanX * 6.0), z: round2(cz + inZ * 14.5 + tanZ * 6.0) },
-      // Back row (3, 4, 5)
-      { slotIndex: 3, playerIndex: i, x: round2(cx + inX * 10.6 + tanX * -5.4), z: round2(cz + inZ * 10.6 + tanZ * -5.4) },
-      { slotIndex: 4, playerIndex: i, x: round2(cx + inX * 10.8), z: round2(cz + inZ * 10.8) },
-      { slotIndex: 5, playerIndex: i, x: round2(cx + inX * 10.6 + tanX * 5.4), z: round2(cz + inZ * 10.6 + tanZ * 5.4) },
-    ];
+    // 4x3 = 12 deployment slots (row 0 = front, row 2 = back; col 0..3 left-to-right)
+    const slots: DeploymentSlot[] = [];
+    const colOffsets = [-5.4, -1.8, 1.8, 5.4];
+    const rowDepths = [17.0, 13.4, 9.8];
+
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 4; col++) {
+        const slotIndex = row * 4 + col;
+        slots.push({
+          slotIndex,
+          playerIndex: i,
+          row,
+          col,
+          x: round2(cx + inX * rowDepths[row] + tanX * colOffsets[col]),
+          z: round2(cz + inZ * rowDepths[row] + tanZ * colOffsets[col]),
+        });
+      }
+    }
 
     corners.push({
       playerIndex: i,
@@ -66,10 +70,9 @@ export function generateArenaMap(playerCount: number, round: number): ArenaMap {
 
 function buildRotatingObstacles(playerCount: number, layoutIndex: number): Obstacle[] {
   const obstacles: Obstacle[] = [];
-  const baseAngleOffset = Math.PI / 2 + Math.PI / playerCount; // midpoints between castles
+  const baseAngleOffset = Math.PI / 2 + Math.PI / playerCount;
 
   if (layoutIndex === 0) {
-    // Layout 0: Outer pillars between adjacent castles — open center
     for (let i = 0; i < playerCount; i++) {
       const a = baseAngleOffset + (i * 2 * Math.PI) / playerCount;
       obstacles.push({
@@ -90,7 +93,6 @@ function buildRotatingObstacles(playerCount: number, layoutIndex: number): Obsta
       });
     }
   } else if (layoutIndex === 1) {
-    // Layout 1: Inner ring guardians framing the Obelisk into corridors
     for (let i = 0; i < playerCount; i++) {
       const a = baseAngleOffset + (i * 2 * Math.PI) / playerCount;
       obstacles.push({
@@ -111,7 +113,6 @@ function buildRotatingObstacles(playerCount: number, layoutIndex: number): Obsta
       });
     }
   } else {
-    // Layout 2: Wide flanking rocks forcing diagonal pushes
     for (let i = 0; i < playerCount; i++) {
       const a = baseAngleOffset + (i * 2 * Math.PI) / playerCount;
       obstacles.push({
@@ -136,18 +137,14 @@ function buildRotatingObstacles(playerCount: number, layoutIndex: number): Obsta
   return obstacles;
 }
 
-/**
- * Returns the left and right opponent indices for a player on the ring.
- * Matches camera facing from castle toward center.
- */
 export function getNeighborIndices(playerIndex: number, playerCount: number): { left: number; right: number } {
   const n = Math.max(2, playerCount);
   if (n === 2) {
     const opp = (playerIndex + 1) % 2;
     return { left: opp, right: opp };
   }
-  const right = (playerIndex + 1) % n;
-  const left = (playerIndex - 1 + n) % n;
+  const left = (playerIndex + 1) % n;
+  const right = (playerIndex - 1 + n) % n;
   return { left, right };
 }
 

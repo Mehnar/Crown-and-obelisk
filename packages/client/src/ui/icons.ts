@@ -20,9 +20,16 @@ export function classIcon(classId: ClassId, size = 14): string {
   if (classId === 'mage') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#ba68c8"><path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2z"/></svg>`;
   }
+  if (classId === 'summoner') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="#2dd4bf"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>`;
+  }
+  if (classId === 'siege') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#f97316"><path d="M4 17l10-10 3 3L7 20H4v-3zm12-12l2-2 3 3-2 2-3-3zM5 6h5v2H5V6z"/></svg>`;
+  }
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#ffb74d" stroke-width="2.2" stroke-linecap="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4"/></svg>`;
 }
 
-export function tierStars(tier: number): string {
-  return `<span class="tier-stars">${'★'.repeat(tier)}</span>`;
+export function mergeStars(star: 1 | 2 | 3): string {
+  const cls = star === 3 ? 'star-3' : star === 2 ? 'star-2' : 'star-1';
+  return `<span class="merge-stars ${cls}">${'★'.repeat(star)}</span>`;
 }

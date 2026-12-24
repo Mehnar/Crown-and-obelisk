@@ -3,6 +3,7 @@ import { SPELL_BY_FACTION } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
+import { generateHeroPortraits } from './scene/PortraitRenderer.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
@@ -14,21 +15,23 @@ const uiRoot = document.getElementById('ui-root')!;
 
 const sound = new SoundEngine();
 const net = new NetClient();
+const heroPortraits = generateHeroPortraits();
 
 let currentLobby: LobbyState | null = null;
 let currentSnapshot: ClientSnapshot | null = null;
-let selectedSquadUid: string | null = null;
+let selectedHeroUid: string | null = null;
 let activeBattleTargetMode: 'horn' | 'spell' | null = null;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
 let pendingQuickPlay = false;
+let lastSeenMergeSeq = 0;
 
 const toastContainer = document.createElement('div');
 toastContainer.className = 'toast-container';
 
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
-hintBar.textContent = 'Камера: WASD / ПКМ • Поворот: Q/E • Зум: колесо • Замок: C • Обелиск: Space • Бой: [1] Рог / [2] Магия';
+hintBar.textContent = 'Камера: WASD / ЛКМ по земле / ПКМ • Поворот: Q/E • Зум: колесо • Замок: C • Обелиск: Space • Бой: [1] Рог / [2] Магия';
 
 function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
   const el = document.createElement('div');
@@ -39,18 +42,24 @@ function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): voi
 }
 
 const scene = new SceneManager(canvasRoot, {
-  onSelectSquad(uid) {
+  onSelectHero(uid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    selectedSquadUid = uid;
+    selectedHeroUid = uid;
     sound.click();
-    scene.applySnapshot(currentSnapshot, selectedSquadUid);
-    planningHud.update(currentSnapshot, selectedSquadUid);
+    scene.applySnapshot(currentSnapshot, selectedHeroUid);
+    planningHud.update(currentSnapshot, selectedHeroUid);
+  },
+  onPlaceHero(heroUid, slotIndex) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    selectedHeroUid = heroUid;
+    sound.click();
+    net.sendPlanning({ type: 'place_hero', heroUid, slotIndex });
   },
   onClickSlot(slotIndex) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    if (selectedSquadUid) {
+    if (selectedHeroUid) {
       sound.click();
-      net.sendPlanning({ type: 'place_squad', squadUid: selectedSquadUid, slotIndex });
+      net.sendPlanning({ type: 'place_hero', heroUid: selectedHeroUid, slotIndex });
     }
   },
   onClickGround(x, z) {
@@ -95,55 +104,60 @@ const lobbyUi = new LobbyUI({
   },
 });
 
-const planningHud = new PlanningHUD({
-  onCommand(cmd) {
-    if (
-      cmd.type === 'buy_squad' ||
-      cmd.type === 'upgrade_town_hall' ||
-      cmd.type === 'upgrade_fortifications' ||
-      cmd.type === 'upgrade_guild' ||
-      cmd.type === 'choose_branch' ||
-      cmd.type === 'upgrade_mastery'
-    ) {
-      sound.buy();
-    } else if (cmd.type === 'sell_squad') {
-      sound.coin();
-    } else {
-      sound.click();
-    }
-    net.sendPlanning(cmd);
+const planningHud = new PlanningHUD(
+  {
+    onCommand(cmd) {
+      if (
+        cmd.type === 'buy_hero' ||
+        cmd.type === 'upgrade_town_hall' ||
+        cmd.type === 'upgrade_fortifications' ||
+        cmd.type === 'upgrade_guild' ||
+        cmd.type === 'choose_evolution'
+      ) {
+        sound.buy();
+      } else if (cmd.type === 'sell_hero') {
+        sound.coin();
+      } else {
+        sound.click();
+      }
+      net.sendPlanning(cmd);
+    },
+    onSelectHero(uid) {
+      selectedHeroUid = uid;
+      if (currentSnapshot) {
+        scene.applySnapshot(currentSnapshot, selectedHeroUid);
+        planningHud.update(currentSnapshot, selectedHeroUid);
+      }
+    },
+    onToggleMute() {
+      sound.muted = !sound.muted;
+      if (currentSnapshot) planningHud.update(currentSnapshot, selectedHeroUid);
+    },
+    onFocusCastle() {
+      if (currentSnapshot) scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+    },
+    isMuted: () => sound.muted,
   },
-  onSelectSquad(uid) {
-    selectedSquadUid = uid;
-    if (currentSnapshot) {
-      scene.applySnapshot(currentSnapshot, selectedSquadUid);
-      planningHud.update(currentSnapshot, selectedSquadUid);
-    }
-  },
-  onToggleMute() {
-    sound.muted = !sound.muted;
-    if (currentSnapshot) planningHud.update(currentSnapshot, selectedSquadUid);
-  },
-  onFocusCastle() {
-    if (currentSnapshot) scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
-  },
-  isMuted: () => sound.muted,
-});
+  heroPortraits,
+);
 
 const artifactModal = new ArtifactModal((artifactId) => {
   sound.coin();
   net.sendPlanning({ type: 'pick_draft_artifact', artifactId });
 });
 
-const battleHud = new BattleHUD({
-  onSelectTargeting(mode) {
-    setTargeting(mode);
+const battleHud = new BattleHUD(
+  {
+    onSelectTargeting(mode) {
+      setTargeting(mode);
+    },
+    onRestart() {
+      sound.horn();
+      net.restartMatch();
+    },
   },
-  onRestart() {
-    sound.horn();
-    net.restartMatch();
-  },
-});
+  heroPortraits,
+);
 
 function setTargeting(mode: 'horn' | 'spell' | null): void {
   activeBattleTargetMode = mode;
@@ -176,18 +190,18 @@ uiRoot.appendChild(artifactModal.getElement());
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
 
-// Global hotkeys — [1] Horn, [2] Spell, [C] Focus Castle (NO conflict with WASD/QE camera!)
+// Global hotkeys using physical e.code so Russian keyboard layout works cleanly
 window.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
-  const k = e.key.toLowerCase();
-  if (k === 'c' && currentSnapshot) {
+  const tag = (e.target as HTMLElement)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.code === 'KeyC' && currentSnapshot) {
     scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
     return;
   }
   if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE') return;
-  if (k === '1') {
+  if (e.code === 'Digit1') {
     setTargeting(activeBattleTargetMode === 'horn' ? null : 'horn');
-  } else if (k === '2') {
+  } else if (e.code === 'Digit2') {
     setTargeting(activeBattleTargetMode === 'spell' ? null : 'spell');
   }
 });
@@ -247,7 +261,7 @@ net.onMessage((msg) => {
 
     if (prevPhase !== currentSnapshot.phase) {
       if (currentSnapshot.phase === 'BATTLE') {
-        selectedSquadUid = null;
+        selectedHeroUid = null;
         battleHud.clearLogs();
         sound.horn();
       } else if (currentSnapshot.phase === 'GAME_OVER') {
@@ -256,12 +270,35 @@ net.onMessage((msg) => {
       prevPhase = currentSnapshot.phase;
     }
 
-    if (selectedSquadUid && !currentSnapshot.self.squads.some((s) => s.uid === selectedSquadUid)) {
-      selectedSquadUid = null;
+    // Auto-select newly merged hero so the player immediately sees its free A/B evolution branch!
+    if (currentSnapshot.self.mergeSeq < lastSeenMergeSeq) {
+      lastSeenMergeSeq = 0;
+    }
+    if (currentSnapshot.self.mergeSeq > lastSeenMergeSeq) {
+      lastSeenMergeSeq = currentSnapshot.self.mergeSeq;
+      const mergedUid = currentSnapshot.self.lastMergedUid;
+      const mergedHero = mergedUid
+        ? currentSnapshot.self.heroes.find((h) => h.uid === mergedUid)
+        : undefined;
+      if (mergedHero) {
+        sound.victory();
+        showToast(`★ Слияние! Герой улучшен до ${'★'.repeat(mergedHero.star)}`, 'info');
+        if (
+          currentSnapshot.phase === 'PLANNING' &&
+          ((mergedHero.star >= 2 && !mergedHero.tier2Branch) ||
+            (mergedHero.star >= 3 && !mergedHero.tier3Branch))
+        ) {
+          selectedHeroUid = mergedHero.uid;
+        }
+      }
     }
 
-    scene.applySnapshot(currentSnapshot, selectedSquadUid);
-    planningHud.update(currentSnapshot, selectedSquadUid);
+    if (selectedHeroUid && !currentSnapshot.self.heroes.some((h) => h.uid === selectedHeroUid)) {
+      selectedHeroUid = null;
+    }
+
+    scene.applySnapshot(currentSnapshot, selectedHeroUid);
+    planningHud.update(currentSnapshot, selectedHeroUid);
     battleHud.updateFromSnapshot(currentSnapshot);
     artifactModal.update(
       currentSnapshot.self.pendingDraft,
@@ -279,9 +316,12 @@ net.onMessage((msg) => {
       if (ev.type === 'obelisk_lightning') {
         sound.lightning();
         battleHud.pushLog(`⚡ Обелиск ударил (-${Math.round(ev.amount ?? 0)} HP)`);
-      } else if (ev.type === 'commander_died') {
+      } else if (ev.type === 'hero_died') {
         sound.deathBell();
-        battleHud.pushLog(`☠ Командир пал — аура отключена!`);
+        battleHud.pushLog(`☠ Герой пал!`);
+      } else if (ev.type === 'revive') {
+        sound.heal();
+        battleHud.pushLog(`✨ Герой воскрешён!`);
       } else if (ev.type === 'castle_shield') {
         battleHud.pushLog(`🛡 Щит замка (лимит -25 HP)`);
       } else if (ev.type === 'player_eliminated') {

@@ -1,12 +1,12 @@
-import { BALANCE, SQUADS, SQUAD_MAP } from '@crown/data';
-import type { SquadTier } from '@crown/data';
+import { BALANCE, HEROES, HERO_MAP } from '@crown/data';
+import type { HeroTier, StarLevel } from '@crown/data';
 import type { SeededRng } from './rng.js';
-import type { CommandResult, MatchState, PlayerState, SquadInstance } from './types.js';
+import type { CommandResult, HeroInstance, MatchState, PlayerState } from './types.js';
 
 export function createInitialPool(): Record<string, number> {
   const pool: Record<string, number> = {};
-  for (const sq of SQUADS) {
-    pool[sq.id] = BALANCE.poolCountsByTier[sq.tier];
+  for (const h of HEROES) {
+    pool[h.id] = BALANCE.poolCountsByTier[h.tier];
   }
   return pool;
 }
@@ -33,8 +33,7 @@ export function rollShopSlots(
     const targetTier = pickTier(odds, rng);
     let chosen = drawFromTier(pool, targetTier, rng);
     if (!chosen) {
-      // Fallback to any available tier
-      for (const fallbackTier of [1, 2, 3] as SquadTier[]) {
+      for (const fallbackTier of [1, 2, 3, 4, 5] as HeroTier[]) {
         chosen = drawFromTier(pool, fallbackTier, rng);
         if (chosen) break;
       }
@@ -48,20 +47,23 @@ export function rollShopSlots(
   return slots;
 }
 
-function pickTier(odds: Record<SquadTier, number>, rng: SeededRng): SquadTier {
+function pickTier(odds: Record<HeroTier, number>, rng: SeededRng): HeroTier {
   const r = rng.next();
-  if (r < odds[1]) return 1;
-  if (r < odds[1] + odds[2]) return 2;
-  return 3;
+  let acc = 0;
+  for (const t of [1, 2, 3, 4, 5] as HeroTier[]) {
+    acc += odds[t] ?? 0;
+    if (r < acc) return t;
+  }
+  return 1;
 }
 
-function drawFromTier(pool: Record<string, number>, tier: SquadTier, rng: SeededRng): string | null {
+function drawFromTier(pool: Record<string, number>, tier: HeroTier, rng: SeededRng): string | null {
   const candidates: string[] = [];
-  for (const sq of SQUADS) {
-    if (sq.tier !== tier) continue;
-    const count = pool[sq.id] ?? 0;
+  for (const h of HEROES) {
+    if (h.tier !== tier) continue;
+    const count = pool[h.id] ?? 0;
     for (let k = 0; k < count; k++) {
-      candidates.push(sq.id);
+      candidates.push(h.id);
     }
   }
   if (candidates.length === 0) return null;
@@ -69,16 +71,20 @@ function drawFromTier(pool: Record<string, number>, tier: SquadTier, rng: Seeded
 }
 
 export function rerollPlayerShop(state: MatchState, player: PlayerState, rng: SeededRng): CommandResult {
-  if (player.gold < BALANCE.rerollCost) {
-    return { ok: false, error: 'Недостаточно золота для обновления магазина.' };
+  if (player.freeRerollsLeft > 0) {
+    player.freeRerollsLeft -= 1;
+  } else {
+    if (player.gold < BALANCE.rerollCost) {
+      return { ok: false, error: 'Недостаточно золота для обновления магазина.' };
+    }
+    player.gold -= BALANCE.rerollCost;
   }
-  player.gold -= BALANCE.rerollCost;
   returnShopToPool(state.pool, player.shop);
   player.shop = rollShopSlots(state.pool, player.townHallLevel, rng);
   return { ok: true };
 }
 
-export function buySquadFromShop(
+export function buyHeroFromShop(
   state: MatchState,
   player: PlayerState,
   shopIndex: number,
@@ -88,18 +94,21 @@ export function buySquadFromShop(
   }
   const defId = player.shop[shopIndex];
   if (!defId) {
-    return { ok: false, error: 'Этот отряд уже куплен.' };
+    return { ok: false, error: 'Этот герой уже куплен.' };
   }
-  const def = SQUAD_MAP[defId];
+  const def = HERO_MAP[defId];
   if (!def) {
-    return { ok: false, error: 'Отряд не найден.' };
+    return { ok: false, error: 'Герой не найден.' };
   }
   if (player.gold < def.cost) {
     return { ok: false, error: 'Недостаточно золота.' };
   }
 
-  const maxField = BALANCE.townHall.maxSquads[player.townHallLevel] ?? 2;
-  const fieldCount = player.squads.filter((s) => s.slotIndex !== null).length;
+  const maxField = BALANCE.townHall.maxUnits[player.townHallLevel] ?? 3;
+  const fieldCount = player.heroes.filter((h) => h.slotIndex !== null).length;
+  const existing1StarCount = player.heroes.filter((h) => h.defId === defId && h.star === 1).length;
+  const willMergeImmediately = existing1StarCount >= BALANCE.mergeCount - 1;
+
   let targetSlot: number | null = null;
   let targetBench: number | null = null;
 
@@ -107,20 +116,21 @@ export function buySquadFromShop(
     targetSlot = findFreeFieldSlot(player);
   } else {
     targetBench = findFreeBenchSlot(player);
-    if (targetBench === null) {
-      return { ok: false, error: 'Нет свободного места на поле и в резерве.' };
+    if (targetBench === null && !willMergeImmediately) {
+      return { ok: false, error: 'Нет свободного места на поле и в резерве (7).' };
     }
   }
 
   state.uidCounter += 1;
-  const squad: SquadInstance = {
-    uid: `sq_${state.uidCounter}`,
+  const hero: HeroInstance = {
+    uid: `h_${state.uidCounter}`,
     defId,
+    star: 1,
     slotIndex: targetSlot,
     benchIndex: targetBench,
     route: 'center',
-    branch: null,
-    mastery: false,
+    tier2Branch: null,
+    tier3Branch: null,
     artifactId: null,
     investedGold: def.cost,
     purchasedThisRound: true,
@@ -128,50 +138,119 @@ export function buySquadFromShop(
 
   player.gold -= def.cost;
   player.shop[shopIndex] = null;
-  player.squads.push(squad);
+  player.heroes.push(hero);
+
+  // Underlords 3-in-1 cascading auto-merge (1★ -> 2★ -> 3★)!
+  resolveAutoMerges(player);
   return { ok: true };
 }
 
-export function sellPlayerSquad(
+export function resolveAutoMerges(player: PlayerState): string[] {
+  const mergedUids: string[] = [];
+  let merged = true;
+
+  while (merged) {
+    merged = false;
+    const groups = new Map<string, HeroInstance[]>();
+    for (const h of player.heroes) {
+      if (h.star >= 3) continue;
+      const key = `${h.defId}|${h.star}`;
+      const list = groups.get(key);
+      if (list) list.push(h);
+      else groups.set(key, [h]);
+    }
+
+    for (const list of groups.values()) {
+      if (list.length < BALANCE.mergeCount) continue;
+
+      // Pick best survivor: prefer on field, then with branch, then with item, then lowest slot/bench
+      list.sort((a, b) => {
+        const af = a.slotIndex !== null ? 0 : 1;
+        const bf = b.slotIndex !== null ? 0 : 1;
+        if (af !== bf) return af - bf;
+        const ab = a.tier2Branch ? 0 : 1;
+        const bb = b.tier2Branch ? 0 : 1;
+        if (ab !== bb) return ab - bb;
+        const ai = a.artifactId ? 0 : 1;
+        const bi = b.artifactId ? 0 : 1;
+        if (ai !== bi) return ai - bi;
+        return (a.slotIndex ?? a.benchIndex ?? 99) - (b.slotIndex ?? b.benchIndex ?? 99);
+      });
+
+      const survivor = list[0];
+      const consumed = list.slice(1, BALANCE.mergeCount);
+
+      survivor.star = Math.min(3, survivor.star + 1) as StarLevel;
+      for (const c of consumed) {
+        survivor.investedGold += c.investedGold;
+        if (!survivor.tier2Branch && c.tier2Branch) {
+          survivor.tier2Branch = c.tier2Branch;
+        }
+        if (c.artifactId) {
+          if (!survivor.artifactId) {
+            survivor.artifactId = c.artifactId;
+          } else {
+            player.itemInventory.push(c.artifactId);
+          }
+        }
+        const idx = player.heroes.indexOf(c);
+        if (idx !== -1) player.heroes.splice(idx, 1);
+      }
+
+      // If survivor ended up temporarily unplaced (from full-bench merge buy), assign first free bench slot
+      if (survivor.slotIndex === null && survivor.benchIndex === null) {
+        survivor.benchIndex = findFreeBenchSlot(player) ?? 0;
+      }
+
+      survivor.purchasedThisRound = true;
+      player.lastMergedUid = survivor.uid;
+      player.mergeSeq += 1;
+      mergedUids.push(survivor.uid);
+      merged = true;
+      break; // restart loop to handle 1★->2★->3★ cascades cleanly
+    }
+  }
+
+  return mergedUids;
+}
+
+export function sellPlayerHero(
   state: MatchState,
   player: PlayerState,
-  squadUid: string,
+  heroUid: string,
 ): CommandResult {
-  const idx = player.squads.findIndex((s) => s.uid === squadUid);
-  if (idx === -1) {
-    return { ok: false, error: 'Отряд не найден.' };
-  }
-  const sq = player.squads[idx];
+  const idx = player.heroes.findIndex((h) => h.uid === heroUid);
+  if (idx === -1) return { ok: false, error: 'Герой не найден.' };
+  const h = player.heroes[idx];
 
-  // Return artifact to inventory
-  if (sq.artifactId) {
-    player.artifactInventory.push(sq.artifactId);
-    sq.artifactId = null;
+  if (h.artifactId) {
+    player.itemInventory.push(h.artifactId);
+    h.artifactId = null;
   }
 
-  // Refund 75% rounded down
-  const refund = Math.floor(sq.investedGold * BALANCE.sellRefundRatio);
+  const refund = Math.max(1, Math.floor(h.investedGold * BALANCE.sellRefundRatio));
   player.gold += refund;
 
-  // Return squad to shared pool
-  if (state.pool[sq.defId] !== undefined) {
-    state.pool[sq.defId] += 1;
+  // Return underlying 1★ copies back to shared pool (1, 3, or 9)
+  const copies = Math.pow(BALANCE.mergeCount, h.star - 1);
+  if (state.pool[h.defId] !== undefined) {
+    state.pool[h.defId] += copies;
   }
 
-  player.squads.splice(idx, 1);
+  player.heroes.splice(idx, 1);
   return { ok: true };
 }
 
 export function findFreeFieldSlot(player: PlayerState): number | null {
-  const used = new Set(player.squads.filter((s) => s.slotIndex !== null).map((s) => s.slotIndex!));
-  for (let i = 0; i < 6; i++) {
+  const used = new Set(player.heroes.filter((h) => h.slotIndex !== null).map((h) => h.slotIndex!));
+  for (let i = 0; i < BALANCE.fieldSlotsCount; i++) {
     if (!used.has(i)) return i;
   }
   return null;
 }
 
 export function findFreeBenchSlot(player: PlayerState): number | null {
-  const used = new Set(player.squads.filter((s) => s.benchIndex !== null).map((s) => s.benchIndex!));
+  const used = new Set(player.heroes.filter((h) => h.benchIndex !== null).map((h) => h.benchIndex!));
   for (let i = 0; i < BALANCE.benchSlots; i++) {
     if (!used.has(i)) return i;
   }

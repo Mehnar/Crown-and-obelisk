@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BranchKey, ClassId, FactionId } from '@crown/data';
+import type { BranchKey, ClassId, FactionId, StarLevel } from '@crown/data';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -26,20 +26,20 @@ export interface CharacterRig {
   isWinged: boolean;
   classId: ClassId;
   faction: FactionId;
-  squadDefId: string;
+  heroDefId: string;
 }
 
 export interface BuildCharacterOptions {
-  squadDefId: string;
+  heroDefId: string;
   classId: ClassId;
   faction: FactionId;
   playerColorHex: string;
-  isCommander: boolean;
+  star?: StarLevel;
   isSummon: boolean;
   summonKind?: 'imp' | 'skeleton';
   isGhost: boolean;
-  branch?: BranchKey | null;
-  mastery?: boolean;
+  tier2Branch?: BranchKey | null;
+  tier3Branch?: BranchKey | null;
 }
 
 const FACTION_GLOW: Record<FactionId, number> = {
@@ -84,23 +84,23 @@ function addShadow(mesh: THREE.Mesh, isGhost: boolean): THREE.Mesh {
 }
 
 export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
-  const { squadDefId, classId, faction, playerColorHex, isCommander, isSummon, summonKind, isGhost, branch, mastery } = opts;
+  const { heroDefId, classId, faction, playerColorHex, isSummon, summonKind, isGhost, tier2Branch, tier3Branch } = opts;
+  const star: StarLevel = opts.star ?? 1;
 
   const root = new THREE.Group();
-  const scale = isCommander ? 1.38 : isSummon ? 0.78 : 1.0;
+  const scale = isSummon ? 0.78 : star === 3 ? 1.72 : star === 2 ? 1.44 : 1.18;
   root.scale.setScalar(scale);
 
   const flashList: THREE.MeshStandardMaterial[] = [];
 
   const primaryMat = makeMat(playerColorHex, { roughness: 0.5, metalness: 0.14, isGhost, flashList });
   const accentColor = FACTION_GLOW[faction];
-  const branchGlow = branch ? 0.25 : 0;
-  const masteryGlow = mastery ? 0.25 : 0;
+  const branchGlow = (tier2Branch ? 0.2 : 0) + (tier3Branch ? 0.28 : 0);
   const accentMat = makeMat(accentColor, {
     roughness: 0.35,
     metalness: 0.25,
     emissive: accentColor,
-    emissiveIntensity: isGhost ? 0.08 : 0.15 + branchGlow + masteryGlow,
+    emissiveIntensity: isGhost ? 0.08 : 0.16 + branchGlow,
     isGhost,
     flashList,
   });
@@ -108,7 +108,7 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
     roughness: 0.28,
     metalness: 0.65,
     emissive: 0xd97706,
-    emissiveIntensity: mastery && !isGhost ? 0.45 : isCommander && !isGhost ? 0.25 : 0.06,
+    emissiveIntensity: star === 3 && !isGhost ? 0.55 : star === 2 && !isGhost ? 0.28 : 0.08,
     isGhost,
     flashList,
   });
@@ -242,8 +242,8 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
     rightWing.add(rw);
     torso.add(rightWing);
   } else {
-    // ── 12 UNIQUE FANTASY SQUAD DESIGNS ────────────────────
-    switch (squadDefId) {
+    // ── 18 UNIQUE FANTASY HERO DESIGNS ────────────────────
+    switch (heroDefId) {
       case 'light_paladin': {
         buildLegs(steelMat, darkIronMat);
         const chest = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.66, 0.36), steelMat), isGhost);
@@ -660,6 +660,195 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
         break;
       }
 
+      case 'light_catapult': {
+        // Stylized low-poly wooden siege catapult on 4 wheels
+        hips.position.y = 0.42;
+        const chassis = addShadow(new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.26, 1.38), woodMat), isGhost);
+        torso.add(chassis);
+        for (const [wx, wz] of [[-0.6, 0.46], [0.6, 0.46], [-0.6, -0.46], [0.6, -0.46]]) {
+          const wh = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 8), darkIronMat), isGhost);
+          wh.rotation.z = Math.PI / 2;
+          wh.position.set(wx, -0.08, wz);
+          torso.add(wh);
+        }
+        // Frame uprights
+        for (const sx of [-0.42, 0.42]) {
+          const post = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.88, 0.18), woodMat), isGhost);
+          post.position.set(sx, 0.52, 0.12);
+          torso.add(post);
+        }
+        const trimBar = addShadow(new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.14, 0.18), primaryMat), isGhost);
+        trimBar.position.set(0, 0.94, 0.12);
+        torso.add(trimBar);
+        // Throwing arm + glowing stone payload attached to rightArm for recoil animation
+        rightArm.position.set(0, 0.35, 0.0);
+        const beam = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 1.35), woodMat), isGhost);
+        beam.position.set(0, 0.38, -0.35);
+        beam.rotation.x = 0.42;
+        rightArm.add(beam);
+        const rock = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), accentMat), isGhost);
+        rock.position.set(0, 0.62, -0.82);
+        rightArm.add(rock);
+        break;
+      }
+
+      case 'light_archangel': {
+        isWinged = true;
+        isFloating = true;
+        hips.position.y = 0.85;
+        const robe = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.46, 0.96, 8), boneMat), isGhost);
+        robe.position.y = 0.14;
+        torso.add(robe);
+        const plate = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.38), goldMat), isGhost);
+        plate.position.y = 0.4;
+        torso.add(plate);
+        const aHead = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), paleSkinMat), isGhost);
+        aHead.position.y = 0.12;
+        head.add(aHead);
+        const halo = addShadow(new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.045, 6, 18), accentMat), isGhost);
+        halo.position.set(0, 0.28, -0.18);
+        head.add(halo);
+        buildArms(goldMat, boneMat, 0.15);
+        const greatsword = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 0.2), accentMat), isGhost);
+        greatsword.position.set(0, -0.18, 0.55);
+        greatsword.rotation.x = Math.PI / 2.6;
+        weapon.add(greatsword);
+        leftWing = buildFeatheredWing(boneMat, goldMat, -1, isGhost);
+        leftWing.scale.setScalar(1.35);
+        leftWing.position.set(-0.26, 0.62, -0.2);
+        torso.add(leftWing);
+        rightWing = buildFeatheredWing(boneMat, goldMat, 1, isGhost);
+        rightWing.scale.setScalar(1.35);
+        rightWing.position.set(0.26, 0.62, -0.2);
+        torso.add(rightWing);
+        break;
+      }
+
+      case 'dark_imp_master': {
+        buildLegs(clothDarkMat, darkIronMat, 0.45);
+        const cloak = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.85, 6), primaryMat), isGhost);
+        cloak.position.y = 0.28;
+        torso.add(cloak);
+        const iHead = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), darkIronMat), isGhost);
+        iHead.position.y = 0.1;
+        head.add(iHead);
+        for (const sx of [-0.15, 0.15]) {
+          const horn = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.34, 5), accentMat), isGhost);
+          horn.position.set(sx, 0.28, 0);
+          horn.rotation.z = sx > 0 ? -0.45 : 0.45;
+          head.add(horn);
+        }
+        buildArms(clothDarkMat, darkIronMat, 0.12);
+        const cageStaff = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 5), darkIronMat), isGhost);
+        cageStaff.position.set(0, -0.1, 0.22);
+        weapon.add(cageStaff);
+        staffOrb = addShadow(new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), makeMat(0xf97316, { emissive: 0xea580c, emissiveIntensity: 0.7, isGhost })), isGhost);
+        staffOrb.position.set(0, 0.68, 0.22);
+        weapon.add(staffOrb);
+        break;
+      }
+
+      case 'dark_dragon': {
+        isWinged = true;
+        isFloating = true;
+        const scaleMat = makeMat(0x7f1d1d, { roughness: 0.45, metalness: 0.2, isGhost, flashList });
+        hips.position.y = 0.92;
+        const body = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.62, 1.48), scaleMat), isGhost);
+        body.position.y = 0.22;
+        torso.add(body);
+        const belly = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 1.25), primaryMat), isGhost);
+        belly.position.y = -0.02;
+        torso.add(belly);
+        const tail = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.2, 5), scaleMat), isGhost);
+        tail.rotation.x = -Math.PI / 2.2;
+        tail.position.set(0, 0.12, -1.18);
+        torso.add(tail);
+        const neck = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.65, 0.42), scaleMat), isGhost);
+        neck.position.set(0, 0.62, 0.68);
+        neck.rotation.x = 0.4;
+        torso.add(neck);
+        head.position.set(0, 0.95, 0.95);
+        const dHead = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.62), scaleMat), isGhost);
+        head.add(dHead);
+        const dEyes = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.12), accentMat), isGhost);
+        dEyes.position.set(0, 0.08, 0.16);
+        head.add(dEyes);
+        for (const sx of [-0.18, 0.18]) {
+          const horn = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.44, 4), goldMat), isGhost);
+          horn.position.set(sx, 0.28, -0.18);
+          horn.rotation.x = -0.5;
+          head.add(horn);
+        }
+        leftWing = buildFeatheredWing(clothDarkMat, scaleMat, -1, isGhost);
+        leftWing.scale.setScalar(1.45);
+        leftWing.position.set(-0.38, 0.46, 0.1);
+        torso.add(leftWing);
+        rightWing = buildFeatheredWing(clothDarkMat, scaleMat, 1, isGhost);
+        rightWing.scale.setScalar(1.45);
+        rightWing.position.set(0.38, 0.46, 0.1);
+        torso.add(rightWing);
+        break;
+      }
+
+      case 'undead_necro': {
+        buildLegs(clothDarkMat, boneMat, 0.44);
+        const robe = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 0.9, 6), clothDarkMat), isGhost);
+        robe.position.y = 0.18;
+        torso.add(robe);
+        const collar = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.24, 0.38), primaryMat), isGhost);
+        collar.position.y = 0.54;
+        torso.add(collar);
+        const skull = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.21, 0), boneMat), isGhost);
+        skull.position.y = 0.1;
+        head.add(skull);
+        const nHood = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.46, 6), primaryMat), isGhost);
+        nHood.position.set(0, 0.26, -0.05);
+        head.add(nHood);
+        buildArms(clothDarkMat, boneMat, 0.12);
+        const scythe = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.55, 5), boneMat), isGhost);
+        scythe.position.set(0, -0.05, 0.24);
+        weapon.add(scythe);
+        staffOrb = addShadow(new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), accentMat), isGhost);
+        staffOrb.position.set(0, 0.72, 0.24);
+        weapon.add(staffOrb);
+        break;
+      }
+
+      case 'undead_dragon': {
+        isWinged = true;
+        isFloating = true;
+        hips.position.y = 0.9;
+        const spine = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 1.52), boneMat), isGhost);
+        spine.position.y = 0.2;
+        torso.add(spine);
+        const glowCore = addShadow(new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), accentMat), isGhost);
+        glowCore.position.set(0, 0.25, 0.12);
+        torso.add(glowCore);
+        const tail = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.2, 1.25, 5), boneMat), isGhost);
+        tail.rotation.x = -Math.PI / 2.2;
+        tail.position.set(0, 0.12, -1.2);
+        torso.add(tail);
+        const neck = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.62, 0.36), boneMat), isGhost);
+        neck.position.set(0, 0.58, 0.68);
+        neck.rotation.x = 0.38;
+        torso.add(neck);
+        head.position.set(0, 0.92, 0.95);
+        const skull = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 0.6), boneMat), isGhost);
+        head.add(skull);
+        const bEyes = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.1), accentMat), isGhost);
+        bEyes.position.set(0, 0.08, 0.16);
+        head.add(bEyes);
+        leftWing = buildFeatheredWing(primaryMat, boneMat, -1, isGhost);
+        leftWing.scale.setScalar(1.4);
+        leftWing.position.set(-0.34, 0.45, 0.08);
+        torso.add(leftWing);
+        rightWing = buildFeatheredWing(primaryMat, boneMat, 1, isGhost);
+        rightWing.scale.setScalar(1.4);
+        rightWing.position.set(0.34, 0.45, 0.08);
+        torso.add(rightWing);
+        break;
+      }
+
       case 'undead_vampire':
       default: {
         buildLegs(clothDarkMat, darkIronMat);
@@ -695,27 +884,21 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
     }
   }
 
-  // ── COMMANDER 5-POINT GOLDEN CROWN & BACK BANNER ──────────
-  if (isCommander) {
+  // ── 2★ SILVER / 3★ GOLDEN CROWN & BACK BANNER ──────────
+  if (star >= 2 && !isSummon && !heroDefId.includes('dragon') && heroDefId !== 'light_catapult') {
     const crownGroup = new THREE.Group();
     crownGroup.position.y = 0.38;
-    const band = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.14, 8), goldMat), isGhost);
+    const crownMat = star === 3 ? goldMat : steelMat;
+    const band = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.14, 8), crownMat), isGhost);
     crownGroup.add(band);
-    for (let i = 0; i < 5; i++) {
-      const a = (i * Math.PI * 2) / 5;
-      const point = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), goldMat), isGhost);
+    const pts = star === 3 ? 5 : 3;
+    for (let i = 0; i < pts; i++) {
+      const a = (i * Math.PI * 2) / pts;
+      const point = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), crownMat), isGhost);
       point.position.set(Math.sin(a) * 0.2, 0.13, Math.cos(a) * 0.2);
       crownGroup.add(point);
     }
     head.add(crownGroup);
-
-    // Heroic back banner pole on Commander
-    const bPole = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.35, 4), goldMat), isGhost);
-    bPole.position.set(0, 0.88, -0.28);
-    torso.add(bPole);
-    const bFlag = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.04), primaryMat), isGhost);
-    bFlag.position.set(0, 1.32, -0.32);
-    torso.add(bFlag);
   }
 
   // ── STUN STARS (3 orbiting golden stars, hidden until stunned) ──
@@ -758,7 +941,7 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
     isWinged,
     classId,
     faction,
-    squadDefId,
+    heroDefId,
   };
 }
 

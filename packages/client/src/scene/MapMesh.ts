@@ -398,7 +398,7 @@ export class MapMesh {
 
     for (const slot of corner.slots) {
       const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.9, 24),
+        new THREE.CircleGeometry(1.42, 20),
         new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16, side: THREE.DoubleSide }),
       );
       disc.rotation.x = -Math.PI / 2;
@@ -407,7 +407,7 @@ export class MapMesh {
       this.slotsGroup.add(disc);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.75, 2.02, 24),
+        new THREE.RingGeometry(1.3, 1.5, 20),
         new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.68, side: THREE.DoubleSide }),
       );
       ring.rotation.x = -Math.PI / 2;
@@ -444,7 +444,7 @@ export class MapMesh {
 
     const newKey =
       `${snapshot.round}|${snapshot.self.playerIndex}|` +
-      snapshot.self.squads
+      snapshot.self.heroes
         .filter((s) => s.slotIndex !== null)
         .map((s) => `${s.uid}:${s.slotIndex}:${s.route}`)
         .join(',');
@@ -457,8 +457,8 @@ export class MapMesh {
     if (!corner) return;
 
     const n = snapshot.map.playerCount;
-    const rightIdx = (snapshot.self.playerIndex + 1) % n;
-    const leftIdx = n === 2 ? rightIdx : (snapshot.self.playerIndex - 1 + n) % n;
+    const leftIdx = (snapshot.self.playerIndex + 1) % n;
+    const rightIdx = n === 2 ? leftIdx : (snapshot.self.playerIndex - 1 + n) % n;
 
     const routeColors: Record<RouteId, number> = {
       center: 0x38bdf8,
@@ -467,7 +467,7 @@ export class MapMesh {
       guard: 0x4ade80,
     };
 
-    for (const sq of snapshot.self.squads) {
+    for (const sq of snapshot.self.heroes) {
       if (sq.slotIndex === null) continue;
       const slot = corner.slots[sq.slotIndex];
       if (!slot) continue;

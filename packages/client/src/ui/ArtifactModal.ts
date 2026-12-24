@@ -1,4 +1,5 @@
 import { ARTIFACT_MAP } from '@crown/data';
+import type { PendingDraft } from '../clientTypes.js';
 
 export class ArtifactModal {
   private el: HTMLElement;
@@ -16,35 +17,41 @@ export class ArtifactModal {
     return this.el;
   }
 
-  public update(pendingDraft: string[] | null, visible: boolean): void {
-    if (!visible || !pendingDraft || pendingDraft.length === 0) {
+  public update(pendingDraft: PendingDraft | null, visible: boolean): void {
+    if (!visible || !pendingDraft || pendingDraft.options.length === 0) {
       this.el.style.display = 'none';
       this.lastKey = '';
       return;
     }
-    const key = pendingDraft.join(',');
+    const key = `${pendingDraft.kind}:${pendingDraft.options.join(',')}`;
     this.el.style.display = 'flex';
     if (key === this.lastKey) return;
     this.lastKey = key;
 
+    const isDoctrine = pendingDraft.kind === 'doctrine';
+    const title = isDoctrine ? 'Выберите Доктрину (1 из 3)' : 'Выберите Предмет для героя (1 из 3)';
+    const subtitle = isDoctrine
+      ? 'Доктрина действует весь матч и меняет правила вашей армии, экономики или синергий.'
+      : 'Предмет экипируется на любого героя в инспекторе справа (при продаже героя возвращается в сумку).';
+
     this.el.innerHTML = `
       <div class="panel modal-card">
         <div style="text-align:center;">
-          <h2 style="color:var(--gold);font-size:22px;">Выберите артефакт (1 из 3)</h2>
-          <p style="font-size:13px;color:var(--text-muted);margin-top:4px;">Глобальные реликвии работают на всю армию. Артефакты-ауры вешаются на Командира (выключаются при его смерти).</p>
+          <h2 style="color:var(--gold);font-size:22px;">${title}</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin-top:4px;">${subtitle}</p>
         </div>
         <div class="draft-grid">
-          ${pendingDraft
+          ${pendingDraft.options
             .map((id) => {
               const def = ARTIFACT_MAP[id];
               if (!def) return '';
-              const badgeCls = def.kind === 'global' ? 'badge-global' : 'badge-commander';
-              const badgeTxt = def.kind === 'global' ? 'Глобальная реликвия' : 'Аура на Командира';
+              const badgeCls = def.kind === 'doctrine' ? 'badge-global' : 'badge-commander';
+              const badgeTxt = def.kind === 'doctrine' ? 'Доктрина' : 'Предмет на героя';
               return `
                 <button class="draft-card" data-art-id="${def.id}">
                   <span class="badge ${badgeCls}">${badgeTxt}</span>
                   <div style="font-size:16px;font-weight:700;color:${def.color};">${def.name}</div>
-                  <div style="font-size:12px;color:var(--text-muted);line-height:1.4;">${def.description}</div>
+                  <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">${def.description}</div>
                 </button>
               `;
             })
