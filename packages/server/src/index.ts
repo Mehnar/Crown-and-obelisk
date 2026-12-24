@@ -19,9 +19,24 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.wasm': 'application/wasm',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
+
+function getCacheControl(relPath: string, ext: string): string {
+  if (ext === '.html') return 'no-cache';
+  if (relPath.startsWith('assets/')) return 'public, max-age=31536000, immutable';
+  if (relPath.startsWith('sprites/') || relPath.startsWith('models/')) {
+    return 'public, max-age=604800';
+  }
+  return 'public, max-age=3600';
+}
 
 const roomManager = new RoomManager();
 
@@ -29,8 +44,15 @@ const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
 
   if (urlPath === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, service: 'crown-and-obelisk' }));
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(JSON.stringify({ ok: true, service: 'crown-and-obelisk' }));
+    }
     return;
   }
 
@@ -39,14 +61,26 @@ const server = http.createServer((req, res) => {
     const safePath = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
     let filePath = path.join(CLIENT_DIST, safePath === '/' ? 'index.html' : safePath);
 
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    if (
+      !filePath.startsWith(CLIENT_DIST + path.sep) ||
+      !fs.existsSync(filePath) ||
+      fs.statSync(filePath).isDirectory()
+    ) {
       filePath = path.join(CLIENT_DIST, 'index.html');
     }
 
     if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
+      const relPath = path.relative(CLIENT_DIST, filePath).replace(/\\/g, '/');
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': getCacheControl(relPath, ext),
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        fs.createReadStream(filePath).pipe(res);
+      }
       return;
     }
   }
@@ -114,3 +148,11 @@ wss.on('connection', (ws) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Crown & Obelisk] Server listening on http://0.0.0.0:${PORT} (ws: /ws)`);
 });
+
+const shutdown = () => {
+  wss.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

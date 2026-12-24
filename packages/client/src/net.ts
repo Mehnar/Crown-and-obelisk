@@ -10,6 +10,8 @@ export class NetClient {
   public playerId: string | null = null;
   public sessionToken: string | null = null;
   private shouldReconnect = true;
+  private pingTimer: number | null = null;
+  private reconnectTimer: number | null = null;
 
   constructor() {
     this.sessionToken = localStorage.getItem('co_session_token');
@@ -24,20 +26,45 @@ export class NetClient {
     this.statusListeners.add(cb);
   }
 
+  private stopPing(): void {
+    if (this.pingTimer !== null) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
   public connect(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopPing();
+
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.statusListeners.forEach((cb) => cb(true));
-      // Keep-alive ping
+      this.pingTimer = window.setInterval(() => {
+        this.send({ type: 'ping' });
+      }, 25_000);
+      if (this.playerId && this.roomCode && this.sessionToken) {
+        this.send({
+          type: 'reconnect',
+          roomCode: this.roomCode,
+          sessionToken: this.sessionToken,
+        });
+      }
     };
 
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       try {
         const msg = JSON.parse(ev.data) as S2CMessage;
+        if (msg.type === 'pong') return;
         if (msg.type === 'joined') {
           this.roomCode = msg.roomCode;
           this.playerId = msg.playerId;
@@ -52,9 +79,14 @@ export class NetClient {
     };
 
     ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.stopPing();
       this.statusListeners.forEach((cb) => cb(false));
-      if (this.shouldReconnect) {
-        setTimeout(() => this.connect(), 2000);
+      if (this.shouldReconnect && this.reconnectTimer === null) {
+        this.reconnectTimer = window.setTimeout(() => {
+          this.reconnectTimer = null;
+          this.connect();
+        }, 2000);
       }
     };
   }
