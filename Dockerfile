@@ -35,6 +35,6 @@ COPY --from=builder /app/packages/client/dist ./packages/client/dist
 
 EXPOSE 4080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD wget -qO- http://127.0.0.1:4080/health || exit 1
+  CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-4080}/health" || exit 1'
 
 CMD ["node", "packages/server/dist/index.js"]
