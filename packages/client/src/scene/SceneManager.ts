@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BattleFrame, ClientSnapshot } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
 import { FloatingTextManager } from './FloatingTextManager.js';
@@ -8,6 +8,7 @@ import { UnitManager } from './UnitMesh.js';
 
 export interface SceneCallbacks {
   onSelectHero: (heroUid: string | null) => void;
+  onInspectUnit: (info: InspectedUnitInfo | null) => void;
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
   onClickGround: (x: number, z: number) => void;
@@ -335,13 +336,33 @@ export class SceneManager {
         return;
       }
 
-      if (this.isPanDragging && !this.dragMoved && e.button === 0 && !this.targetingMode && this.currentPhase === 'PLANNING') {
+      if (this.isPanDragging && !this.dragMoved && e.button === 0 && !this.targetingMode) {
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-        const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-        if (slotHits.length > 0) {
-          this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
-        } else {
-          this.callbacks.onSelectHero(null);
+        if (this.currentPhase === 'PLANNING') {
+          const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
+          if (allHits.length > 0) {
+            const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+            if (info && info.isEnemy) {
+              this.callbacks.onInspectUnit(info);
+              this.isPanDragging = false;
+              return;
+            }
+          }
+          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+          if (slotHits.length > 0) {
+            this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
+          } else {
+            this.callbacks.onSelectHero(null);
+            this.callbacks.onInspectUnit(null);
+          }
+        } else if (this.currentPhase === 'BATTLE') {
+          const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
+          if (bHits.length > 0) {
+            const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+            this.callbacks.onInspectUnit(info ?? null);
+          } else {
+            this.callbacks.onInspectUnit(null);
+          }
         }
       }
 

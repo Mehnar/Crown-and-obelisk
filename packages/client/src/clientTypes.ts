@@ -142,6 +142,23 @@ export interface PublicEnemyView {
   eliminatedAtRound: number | null;
 }
 
+export interface InspectedUnitInfo {
+  kind: 'own_hero' | 'enemy_ghost' | 'battle_unit';
+  heroUid: string;
+  unitId?: string;
+  defId: string;
+  playerId: string;
+  playerIndex: number;
+  isEnemy: boolean;
+  star: StarLevel;
+  tier2Branch: BranchKey | null;
+  tier3Branch: BranchKey | null;
+  artifactId: string | null;
+  hp?: number;
+  maxHp?: number;
+  route?: RouteId;
+}
+
 export interface BattlePlayerControls {
   hornUsed: boolean;
   spellChargesLeft: number;

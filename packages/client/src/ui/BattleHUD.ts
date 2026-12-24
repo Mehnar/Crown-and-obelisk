@@ -20,6 +20,7 @@ export class BattleHUD {
   private activeMode: 'horn' | 'spell' | null = null;
   private lastControlsKey = '';
   private lastHudRefreshMs = 0;
+  private meterSuppressed = false;
 
   constructor(cb: BattleHudCallbacks, portraits: Record<string, string>) {
     this.cb = cb;
@@ -56,6 +57,11 @@ export class BattleHUD {
 
   public setActiveMode(mode: 'horn' | 'spell' | null): void {
     this.activeMode = mode;
+  }
+
+  public setMeterSuppressed(suppressed: boolean): void {
+    this.meterSuppressed = suppressed;
+    if (suppressed) this.meterEl.style.display = 'none';
   }
 
   public pushLog(text: string): void {
@@ -100,7 +106,7 @@ export class BattleHUD {
       const maxDmg = Math.max(1, ...topStats.map((d) => d.damage));
 
       this.summaryEl.innerHTML = `
-        <div class="panel modal-card" style="width:min(540px,100%)">
+        <div class="panel modal-card" style="width:min(560px,100%)">
           <h2 style="text-align:center;color:var(--gold);">Итоги раунда ${s.round}</h2>
           <div style="display:flex;flex-direction:column;gap:6px;">
             ${s.playerDeltas
@@ -129,7 +135,7 @@ export class BattleHUD {
           `
               : ''
           }
-          <div style="text-align:center;font-size:12px;color:var(--text-muted);">Следующий раунд начнётся через пару секунд...</div>
+          <div style="text-align:center;font-size:13px;color:var(--text-muted);">Следующий раунд начнётся через пару секунд...</div>
         </div>
       `;
     } else {
@@ -141,13 +147,13 @@ export class BattleHUD {
       const isMe = winner?.id === snapshot.self.id;
       this.gameoverEl.style.display = 'flex';
       this.gameoverEl.innerHTML = `
-        <div class="panel modal-card" style="width:min(440px,100%);text-align:center;">
-          <h1 style="color:${isMe ? 'var(--gold)' : '#f87171'};font-size:32px;">
+        <div class="panel modal-card" style="width:min(460px,100%);text-align:center;">
+          <h1 style="color:${isMe ? 'var(--gold)' : '#f87171'};font-size:34px;">
             ${isMe ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}
           </h1>
-          <p style="font-size:15px;">Победитель матча: <strong style="color:${winner?.color ?? '#fff'}">${winner?.name ?? 'Ничья'}</strong></p>
-          <p style="font-size:13px;color:var(--text-muted);">Сыграно раундов: ${snapshot.round}</p>
-          <button id="co-restart" class="btn btn-gold" style="padding:11px;font-size:15px;">Сыграть ещё раз</button>
+          <p style="font-size:16px;">Победитель матча: <strong style="color:${winner?.color ?? '#fff'}">${winner?.name ?? 'Ничья'}</strong></p>
+          <p style="font-size:14px;color:var(--text-muted);">Сыграно раундов: ${snapshot.round}</p>
+          <button id="co-restart" class="btn btn-gold" style="padding:12px;font-size:16px;">Сыграть ещё раз</button>
         </div>
       `;
       this.gameoverEl.querySelector('#co-restart')?.addEventListener('click', () => this.cb.onRestart());
@@ -161,12 +167,11 @@ export class BattleHUD {
     const ctrl = frame.controls[snapshot.self.id] ?? null;
     this.renderControls(snapshot, ctrl);
 
-    // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms) instead of 20 Hz
+    // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms)
     const now = performance.now();
     if (now - this.lastHudRefreshMs < 250) return;
     this.lastHudRefreshMs = now;
 
-    // Obelisk Control Widget
     this.obeliskEl.style.display = 'flex';
     const owner = snapshot.players.find((p) => p.id === frame.obelisk.ownerPlayerId);
     const capturer = snapshot.players.find((p) => p.id === frame.obelisk.capturingPlayerId);
@@ -183,7 +188,7 @@ export class BattleHUD {
     const pct = owner ? 100 : Math.round(frame.obelisk.progress * 100);
 
     this.obeliskEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;width:100%;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;width:100%;">
         <span style="color:${barColor}">${label}</span>
         <span>${pct}%</span>
       </div>
@@ -193,8 +198,7 @@ export class BattleHUD {
       ${frame.suddenDeathActive ? `<div class="sd-badge">ВНЕЗАПНАЯ СМЕРТЬ</div>` : ''}
     `;
 
-    // Live Damage Meter (Underlords-style with 3D mini portraits & merge stars!)
-    if (frame.damageStats && frame.damageStats.length > 0) {
+    if (!this.meterSuppressed && frame.damageStats && frame.damageStats.length > 0) {
       this.meterEl.style.display = 'flex';
       const top = frame.damageStats.slice(0, 7);
       const maxDmg = Math.max(1, ...top.map((d) => d.damage));
@@ -202,6 +206,8 @@ export class BattleHUD {
         <div class="side-title">Урон героев</div>
         ${this.renderDamageBarsHtml(top, maxDmg)}
       `;
+    } else if (this.meterSuppressed) {
+      this.meterEl.style.display = 'none';
     }
 
     if (this.logs.length > 0) this.logEl.style.display = 'flex';
@@ -217,7 +223,7 @@ export class BattleHUD {
         const avatar = pSrc
           ? `<img class="dmg-portrait" src="${pSrc}" alt="" draggable="false" />`
           : def
-            ? factionIcon(def.faction, 12)
+            ? factionIcon(def.faction, 14)
             : '';
         return `
           <div class="dmg-row">
@@ -249,11 +255,11 @@ export class BattleHUD {
 
     this.barEl.innerHTML = `
       <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
-        <strong>[1] Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
+        <strong style="display:flex;align-items:center;gap:6px;"><span class="kbd">1</span> Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
         <span class="sub">Направить до ${BALANCE.hornMaxHeroes} героев на ${BALANCE.hornDurationSec}с</span>
       </button>
       <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
-        <strong style="color:${spell.color};display:flex;align-items:center;gap:5px;">${factionIcon(spell.faction, 13)} [2] ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
+        <strong style="color:${spell.color};display:flex;align-items:center;gap:6px;"><span class="kbd">2</span> ${factionIcon(spell.faction, 15)} ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
         <span class="sub">${spell.description}</span>
       </button>
     `;

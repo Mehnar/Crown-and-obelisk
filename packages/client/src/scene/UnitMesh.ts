@@ -1,21 +1,26 @@
 import * as THREE from 'three';
-import { HERO_MAP, PLAYER_COLORS } from '@crown/data';
+import { BALANCE, HERO_MAP, PLAYER_COLORS } from '@crown/data';
 import type { FactionId } from '@crown/data';
-import type { BattleFrame, ClientSnapshot } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MatchPhase } from '../clientTypes.js';
 import { buildCharacterRig } from './CharacterBuilder.js';
 import type { CharacterRig } from './CharacterBuilder.js';
 import { clearAndDisposeGroup, disposeObject3D } from './dispose.js';
+import { HpBarSprite } from './HpBarSprite.js';
 
 interface UnitVisual {
   rig: CharacterRig;
-  hpFill: THREE.Mesh;
-  hpBg: THREE.Mesh;
+  hpBar: HpBarSprite;
+  collider: THREE.Mesh | null;
   auraRing: THREE.Mesh | null;
   targetPos: THREE.Vector3;
   targetFacing: number;
   currentFacing: number;
   star: 1 | 2 | 3;
   lastHp: number;
+  lastMaxHp: number;
+  colorHex: string;
+  hasItem: boolean;
+  isSummon: boolean;
   lastAttackSeq: number;
   attackTimer: number;
   attackDur: number;
@@ -56,6 +61,9 @@ export class UnitManager {
   private dyingUnits: DyingUnit[] = [];
   private slashArcs: SlashArcFx[] = [];
   private pickableHeroes: THREE.Object3D[] = [];
+  private pickablePlanningAll: THREE.Object3D[] = [];
+  private pickableBattleAll: THREE.Object3D[] = [];
+  private selfPlayerId = '';
   private lastPlanningKey = '';
   public onUnitHit?: (x: number, z: number, color: string) => void;
   public onUnitDied?: (x: number, z: number, color: string, isBig: boolean) => void;
@@ -66,6 +74,12 @@ export class UnitManager {
 
   public getPickableHeroes(): THREE.Object3D[] {
     return this.pickableHeroes;
+  }
+
+  public getPickableUnits(phase: MatchPhase): THREE.Object3D[] {
+    if (phase === 'PLANNING') return this.pickablePlanningAll;
+    if (phase === 'BATTLE') return this.pickableBattleAll;
+    return [];
   }
 
   public setDraggedHeroPosition(heroUid: string | null, x: number, z: number): void {
@@ -89,12 +103,13 @@ export class UnitManager {
   public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
-      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}`)
+      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
       .join(',');
     const enemyPart = snapshot.players
       .filter((p) => p.id !== snapshot.self.id && p.alive)
-      .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}`).join(',')}]`)
+      .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}:${g.tier2Branch ?? ''}:${g.tier3Branch ?? ''}:${g.artifactId ?? ''}`).join(',')}]`)
       .join(';');
+    this.selfPlayerId = snapshot.self.id;
     const key = `${snapshot.round}|${selectedHeroUid ?? ''}|${selfPart}|${enemyPart}`;
     if (key === this.lastPlanningKey) {
       this.planningGroup.visible = true;
@@ -107,6 +122,7 @@ export class UnitManager {
     this.planningRigs = [];
     this.planningHeroGroups.clear();
     this.pickableHeroes = [];
+    this.pickablePlanningAll = [];
 
     const selfCorner = snapshot.map.corners[snapshot.self.playerIndex];
     if (selfCorner) {
@@ -134,6 +150,12 @@ export class UnitManager {
         });
         hg.add(rig.root);
         this.planningRigs.push(rig);
+
+        const hpBar = new HpBarSprite(false);
+        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
+        hpBar.sprite.position.y = def.id.includes('dragon') ? 3.2 : h.star === 3 ? 2.9 : 2.55;
+        hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
+        hg.add(hpBar.sprite);
 
         // Star pedestal ring (silver 2★ / gold 3★ / subtle player ring 1★)
         const pedColor = isSelected ? 0xffffff : h.star === 3 ? 0xfbbf24 : h.star === 2 ? 0xe2e8f0 : FACTION_ACCENT[def.faction];
@@ -167,16 +189,32 @@ export class UnitManager {
           new THREE.MeshBasicMaterial({ visible: false }),
         );
         hit.position.y = 1.7;
-        hit.userData = { isHero: true, heroUid: h.uid, slotIndex: h.slotIndex };
+        const info: InspectedUnitInfo = {
+          kind: 'own_hero',
+          heroUid: h.uid,
+          defId: h.defId,
+          playerId: snapshot.self.id,
+          playerIndex: snapshot.self.playerIndex,
+          isEnemy: false,
+          star: h.star,
+          tier2Branch: h.tier2Branch,
+          tier3Branch: h.tier3Branch,
+          artifactId: h.artifactId,
+          hp: estMaxHp,
+          maxHp: estMaxHp,
+          route: h.route,
+        };
+        hit.userData = { isHero: true, heroUid: h.uid, slotIndex: h.slotIndex, inspectInfo: info };
         hg.add(hit);
         this.pickableHeroes.push(hit);
+        this.pickablePlanningAll.push(hit);
 
         this.planningHeroGroups.set(h.uid, hg);
         this.planningGroup.add(hg);
       }
     }
 
-    // Translucent enemy ghosts from last round
+    // Translucent enemy ghosts from last round (clickable for inspection!)
     for (const enemy of snapshot.players) {
       if (enemy.id === snapshot.self.id || !enemy.alive) continue;
       const corner = snapshot.map.corners[enemy.playerIndex];
@@ -201,6 +239,37 @@ export class UnitManager {
           isGhost: true,
         });
         ghost.add(rig.root);
+
+        const hpBar = new HpBarSprite(false);
+        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[gh.star]);
+        hpBar.sprite.position.y = def.id.includes('dragon') ? 3.2 : gh.star === 3 ? 2.9 : 2.55;
+        hpBar.update(estMaxHp, estMaxHp, enemy.color, gh.star, Boolean(gh.artifactId), false, false);
+        ghost.add(hpBar.sprite);
+
+        const hit = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.45, 1.45, 3.4, 8),
+          new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        hit.position.y = 1.7;
+        const info: InspectedUnitInfo = {
+          kind: 'enemy_ghost',
+          heroUid: gh.uid,
+          defId: gh.defId,
+          playerId: enemy.id,
+          playerIndex: enemy.playerIndex,
+          isEnemy: true,
+          star: gh.star,
+          tier2Branch: gh.tier2Branch,
+          tier3Branch: gh.tier3Branch,
+          artifactId: gh.artifactId,
+          hp: estMaxHp,
+          maxHp: estMaxHp,
+          route: gh.route,
+        };
+        hit.userData = { isGhost: true, inspectInfo: info };
+        ghost.add(hit);
+        this.pickablePlanningAll.push(hit);
+
         this.planningGroup.add(ghost);
       }
     }
@@ -247,24 +316,23 @@ export class UnitManager {
           rig.root.add(auraRing);
         }
 
-        const barW = isSum ? 0.8 : u.star === 3 ? 1.8 : u.star === 2 ? 1.5 : 1.25;
-        const barY = isSum ? 1.55 : u.heroDefId.includes('dragon') ? 2.85 : u.star === 3 ? 2.55 : 2.3;
-        const hpBg = new THREE.Mesh(
-          new THREE.PlaneGeometry(barW, 0.18),
-          new THREE.MeshBasicMaterial({ color: 0x0b1120, side: THREE.DoubleSide }),
-        );
-        hpBg.position.y = barY;
-        rig.root.add(hpBg);
+        const colorHex = PLAYER_COLORS[u.playerIndex] ?? '#3b82f6';
+        const hasItem = Boolean(u.artifactId);
+        const barY = isSum ? 1.75 : u.heroDefId.includes('dragon') ? 3.25 : u.star === 3 ? 2.95 : 2.6;
+        const hpBar = new HpBarSprite(isSum);
+        hpBar.sprite.position.y = barY;
+        hpBar.update(u.hp, u.maxHp, colorHex, u.star, hasItem, isSum);
+        rig.root.add(hpBar.sprite);
 
-        const hpFill = new THREE.Mesh(
-          new THREE.PlaneGeometry(barW - 0.06, 0.12),
-          new THREE.MeshBasicMaterial({
-            color: PLAYER_COLORS[u.playerIndex] ?? '#3b82f6',
-            side: THREE.DoubleSide,
-          }),
-        );
-        hpFill.position.set(0, barY, 0.015);
-        rig.root.add(hpFill);
+        let collider: THREE.Mesh | null = null;
+        if (!isSum) {
+          collider = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.35, 1.35, 3.2, 8),
+            new THREE.MeshBasicMaterial({ visible: false }),
+          );
+          collider.position.y = 1.6;
+          rig.root.add(collider);
+        }
 
         rig.root.position.set(u.x, 0, u.z);
         rig.root.rotation.y = u.facing;
@@ -272,14 +340,18 @@ export class UnitManager {
 
         vis = {
           rig,
-          hpFill,
-          hpBg,
+          hpBar,
+          collider,
           auraRing,
           targetPos: new THREE.Vector3(u.x, 0, u.z),
           targetFacing: u.facing,
           currentFacing: u.facing,
           star: u.star,
           lastHp: u.hp,
+          lastMaxHp: u.maxHp,
+          colorHex,
+          hasItem,
+          isSummon: isSum,
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
           attackDur: 0.34,
@@ -296,9 +368,29 @@ export class UnitManager {
         this.onUnitHit?.(u.x, u.z, '#fde68a');
       }
       vis.lastHp = u.hp;
+      vis.lastMaxHp = u.maxHp;
       vis.targetPos.set(u.x, 0, u.z);
       vis.targetFacing = u.facing;
       vis.stunned = u.stunned;
+
+      if (vis.collider) {
+        const info: InspectedUnitInfo = {
+          kind: 'battle_unit',
+          heroUid: u.heroUid,
+          unitId: u.id,
+          defId: u.heroDefId,
+          playerId: u.playerId,
+          playerIndex: u.playerIndex,
+          isEnemy: u.playerId !== this.selfPlayerId,
+          star: u.star,
+          tier2Branch: u.tier2Branch,
+          tier3Branch: u.tier3Branch,
+          artifactId: u.artifactId,
+          hp: Math.max(0, Math.round(u.hp)),
+          maxHp: Math.max(1, Math.round(u.maxHp)),
+        };
+        vis.collider.userData = { inspectInfo: info };
+      }
 
       if (u.attackSeq > vis.lastAttackSeq) {
         vis.lastAttackSeq = u.attackSeq;
@@ -308,10 +400,12 @@ export class UnitManager {
         }
       }
 
-      const ratio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
-      const barW = u.role === 'summon' ? 0.74 : vis.star === 3 ? 1.74 : vis.star === 2 ? 1.44 : 1.19;
-      vis.hpFill.scale.x = Math.max(0.001, ratio);
-      vis.hpFill.position.x = -(1 - ratio) * (barW * 0.5);
+      vis.hpBar.update(u.hp, u.maxHp, vis.colorHex, vis.star, vis.hasItem, vis.isSummon);
+    }
+
+    this.pickableBattleAll = [];
+    for (const vis of this.battleUnits.values()) {
+      if (vis.collider) this.pickableBattleAll.push(vis.collider);
     }
 
     for (const [id, vis] of this.battleUnits.entries()) {
@@ -323,8 +417,7 @@ export class UnitManager {
   }
 
   private triggerDeath(vis: UnitVisual, color: string): void {
-    vis.hpBg.visible = false;
-    vis.hpFill.visible = false;
+    vis.hpBar.sprite.visible = false;
     if (vis.auraRing) vis.auraRing.visible = false;
     vis.rig.stunStars.visible = false;
     this.onUnitDied?.(vis.rig.root.position.x, vis.rig.root.position.z, color, vis.star >= 2);
@@ -351,7 +444,7 @@ export class UnitManager {
     this.slashArcs.push({ mesh, age: 0, duration: 0.22 });
   }
 
-  public interpolate(dt: number, timeSec: number, cameraQuat: THREE.Quaternion): void {
+  public interpolate(dt: number, timeSec: number, _cameraQuat: THREE.Quaternion): void {
     if (this.planningGroup.visible) {
       for (let i = 0; i < this.planningRigs.length; i++) {
         animateRigIdle(this.planningRigs[i], timeSec, i * 0.7);
@@ -399,12 +492,6 @@ export class UnitManager {
       }
 
       if (vis.auraRing && vis.auraRing.visible) vis.auraRing.rotation.z = timeSec * 0.5;
-
-      vis.hpBg.quaternion.copy(cameraQuat);
-      vis.hpFill.quaternion.copy(cameraQuat);
-      const invParent = vis.rig.root.quaternion.clone().invert();
-      vis.hpBg.quaternion.premultiply(invParent);
-      vis.hpFill.quaternion.premultiply(invParent);
     }
 
     for (let i = this.dyingUnits.length - 1; i >= 0; i--) {
@@ -442,6 +529,7 @@ export class UnitManager {
       disposeObject3D(vis.rig.root, SHARED_GEOS);
     }
     this.battleUnits.clear();
+    this.pickableBattleAll = [];
     for (const du of this.dyingUnits) {
       this.group.remove(du.rig.root);
       disposeObject3D(du.rig.root, SHARED_GEOS);
