@@ -19,13 +19,13 @@ export function generateHeroPortraits(): Record<string, string> {
     renderer.toneMappingExposure = 1.2;
 
     const scene = new THREE.Scene();
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.35);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e1b2e, 1.15);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff1cc, 1.7);
+    const key = new THREE.DirectionalLight(0xffdfa8, 2.1);
     key.position.set(2.5, 4, 3.5);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x93c5fd, 0.7);
-    rim.position.set(-3, 2, -2);
+    const rim = new THREE.DirectionalLight(0x60a5fa, 1.3);
+    rim.position.set(-3, 2.2, -2);
     scene.add(rim);
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);

@@ -4,6 +4,35 @@ import type { RouteId } from '@crown/data';
 import type { ArenaMap, ClientSnapshot } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 
+function buildDarkStoneTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#252d3a';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Mossy dark stone flagstones
+  const tile = 64;
+  for (let y = 0; y < 512; y += tile) {
+    const off = (y / tile) % 2 === 0 ? 0 : tile / 2;
+    for (let x = -tile; x < 512 + tile; x += tile) {
+      const shade = 34 + ((x * 13 + y * 7) & 15);
+      const moss = ((x * 3 + y * 11) % 7) === 0;
+      ctx.fillStyle = moss ? `rgb(${shade - 4}, ${shade + 12}, ${shade - 2})` : `rgb(${shade}, ${shade + 4}, ${shade + 14})`;
+      ctx.fillRect(x + off + 3, y + 3, tile - 6, tile - 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(x + off + 3, y + 3, tile - 6, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class MapMesh {
   public readonly group = new THREE.Group();
   private obstaclesGroup = new THREE.Group();
@@ -35,9 +64,9 @@ export class MapMesh {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x0f1b38) },
-        midColor: { value: new THREE.Color(0x28365c) },
-        horizonColor: { value: new THREE.Color(0x52425e) },
+        topColor: { value: new THREE.Color(0x050814) },
+        midColor: { value: new THREE.Color(0x111a2e) },
+        horizonColor: { value: new THREE.Color(0x282138) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -210,48 +239,62 @@ export class MapMesh {
       this.group.remove(o);
     }
 
-    // Lush emerald plateau with rim bevel
+    // Dark weathered flagstone & moss CanvasTexture (Underlords / WC3 moody arena!)
+    const tex = buildDarkStoneTexture();
     const topGeo = new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius - 0.6, 2.4, 40);
-    const topMat = new THREE.MeshStandardMaterial({ color: 0x3d6639, roughness: 0.92, flatShading: true });
+    const topMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: 0xb8c4cf,
+      roughness: 0.9,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    topMat.userData.ownedTexture = tex;
     const top = new THREE.Mesh(topGeo, topMat);
     top.position.y = -1.2;
     top.receiveShadow = true;
     top.userData.isIsland = true;
     this.group.add(top);
 
-    // Stone border trim ring
+    // Obsidian stone border trim ring with subtle bronze sheen
     const trim = new THREE.Mesh(
-      new THREE.TorusGeometry(map.arenaRadius + 1.1, 0.75, 6, 42),
-      new THREE.MeshStandardMaterial({ color: 0x5d574c, roughness: 0.94, flatShading: true }),
+      new THREE.TorusGeometry(map.arenaRadius + 1.1, 0.85, 6, 42),
+      new THREE.MeshStandardMaterial({ color: 0x3b352e, roughness: 0.78, metalness: 0.25, flatShading: true }),
     );
     trim.rotation.x = Math.PI / 2;
     trim.position.y = -0.35;
     trim.userData.isIsland = true;
     this.group.add(trim);
 
-    // Earth underside cliff
+    // Dark obsidian underside cliff
     const cliff = new THREE.Mesh(
-      new THREE.ConeGeometry(map.arenaRadius - 0.8, 18, 20),
-      new THREE.MeshStandardMaterial({ color: 0x4b4034, roughness: 0.98, flatShading: true }),
+      new THREE.ConeGeometry(map.arenaRadius - 0.8, 19, 20),
+      new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.96, flatShading: true }),
     );
     cliff.rotation.x = Math.PI;
-    cliff.position.y = -11.2;
+    cliff.position.y = -11.5;
     cliff.userData.isIsland = true;
     this.group.add(cliff);
 
-    // Center stone plaza around Obelisk
+    // Center dark-runed stone plaza around Obelisk
     const plaza = new THREE.Mesh(
       new THREE.CylinderGeometry(9.6, 10.2, 0.16, 24),
-      new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78, metalness: 0.15, flatShading: true }),
     );
     plaza.position.y = 0.01;
     plaza.receiveShadow = true;
     plaza.userData.isIsland = true;
     this.group.add(plaza);
 
-    // Stone roads with raised curbs from each corner to center
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85, flatShading: true });
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x857862, roughness: 0.92, flatShading: true });
+    // Dark slate roads with glowing amber/stone curbs
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.22,
+      roughness: 0.72,
+      flatShading: true,
+    });
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x2e3545, roughness: 0.88, flatShading: true });
 
     for (const c of map.corners) {
       const len = Math.hypot(c.castlePos.x, c.castlePos.z);

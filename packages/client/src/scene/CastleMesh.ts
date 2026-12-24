@@ -108,10 +108,10 @@ export class CastleManager {
       const keepGroup = new THREE.Group();
       keepGroup.position.set(corner.castlePos.x, 0, corner.castlePos.z);
 
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.84, flatShading: true });
-      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88, flatShading: true });
-      const roofMat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, flatShading: true });
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35, metalness: 0.5, flatShading: true });
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.8, metalness: 0.16, flatShading: true });
+      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.88, metalness: 0.18, flatShading: true });
+      const roofMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.14, roughness: 0.42, flatShading: true });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.3, metalness: 0.65, flatShading: true });
 
       const base = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 5.8), wallMat);
       base.position.y = 1.9;
@@ -173,17 +173,33 @@ export class CastleManager {
       guildSpire.add(guildOrb);
       keepGroup.add(guildSpire);
 
-      // Banner poles flanking gate
-      for (const sx of [-1.6, 1.6]) {
+      // Banner poles & glowing torch braziers flanking gate
+      const flameMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf97316,
+        emissiveIntensity: 1.8,
+        roughness: 0.3,
+        flatShading: true,
+      });
+      for (const sx of [-1.85, 1.85]) {
         const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 4), goldMat);
         const bx = Math.sin(facing) * 3.2 + Math.cos(facing) * sx;
         const bz = Math.cos(facing) * 3.2 - Math.sin(facing) * sx;
         bPole.position.set(bx, 1.6, bz);
         keepGroup.add(bPole);
-        const flag = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.08), roofMat);
+        const flag = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.0, 0.08), roofMat);
         flag.position.set(bx, 2.7, bz);
         flag.rotation.y = facing;
         keepGroup.add(flag);
+
+        const brazier = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.18, 0.9, 6), darkStoneMat);
+        const fx = Math.sin(facing) * 3.9 + Math.cos(facing) * (sx * 1.45);
+        const fz = Math.cos(facing) * 3.9 - Math.sin(facing) * (sx * 1.45);
+        brazier.position.set(fx, 0.45, fz);
+        keepGroup.add(brazier);
+        const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), flameMat);
+        flame.position.set(fx, 1.15, fz);
+        keepGroup.add(flame);
       }
 
       // Protective round-cap dome shield

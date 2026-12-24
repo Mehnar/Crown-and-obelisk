@@ -916,6 +916,25 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
   }
   root.add(stunStars);
 
+  // Dark ink outline shells + larger dramatic scale (×1.28) for dark-fantasy readability!
+  if (!isGhost) {
+    const outlineMat = new THREE.MeshBasicMaterial({ color: 0x070a12, side: THREE.BackSide });
+    const toOutline: THREE.Mesh[] = [];
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        if (m.geometry && !m.userData.isOutline) toOutline.push(m);
+      }
+    });
+    for (const m of toOutline) {
+      const shell = new THREE.Mesh(m.geometry, outlineMat);
+      shell.scale.setScalar(1.075);
+      shell.userData.isOutline = true;
+      m.add(shell);
+    }
+    root.scale.multiplyScalar(isSummon ? 1.15 : 1.28);
+  }
+
   return {
     root,
     hips,
