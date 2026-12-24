@@ -72,15 +72,15 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x162235);
-    this.scene.fog = new THREE.FogExp2(0x1e2c45, 0.0042);
+    this.scene.background = new THREE.Color(0x284359);
+    this.scene.fog = new THREE.FogExp2(0x304d63, 0.0034);
 
     this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 280);
 
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3b3326, 0.95);
+    const hemi = new THREE.HemisphereLight(0xfff7dc, 0x3b4d32, 1.15);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff3cc, 1.65);
-    sun.position.set(38, 62, 30);
+    const sun = new THREE.DirectionalLight(0xfff0c2, 1.9);
+    sun.position.set(40, 62, 32);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 10;
@@ -92,8 +92,8 @@ export class SceneManager {
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
-    const rim = new THREE.DirectionalLight(0x93c5fd, 0.55);
-    rim.position.set(-40, 28, -36);
+    const rim = new THREE.DirectionalLight(0xbae6fd, 0.65);
+    rim.position.set(-40, 30, -36);
     this.scene.add(rim);
 
     this.mapMesh = new MapMesh();
@@ -480,7 +480,7 @@ export class SceneManager {
       this.obeliskState.contested,
       this.timeSec,
     );
-    this.units.interpolate(dt, this.timeSec, this.camera.quaternion);
+    this.units.interpolate(dt, this.timeSec, this.camera.quaternion, this.currentYaw);
     this.castles.update(dt, this.timeSec, this.camera.quaternion);
     this.effects.update(dt);
     this.floatingText.update(dt, this.camera);

@@ -1,9 +1,9 @@
 import './ui/styles.css';
-import { SPELL_BY_FACTION } from '@crown/data';
+import { HEROES, SPELL_BY_FACTION } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
-import { generateHeroPortraits } from './scene/PortraitRenderer.js';
+import { getHeroSpriteUrl } from './scene/SpriteRig.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
@@ -16,7 +16,9 @@ const uiRoot = document.getElementById('ui-root')!;
 
 const sound = new SoundEngine();
 const net = new NetClient();
-const heroPortraits = generateHeroPortraits();
+const heroPortraits: Record<string, string> = Object.fromEntries(
+  HEROES.map((h) => [h.id, getHeroSpriteUrl(h.id)]),
+);
 const popover = new HoverPopover();
 
 let currentLobby: LobbyState | null = null;

@@ -4,6 +4,34 @@ import type { RouteId } from '@crown/data';
 import type { ArenaMap, ClientSnapshot } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 
+function buildMeadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#4e7941';
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle sunlit grass patches + blades
+  for (let i = 0; i < 420; i++) {
+    const x = (i * 97) % 512;
+    const y = (i * 151) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(134,186,88,0.28)' : 'rgba(54,88,43,0.25)';
+    ctx.fillRect(x, y, 22 + (i % 14), 10 + (i % 8));
+  }
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 53 + 11) % 512;
+    const y = (i * 89 + 7) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(176,214,112,0.34)' : 'rgba(38,68,31,0.32)';
+    ctx.fillRect(x, y, 3, 7);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class MapMesh {
   public readonly group = new THREE.Group();
   private obstaclesGroup = new THREE.Group();
@@ -35,9 +63,9 @@ export class MapMesh {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x0f1b38) },
-        midColor: { value: new THREE.Color(0x28365c) },
-        horizonColor: { value: new THREE.Color(0x52425e) },
+        topColor: { value: new THREE.Color(0x1f4b7a) },
+        midColor: { value: new THREE.Color(0x4b7fa3) },
+        horizonColor: { value: new THREE.Color(0xdfbe8f) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -210,9 +238,15 @@ export class MapMesh {
       this.group.remove(o);
     }
 
-    // Lush emerald plateau with rim bevel
+    // Sunlit Songs-of-Conquest meadow plateau
+    const meadowTex = buildMeadowTexture();
     const topGeo = new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius - 0.6, 2.4, 40);
-    const topMat = new THREE.MeshStandardMaterial({ color: 0x3d6639, roughness: 0.92, flatShading: true });
+    const topMat = new THREE.MeshStandardMaterial({
+      map: meadowTex,
+      color: 0xffffff,
+      roughness: 0.94,
+    });
+    topMat.userData.ownedTexture = meadowTex;
     const top = new THREE.Mesh(topGeo, topMat);
     top.position.y = -1.2;
     top.receiveShadow = true;
@@ -249,9 +283,9 @@ export class MapMesh {
     plaza.userData.isIsland = true;
     this.group.add(plaza);
 
-    // Stone roads with raised curbs from each corner to center
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85, flatShading: true });
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x857862, roughness: 0.92, flatShading: true });
+    // Warm sandstone roads with pale curbs from each corner to center
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xcbc2b0, roughness: 0.82, flatShading: true });
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0xa49272, roughness: 0.92, flatShading: true });
 
     for (const c of map.corners) {
       const len = Math.hypot(c.castlePos.x, c.castlePos.z);
