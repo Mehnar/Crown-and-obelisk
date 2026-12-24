@@ -157,14 +157,14 @@ export class UnitManager {
         hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
         hg.add(hpBar.sprite);
 
-        // Star pedestal ring (silver 2★ / gold 3★ / subtle player ring 1★)
+        // Hex pedestal ring (silver 2★ / gold 3★ / subtle faction ring 1★)
         const pedColor = isSelected ? 0xffffff : h.star === 3 ? 0xfbbf24 : h.star === 2 ? 0xe2e8f0 : FACTION_ACCENT[def.faction];
         const pedRing = new THREE.Mesh(
-          new THREE.RingGeometry(1.15, 1.38, 24),
+          new THREE.RingGeometry(1.22, 1.46, 6),
           new THREE.MeshBasicMaterial({
             color: pedColor,
             transparent: true,
-            opacity: isSelected ? 0.95 : h.star >= 2 ? 0.72 : 0.35,
+            opacity: isSelected ? 0.95 : h.star >= 2 ? 0.78 : 0.42,
             side: THREE.DoubleSide,
           }),
         );
@@ -176,8 +176,8 @@ export class UnitManager {
         const needsEvo = (h.star >= 2 && !h.tier2Branch) || (h.star >= 3 && !h.tier3Branch);
         if (needsEvo) {
           const evoRing = new THREE.Mesh(
-            new THREE.RingGeometry(1.5, 1.72, 24),
-            new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+            new THREE.RingGeometry(1.52, 1.76, 6),
+            new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
           );
           evoRing.rotation.x = -Math.PI / 2;
           evoRing.position.y = 0.16;
