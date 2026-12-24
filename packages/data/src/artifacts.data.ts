@@ -1,0 +1,103 @@
+import type { ArtifactDef } from './types.js';
+
+export const ARTIFACTS: ArtifactDef[] = [
+  // ── 6 ГЛОБАЛЬНЫХ РЕЛИКВИЙ ──────────────────────────────────
+  {
+    id: 'fall_from_grace',
+    name: 'Падение в Благодать',
+    kind: 'global',
+    color: '#9c27b0',
+    description: 'Все отряды Света дополнительно считаются отрядами Нежити.',
+    effects: { extraFactionFrom: 'light', extraFactionTo: 'undead' },
+  },
+  {
+    id: 'chaos_pact',
+    name: 'Пакт Хаоса',
+    kind: 'global',
+    color: '#e53935',
+    description: 'Все отряды Нежити дополнительно считаются отрядами Тьмы.',
+    effects: { extraFactionFrom: 'undead', extraFactionTo: 'dark' },
+  },
+  {
+    id: 'summoning_stone',
+    name: 'Камень Призыва',
+    kind: 'global',
+    color: '#43a047',
+    description: 'Призванные существа получают +50% HP и +40% урона.',
+    effects: { summonHpMult: 0.5, summonDamageMult: 0.4 },
+  },
+  {
+    id: 'blood_tribute',
+    name: 'Кровавая Дань',
+    kind: 'global',
+    color: '#ff7043',
+    description: 'Павшие бойцы взрываются, нанося 18% макс. HP врагам вокруг (3.5).',
+    effects: { deathExplodeRatio: 0.18, deathExplodeRadius: 3.5 },
+  },
+  {
+    id: 'royal_treasury',
+    name: 'Королевская Казна',
+    kind: 'global',
+    color: '#fbc02d',
+    description: '+3 золота каждый раунд и +1 бесплатная перестановка.',
+    effects: { roundGoldBonus: 3, freeRepositionBonus: 1 },
+  },
+  {
+    id: 'obelisk_seal',
+    name: 'Печать Обелиска',
+    kind: 'global',
+    color: '#29b6f6',
+    description: '+25% урона и +20 брони рядом с Обелиском, захват +35% быстрее.',
+    effects: { obeliskDmgMult: 0.25, obeliskArmorBonus: 20, obeliskCaptureMult: 0.35 },
+  },
+
+  // ── 6 АРТЕФАКТОВ-АУР НА КОМАНДИРА ──────────────────────────
+  {
+    id: 'banner_of_fortitude',
+    name: 'Знамя Стойкости',
+    kind: 'commander',
+    color: '#90caf9',
+    description: 'Аура Командира: +25 брони и +15% HP союзникам рядом.',
+    effects: { auraRadius: 7.0, auraArmor: 25, auraHpMult: 0.15 },
+  },
+  {
+    id: 'vampire_chalice',
+    name: 'Кубок Вампира',
+    kind: 'commander',
+    color: '#c62828',
+    description: 'Аура Командира: +22% вампиризма союзникам рядом.',
+    effects: { auraRadius: 7.0, auraLifesteal: 0.22 },
+  },
+  {
+    id: 'plague_censer',
+    name: 'Чумное Кадило',
+    kind: 'commander',
+    color: '#7cb342',
+    description: 'Аура Командира: 9 урона/сек врагам и -50% вражеского лечения.',
+    effects: { auraRadius: 7.0, auraBurnDps: 9, auraAntiHeal: 0.5 },
+  },
+  {
+    id: 'war_drums',
+    name: 'Боевые Барабаны',
+    kind: 'commander',
+    color: '#ffa726',
+    description: 'Аура Командира: +30% скорости атаки и +20% скорости бега.',
+    effects: { auraRadius: 7.0, auraAtkSpeedMult: 0.3, auraMoveSpeedMult: 0.2 },
+  },
+  {
+    id: 'mirror_shield',
+    name: 'Зеркальный Щит',
+    kind: 'commander',
+    color: '#b0bec5',
+    description: '+60% HP Командиру и 35% отражение получаемого урона.',
+    effects: { commanderHpMult: 0.6, reflect: 0.35 },
+  },
+  {
+    id: 'siege_ram',
+    name: 'Осадный Таран',
+    kind: 'commander',
+    color: '#8d6e63',
+    description: 'Отряд: +80% урона по Башням/Замкам и -40% урона от Башен.',
+    effects: { siegeBonus: 0.8, towerDmgTakenMult: 0.6 },
+  },
+];

@@ -1,0 +1,39 @@
+export * from './types.js';
+export * from './squads.data.js';
+export * from './synergies.data.js';
+export * from './artifacts.data.js';
+export * from './spells.data.js';
+export * from './balance.data.js';
+
+import { SQUADS } from './squads.data.js';
+import { SYNERGIES } from './synergies.data.js';
+import { ARTIFACTS } from './artifacts.data.js';
+import { SPELLS } from './spells.data.js';
+import type { ArtifactDef, ClassId, FactionId, SpellDef, SquadDef, SynergyDef } from './types.js';
+
+export const SQUAD_MAP: Record<string, SquadDef> = Object.fromEntries(SQUADS.map((s) => [s.id, s]));
+export const SYNERGY_MAP: Record<string, SynergyDef> = Object.fromEntries(SYNERGIES.map((s) => [s.id, s]));
+export const ARTIFACT_MAP: Record<string, ArtifactDef> = Object.fromEntries(ARTIFACTS.map((a) => [a.id, a]));
+export const SPELL_BY_FACTION: Record<FactionId, SpellDef> = Object.fromEntries(
+  SPELLS.map((sp) => [sp.faction, sp]),
+) as Record<FactionId, SpellDef>;
+
+export const FACTION_NAMES: Record<FactionId, string> = {
+  light: 'Союз Света',
+  dark: 'Легион Тьмы',
+  undead: 'Орда Нежити',
+};
+
+export const CLASS_NAMES: Record<ClassId, string> = {
+  tank: 'Танк',
+  ranged: 'Стрелок',
+  mage: 'Маг',
+  assassin: 'Убийца',
+};
+
+export const ROUTE_NAMES: Record<'center' | 'left' | 'right' | 'guard', string> = {
+  center: 'Центр',
+  left: 'Левый',
+  right: 'Правый',
+  guard: 'Охрана',
+};

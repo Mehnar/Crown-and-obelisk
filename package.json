@@ -1,0 +1,25 @@
+{
+  "name": "crown-and-obelisk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:data": "npm -w @crown/data run build",
+    "build:core": "npm -w @crown/core run build",
+    "build:server": "npm -w @crown/server run build",
+    "build:client": "npm -w @crown/client run build",
+    "build": "npm run build:data && npm run build:core && npm run build:server && npm run build:client",
+    "test": "npm -w @crown/core test",
+    "dev:server": "npm -w @crown/server run dev",
+    "dev:client": "npm -w @crown/client run dev",
+    "dev": "concurrently -n server,client -c cyan,yellow \"npm run dev:server\" \"npm run dev:client\"",
+    "start": "node packages/server/dist/index.js"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

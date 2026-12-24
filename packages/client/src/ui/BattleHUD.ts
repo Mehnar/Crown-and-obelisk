@@ -1,0 +1,264 @@
+import { PLAYER_COLORS, SPELL_BY_FACTION, SQUAD_MAP } from '@crown/data';
+import type { BattleFrame, ClientSnapshot, SquadDamageStat } from '../clientTypes.js';
+import { factionIcon } from './icons.js';
+
+export interface BattleHudCallbacks {
+  onSelectTargeting: (mode: 'horn' | 'spell' | null) => void;
+  onRestart: () => void;
+}
+
+export class BattleHUD {
+  private obeliskEl: HTMLElement;
+  private meterEl: HTMLElement;
+  private barEl: HTMLElement;
+  private logEl: HTMLElement;
+  private summaryEl: HTMLElement;
+  private gameoverEl: HTMLElement;
+  private cb: BattleHudCallbacks;
+  private logs: string[] = [];
+  private activeMode: 'horn' | 'spell' | null = null;
+  private lastControlsKey = '';
+  private lastHudRefreshMs = 0;
+
+  constructor(cb: BattleHudCallbacks) {
+    this.cb = cb;
+
+    this.obeliskEl = document.createElement('div');
+    this.obeliskEl.className = 'panel obelisk-widget';
+    this.obeliskEl.style.display = 'none';
+
+    this.meterEl = document.createElement('div');
+    this.meterEl.className = 'panel damage-meter';
+    this.meterEl.style.display = 'none';
+
+    this.barEl = document.createElement('div');
+    this.barEl.className = 'panel battle-bar';
+    this.barEl.style.display = 'none';
+
+    this.logEl = document.createElement('div');
+    this.logEl.className = 'panel battle-log';
+    this.logEl.style.display = 'none';
+
+    this.summaryEl = document.createElement('div');
+    this.summaryEl.className = 'modal-backdrop';
+    this.summaryEl.style.display = 'none';
+
+    this.gameoverEl = document.createElement('div');
+    this.gameoverEl.className = 'modal-backdrop';
+    this.gameoverEl.style.display = 'none';
+  }
+
+  public getElements(): HTMLElement[] {
+    return [this.obeliskEl, this.meterEl, this.barEl, this.logEl, this.summaryEl, this.gameoverEl];
+  }
+
+  public setActiveMode(mode: 'horn' | 'spell' | null): void {
+    this.activeMode = mode;
+  }
+
+  public pushLog(text: string): void {
+    this.logs.unshift(text);
+    if (this.logs.length > 4) this.logs.pop();
+    this.renderLogs();
+  }
+
+  public clearLogs(): void {
+    this.logs = [];
+    this.renderLogs();
+  }
+
+  private renderLogs(): void {
+    if (this.logs.length === 0) {
+      this.logEl.style.display = 'none';
+      return;
+    }
+    this.logEl.innerHTML = this.logs.map((l) => `<div>${l}</div>`).join('');
+  }
+
+  public updateFromSnapshot(snapshot: ClientSnapshot): void {
+    if (snapshot.phase === 'BATTLE' && snapshot.self.alive) {
+      this.barEl.style.display = 'flex';
+      this.obeliskEl.style.display = 'flex';
+      this.logEl.style.display = this.logs.length > 0 ? 'flex' : 'none';
+      this.renderControls(snapshot, snapshot.battleControls?.[snapshot.self.id] ?? null);
+    } else {
+      this.barEl.style.display = 'none';
+      this.obeliskEl.style.display = 'none';
+      this.meterEl.style.display = 'none';
+      this.logEl.style.display = 'none';
+      this.activeMode = null;
+      this.lastControlsKey = '';
+      this.lastHudRefreshMs = 0;
+    }
+
+    if (snapshot.phase === 'ROUND_SUMMARY' && snapshot.lastSummary) {
+      this.summaryEl.style.display = 'flex';
+      const s = snapshot.lastSummary;
+      const topStats = (s.damageStats ?? []).slice(0, 5);
+      const maxDmg = Math.max(1, ...topStats.map((d) => d.damage));
+
+      this.summaryEl.innerHTML = `
+        <div class="panel modal-card" style="width:min(520px,100%)">
+          <h2 style="text-align:center;color:var(--gold);">Итоги раунда ${s.round}</h2>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${s.playerDeltas
+              .map(
+                (d) => `
+              <div class="summary-row">
+                <strong>${d.name}${d.eliminated ? ' (ВЫБЫЛ)' : ''}</strong>
+                <span>
+                  <span style="color:#fca5a5">-${d.damageTaken} HP</span>
+                  (❤ ${d.hpAfter}) •
+                  <span style="color:var(--gold)">+${d.goldEarned}g</span>
+                  ${d.obeliskGold > 0 ? `<span style="color:#38bdf8">(Обел. +${d.obeliskGold}g)</span>` : ''}
+                </span>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+          ${
+            topStats.length > 0
+              ? `
+            <div style="margin-top:6px;">
+              <div class="side-title" style="margin-bottom:5px;">Топ урона раунда</div>
+              ${this.renderDamageBarsHtml(topStats, maxDmg)}
+            </div>
+          `
+              : ''
+          }
+          <div style="text-align:center;font-size:12px;color:var(--text-muted);">Следующий раунд начнётся через пару секунд...</div>
+        </div>
+      `;
+    } else {
+      this.summaryEl.style.display = 'none';
+    }
+
+    if (snapshot.phase === 'GAME_OVER') {
+      const winner = snapshot.players.find((p) => p.id === snapshot.winnerId);
+      const isMe = winner?.id === snapshot.self.id;
+      this.gameoverEl.style.display = 'flex';
+      this.gameoverEl.innerHTML = `
+        <div class="panel modal-card" style="width:min(440px,100%);text-align:center;">
+          <h1 style="color:${isMe ? 'var(--gold)' : '#f87171'};font-size:32px;">
+            ${isMe ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}
+          </h1>
+          <p style="font-size:15px;">Победитель матча: <strong style="color:${winner?.color ?? '#fff'}">${winner?.name ?? 'Ничья'}</strong></p>
+          <p style="font-size:13px;color:var(--text-muted);">Сыграно раундов: ${snapshot.round}</p>
+          <button id="co-restart" class="btn btn-gold" style="padding:11px;font-size:15px;">Сыграть ещё раз</button>
+        </div>
+      `;
+      this.gameoverEl.querySelector('#co-restart')?.addEventListener('click', () => this.cb.onRestart());
+    } else {
+      this.gameoverEl.style.display = 'none';
+    }
+  }
+
+  public updateFromBattleFrame(snapshot: ClientSnapshot, frame: BattleFrame): void {
+    if (snapshot.phase !== 'BATTLE' || !snapshot.self.alive) return;
+    const ctrl = frame.controls[snapshot.self.id] ?? null;
+    this.renderControls(snapshot, ctrl);
+
+    // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms) instead of 20 Hz
+    const now = performance.now();
+    if (now - this.lastHudRefreshMs < 250) return;
+    this.lastHudRefreshMs = now;
+
+    // Obelisk Control Widget
+    this.obeliskEl.style.display = 'flex';
+    const owner = snapshot.players.find((p) => p.id === frame.obelisk.ownerPlayerId);
+    const capturer = snapshot.players.find((p) => p.id === frame.obelisk.capturingPlayerId);
+    const barColor = frame.obelisk.contested
+      ? '#f59e0b'
+      : owner?.color ?? capturer?.color ?? '#38bdf8';
+    const label = frame.obelisk.contested
+      ? 'ОБЕЛИСК: СПОРНЫЙ'
+      : owner
+        ? `ОБЕЛИСК: ${owner.name}`
+        : capturer
+          ? `ЗАХВАТ: ${capturer.name}`
+          : 'ОБЕЛИСК: НЕЙТРАЛЕН';
+    const pct = owner ? 100 : Math.round(frame.obelisk.progress * 100);
+
+    this.obeliskEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;width:100%;">
+        <span style="color:${barColor}">${label}</span>
+        <span>${pct}%</span>
+      </div>
+      <div class="obelisk-track">
+        <div class="obelisk-fill" style="width:${pct}%;background:${barColor};"></div>
+      </div>
+      ${frame.suddenDeathActive ? `<div class="sd-badge">ВНЕЗАПНАЯ СМЕРТЬ</div>` : ''}
+    `;
+
+    // Live Damage Meter (Underlords-style!)
+    if (frame.damageStats && frame.damageStats.length > 0) {
+      this.meterEl.style.display = 'flex';
+      const top = frame.damageStats.slice(0, 6);
+      const maxDmg = Math.max(1, ...top.map((d) => d.damage));
+      this.meterEl.innerHTML = `
+        <div class="side-title">Урон отрядов</div>
+        ${this.renderDamageBarsHtml(top, maxDmg)}
+      `;
+    }
+
+    if (this.logs.length > 0) this.logEl.style.display = 'flex';
+  }
+
+  private renderDamageBarsHtml(stats: SquadDamageStat[], maxDmg: number): string {
+    return stats
+      .map((st) => {
+        const def = SQUAD_MAP[st.defId];
+        const color = PLAYER_COLORS[st.playerIndex] ?? '#3b82f6';
+        const pct = Math.max(4, Math.round((st.damage / maxDmg) * 100));
+        return `
+          <div class="dmg-row">
+            <div class="dmg-head">
+              <span style="display:flex;align-items:center;gap:4px;">${def ? factionIcon(def.faction, 11) : ''} ${def?.name ?? st.defId}</span>
+              <span>${st.damage}${st.kills > 0 ? ` <span style="color:#fca5a5">(${st.kills}☠)</span>` : ''}</span>
+            </div>
+            <div class="dmg-track">
+              <div class="dmg-fill" style="width:${pct}%;background:${color};"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private renderControls(
+    snapshot: ClientSnapshot,
+    ctrl: { hornUsed: boolean; spellChargesLeft: number; spellFaction: 'light' | 'dark' | 'undead' } | null,
+  ): void {
+    const spellFaction = ctrl?.spellFaction ?? snapshot.self.synergies.dominantFaction;
+    const key = `${ctrl?.hornUsed ? 1 : 0}|${ctrl?.spellChargesLeft ?? 0}|${spellFaction}|${this.activeMode ?? ''}`;
+    if (key === this.lastControlsKey) return;
+    this.lastControlsKey = key;
+
+    const spell = SPELL_BY_FACTION[spellFaction];
+    const hornDisabled = !ctrl || ctrl.hornUsed;
+    const spellDisabled = !ctrl || ctrl.spellChargesLeft <= 0;
+
+    this.barEl.innerHTML = `
+      <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
+        <strong>[1] Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
+        <span class="sub">Перенаправить 2 отряда в точку на 6с</span>
+      </button>
+      <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
+        <strong style="color:${spell.color};display:flex;align-items:center;gap:5px;">${factionIcon(spell.faction, 13)} [2] ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
+        <span class="sub">${spell.description.slice(0, 44)}...</span>
+      </button>
+    `;
+
+    this.barEl.querySelector('#co-horn')?.addEventListener('click', () => {
+      if (hornDisabled) return;
+      this.activeMode = this.activeMode === 'horn' ? null : 'horn';
+      this.cb.onSelectTargeting(this.activeMode);
+    });
+    this.barEl.querySelector('#co-spell')?.addEventListener('click', () => {
+      if (spellDisabled) return;
+      this.activeMode = this.activeMode === 'spell' ? null : 'spell';
+      this.cb.onSelectTargeting(this.activeMode);
+    });
+  }
+}

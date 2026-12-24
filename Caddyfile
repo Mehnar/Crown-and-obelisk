@@ -1,0 +1,7 @@
+# Замените example.com на ваш домен, указывающий A-записью на IP Timeweb VPS.
+# Caddy автоматически выпустит бесплатный SSL-сертификат и пробросит WebSocket (/ws).
+
+example.com {
+  encode zstd gzip
+  reverse_proxy app:4080
+}
