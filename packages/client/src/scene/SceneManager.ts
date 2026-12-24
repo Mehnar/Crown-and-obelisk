@@ -50,6 +50,7 @@ export class SceneManager {
   private lastFrameTime = performance.now();
   private rafId = 0;
   private currentPhase: ClientSnapshot['phase'] = 'LOBBY';
+  private hasSelectedHero = false;
   private lastMergeSeq = 0;
   private obeliskState = {
     ownerPlayerIndex: null as number | null,
@@ -137,6 +138,7 @@ export class SceneManager {
     const prevPhase = this.currentPhase;
     this.lastSnapshot = snapshot;
     this.currentPhase = snapshot.phase;
+    this.hasSelectedHero = Boolean(selectedHeroUid);
     this.playerIndexById.clear();
     for (const p of snapshot.players) this.playerIndexById.set(p.id, p.playerIndex);
 
@@ -150,6 +152,7 @@ export class SceneManager {
         this.mapMesh.updateSuddenDeath(false, 44);
       }
       this.mapMesh.setSlotsVisible(true, findSelectedSlot(snapshot, selectedHeroUid));
+      this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
       this.mapMesh.updateRouteArrows(snapshot);
       this.units.showPlanningPreview(snapshot, selectedHeroUid);
       this.obeliskState = { ownerPlayerIndex: null, capturingPlayerIndex: null, progress: 0, contested: false };
@@ -380,6 +383,11 @@ export class SceneManager {
       if (this.dragHeroUid && this.dragMoved) {
         const pt = this.raycastGround();
         if (pt) this.units.setDraggedHeroPosition(this.dragHeroUid, pt.x, pt.z);
+        this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+        const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+        const hov = slotHits.length > 0 ? (slotHits[0].object.userData as { slotIndex: number }).slotIndex : null;
+        this.mapMesh.setHoveredSlot(hov, true);
+        dom.style.cursor = 'grabbing';
         return;
       }
 
@@ -387,6 +395,7 @@ export class SceneManager {
         const dx = e.clientX - this.lastMouse.x;
         const dy = e.clientY - this.lastMouse.y;
         this.lastMouse = { x: e.clientX, y: e.clientY };
+        dom.style.cursor = 'grabbing';
         if (e.shiftKey) {
           this.desiredYaw -= dx * 0.008;
         } else {
@@ -397,11 +406,45 @@ export class SceneManager {
           this.desiredTarget.addScaledVector(forward, dy * panSpeed);
           this.clampTarget();
         }
+        return;
       }
 
       if (this.targetingMode) {
+        dom.style.cursor = 'crosshair';
         const pt = this.raycastGround();
         if (pt) this.effects.setReticle(true, pt.x, pt.z, this.targetingMode.radius, this.targetingMode.color);
+        return;
+      }
+
+      // Dynamic hover cursors & hex slot glow!
+      this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+      if (this.currentPhase === 'PLANNING') {
+        const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
+        if (ownHits.length > 0) {
+          dom.style.cursor = 'grab';
+          this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          return;
+        }
+        const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
+        if (allHits.length > 0) {
+          dom.style.cursor = 'pointer';
+          this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          return;
+        }
+        const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+        if (slotHits.length > 0) {
+          const idx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
+          this.mapMesh.setHoveredSlot(idx, this.hasSelectedHero);
+          dom.style.cursor = this.hasSelectedHero ? 'pointer' : 'default';
+          return;
+        }
+        this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+        dom.style.cursor = 'default';
+      } else if (this.currentPhase === 'BATTLE') {
+        const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
+        dom.style.cursor = bHits.length > 0 ? 'pointer' : 'default';
+      } else {
+        dom.style.cursor = 'default';
       }
     });
 

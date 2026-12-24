@@ -40,6 +40,9 @@ export class MapMesh {
   private arrowsGroup = new THREE.Group();
   private cloudsGroup = new THREE.Group();
   private slotMeshes: Array<{ slotIndex: number; mesh: THREE.Mesh; ring: THREE.Mesh }> = [];
+  private selectedSlotIndex: number | null = null;
+  private hoveredSlotIndex: number | null = null;
+  private placementReady = false;
   private islandKey = '';
   private obstacleKey = '';
   private slotsKey = '';
@@ -440,35 +443,77 @@ export class MapMesh {
     if (!corner) return;
 
     for (const slot of corner.slots) {
+      // 6-sided flat-top/pointy honeycomb HEX slot aligned with corner facing!
       const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.42, 20),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.16, side: THREE.DoubleSide }),
+        new THREE.CircleGeometry(1.88, 6),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, side: THREE.DoubleSide }),
       );
       disc.rotation.x = -Math.PI / 2;
+      disc.rotation.z = corner.angle;
       disc.position.set(slot.x, 0.09, slot.z);
       disc.userData = { isSlot: true, slotIndex: slot.slotIndex };
       this.slotsGroup.add(disc);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.3, 1.5, 20),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.68, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(1.7, 1.94, 6),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(slot.x, 0.1, slot.z);
+      ring.rotation.z = corner.angle;
+      ring.position.set(slot.x, 0.11, slot.z);
       this.slotsGroup.add(ring);
 
       this.slotMeshes.push({ slotIndex: slot.slotIndex, mesh: disc, ring });
     }
+    this.refreshSlotVisuals();
   }
 
   public setSlotsVisible(visible: boolean, selectedSlotIndex: number | null): void {
     this.slotsGroup.visible = visible;
     this.arrowsGroup.visible = visible;
+    this.selectedSlotIndex = selectedSlotIndex;
+    this.refreshSlotVisuals();
+  }
+
+  public setHoveredSlot(slotIndex: number | null, placementReady: boolean): void {
+    if (this.hoveredSlotIndex === slotIndex && this.placementReady === placementReady) return;
+    this.hoveredSlotIndex = slotIndex;
+    this.placementReady = placementReady;
+    this.refreshSlotVisuals();
+  }
+
+  private refreshSlotVisuals(): void {
     for (const s of this.slotMeshes) {
-      const active = s.slotIndex === selectedSlotIndex;
-      (s.ring.material as THREE.MeshBasicMaterial).color.setHex(active ? 0xffffff : 0xfbbf24);
-      (s.ring.material as THREE.MeshBasicMaterial).opacity = active ? 0.95 : 0.62;
-      (s.mesh.material as THREE.MeshBasicMaterial).opacity = active ? 0.36 : 0.14;
+      const isSelected = s.slotIndex === this.selectedSlotIndex;
+      const isHovered = s.slotIndex === this.hoveredSlotIndex;
+      const fMat = s.mesh.material as THREE.MeshBasicMaterial;
+      const rMat = s.ring.material as THREE.MeshBasicMaterial;
+      if (isHovered && this.placementReady) {
+        fMat.color.setHex(0x4ade80);
+        fMat.opacity = 0.45;
+        rMat.color.setHex(0xfef9c3);
+        rMat.opacity = 1.0;
+      } else if (isSelected) {
+        fMat.color.setHex(0xffffff);
+        fMat.opacity = 0.34;
+        rMat.color.setHex(0xffffff);
+        rMat.opacity = 0.96;
+      } else if (this.placementReady) {
+        fMat.color.setHex(0xfbbf24);
+        fMat.opacity = 0.24;
+        rMat.color.setHex(0xfde047);
+        rMat.opacity = 0.85;
+      } else if (isHovered) {
+        fMat.color.setHex(0xfbbf24);
+        fMat.opacity = 0.22;
+        rMat.color.setHex(0xfde68a);
+        rMat.opacity = 0.8;
+      } else {
+        fMat.color.setHex(0xfbbf24);
+        fMat.opacity = 0.12;
+        rMat.color.setHex(0xfbbf24);
+        rMat.opacity = 0.56;
+      }
     }
   }
 
