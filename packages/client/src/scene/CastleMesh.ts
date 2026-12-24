@@ -1,23 +1,45 @@
 import * as THREE from 'three';
 import { PLAYER_COLORS } from '@crown/data';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
+import { HpBarSprite } from './HpBarSprite.js';
 
 interface CastleVisual {
   group: THREE.Group;
   keepGroup: THREE.Group;
-  spireMesh: THREE.Mesh;
-  spireRoof: THREE.Mesh;
-  guildSpire: THREE.Group;
-  guildOrb: THREE.Mesh;
-  hpBarBg: THREE.Mesh;
-  hpBarFill: THREE.Mesh;
+  billboard: THREE.Group;
+  spriteMesh: THREE.Mesh;
+  hpBar: HpBarSprite;
   shieldDome: THREE.Mesh;
-  towers: Array<{ group: THREE.Group; hpFill: THREE.Mesh; crystal: THREE.Mesh; flame: THREE.Mesh }>;
+  baseRing: THREE.Mesh;
+  towers: Array<{
+    group: THREE.Group;
+    billboard: THREE.Group;
+    hpBar: HpBarSprite;
+    crystal: THREE.Mesh;
+  }>;
   shakeTimer: number;
   baseX: number;
   baseZ: number;
+  colorHex: string;
   lowHp: boolean;
 }
+
+const texLoader = new THREE.TextureLoader();
+const envTexCache = new Map<string, THREE.Texture>();
+
+function loadEnvTex(name: string): THREE.Texture {
+  const existing = envTexCache.get(name);
+  if (existing) return existing;
+  const tex = texLoader.load(`/sprites/hd2d/${name}.png`);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  envTexCache.set(name, tex);
+  return tex;
+}
+
+const CASTLE_BY_INDEX = ['castle_light', 'castle_dark', 'castle_undead', 'castle_light'];
 
 export class CastleManager {
   public readonly group = new THREE.Group();
@@ -36,32 +58,21 @@ export class CastleManager {
       const vis = this.castles.get(p.playerIndex);
       if (!vis) continue;
       vis.group.visible = true;
-      const ratio = Math.max(0, Math.min(1, p.hp / 100));
-      vis.hpBarFill.scale.x = Math.max(0.001, ratio);
-      vis.hpBarFill.position.x = -(1 - ratio) * 2.5;
+      vis.hpBar.update(p.hp, 100, vis.colorHex, 1, false, true);
       vis.shieldDome.visible = false;
-      vis.lowHp = p.alive && ratio < 0.5;
+      vis.lowHp = p.alive && p.hp < 50;
 
-      // Evolving Town Hall central keep height
-      const thScaleY = 1 + (p.townHallLevel - 1) * 0.16;
-      vis.spireMesh.scale.y = p.alive ? thScaleY : 0.25;
-      vis.spireMesh.position.y = p.alive ? 3.4 * thScaleY : 0.6;
-      vis.spireRoof.position.y = p.alive ? 6.8 * thScaleY + 1.55 : 1.8;
+      const thScale = 1 + (p.townHallLevel - 1) * 0.05;
+      vis.spriteMesh.scale.set(13.2 * thScale, 13.2 * thScale, 1);
+      vis.spriteMesh.position.y = 6.2 * thScale;
+      vis.keepGroup.visible = p.alive;
 
-      // Evolving Guild mage spire with hovering orb
-      vis.guildSpire.visible = p.alive && p.guildLevel >= 2;
-      vis.guildOrb.scale.setScalar(p.guildLevel >= 3 ? 1.35 : 0.9);
-
-      // Evolving Fortifications towers
       const count = p.fortificationsLevel >= 2 ? 2 : 1;
       for (let i = 0; i < vis.towers.length; i++) {
         vis.towers[i].group.visible = p.alive && i < count;
-        vis.towers[i].hpFill.scale.x = 1;
-        vis.towers[i].hpFill.position.x = 0;
+        vis.towers[i].hpBar.update(100, 100, vis.colorHex, 1, false, true);
         vis.towers[i].crystal.visible = p.fortificationsLevel >= 3;
       }
-
-      vis.keepGroup.position.y = p.alive ? 0 : -2.6;
     }
   }
 
@@ -69,12 +80,10 @@ export class CastleManager {
     for (const c of frame.castles) {
       const vis = this.castles.get(c.playerIndex);
       if (!vis) continue;
-      const ratio = Math.max(0, Math.min(1, c.hp / Math.max(1, c.maxHp)));
-      vis.hpBarFill.scale.x = Math.max(0.001, ratio);
-      vis.hpBarFill.position.x = -(1 - ratio) * 2.5;
+      vis.hpBar.update(c.hp, c.maxHp, vis.colorHex, 1, false, true);
       vis.shieldDome.visible = c.shieldActive;
-      vis.lowHp = c.alive && ratio < 0.5;
-      if (!c.alive) vis.keepGroup.position.y = -2.6;
+      vis.lowHp = c.alive && c.hp / Math.max(1, c.maxHp) < 0.5;
+      vis.keepGroup.visible = c.alive;
     }
 
     for (const vis of this.castles.values()) {
@@ -89,9 +98,7 @@ export class CastleManager {
       if (!tv) continue;
       tv.group.visible = t.alive;
       if (t.alive) {
-        const ratio = Math.max(0, Math.min(1, t.hp / Math.max(1, t.maxHp)));
-        tv.hpFill.scale.x = Math.max(0.001, ratio);
-        tv.hpFill.position.x = -(1 - ratio) * 1.1;
+        tv.hpBar.update(t.hp, t.maxHp, vis.colorHex, 1, false, true);
       }
     }
   }
@@ -101,94 +108,53 @@ export class CastleManager {
     this.group.clear();
     this.castles.clear();
 
+    const towerTex = loadEnvTex('tower_hd2d');
+
     for (const corner of map.corners) {
-      const color = new THREE.Color(PLAYER_COLORS[corner.playerIndex] ?? '#3b82f6');
+      const colorHex = PLAYER_COLORS[corner.playerIndex] ?? '#3b82f6';
+      const color = new THREE.Color(colorHex);
       const root = new THREE.Group();
 
       const keepGroup = new THREE.Group();
       keepGroup.position.set(corner.castlePos.x, 0, corner.castlePos.z);
 
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.84, flatShading: true });
-      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88, flatShading: true });
-      const roofMat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, flatShading: true });
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35, metalness: 0.5, flatShading: true });
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 5.8), wallMat);
-      base.position.y = 1.9;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      keepGroup.add(base);
-
-      // Gate arch facing center
-      const gate = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.2, 0.5), darkStoneMat);
-      const facing = Math.atan2(-corner.castlePos.x, -corner.castlePos.z);
-      gate.position.set(Math.sin(facing) * 2.85, 1.1, Math.cos(facing) * 2.85);
-      gate.rotation.y = facing;
-      keepGroup.add(gate);
-
-      // 4 corner turrets with golden finials
-      for (const ox of [-2.45, 2.45]) {
-        for (const oz of [-2.45, 2.45]) {
-          const tur = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.15, 5.3, 6), wallMat);
-          tur.position.set(ox, 2.65, oz);
-          tur.castShadow = true;
-          keepGroup.add(tur);
-
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(1.32, 2.3, 6), roofMat);
-          roof.position.set(ox, 6.3, oz);
-          roof.castShadow = true;
-          keepGroup.add(roof);
-        }
-      }
-
-      // Central spire (scales with Town Hall level!)
-      const spireMesh = new THREE.Mesh(new THREE.BoxGeometry(2.7, 6.8, 2.7), wallMat);
-      spireMesh.position.y = 3.4;
-      spireMesh.castShadow = true;
-      keepGroup.add(spireMesh);
-
-      const spireRoof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.2, 4), roofMat);
-      spireRoof.rotation.y = Math.PI / 4;
-      spireRoof.position.y = 8.4;
-      spireRoof.castShadow = true;
-      keepGroup.add(spireRoof);
-
-      // Guild Arcane Spire (appears at Guild Lv 2+)
-      const guildSpire = new THREE.Group();
-      guildSpire.position.set(-1.8, 4.0, -1.8);
-      guildSpire.visible = false;
-      const gPole = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 4.2, 6), darkStoneMat);
-      gPole.position.y = 2.1;
-      guildSpire.add(gPole);
-      const guildOrb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.65, 0),
-        new THREE.MeshStandardMaterial({
-          color,
-          emissive: color,
-          emissiveIntensity: 0.9,
-          flatShading: true,
-        }),
+      // Soft ground shadow disc
+      const shadow = new THREE.Mesh(
+        new THREE.CircleGeometry(6.8, 24),
+        new THREE.MeshBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.34, depthWrite: false }),
       );
-      guildOrb.position.y = 5.1;
-      guildSpire.add(guildOrb);
-      keepGroup.add(guildSpire);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.05;
+      keepGroup.add(shadow);
 
-      // Banner poles flanking gate
-      for (const sx of [-1.6, 1.6]) {
-        const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 4), goldMat);
-        const bx = Math.sin(facing) * 3.2 + Math.cos(facing) * sx;
-        const bz = Math.cos(facing) * 3.2 - Math.sin(facing) * sx;
-        bPole.position.set(bx, 1.6, bz);
-        keepGroup.add(bPole);
-        const flag = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.08), roofMat);
-        flag.position.set(bx, 2.7, bz);
-        flag.rotation.y = facing;
-        keepGroup.add(flag);
-      }
+      // Team-colored hex ring under castle
+      const baseRing = new THREE.Mesh(
+        new THREE.RingGeometry(5.6, 6.4, 6),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+      );
+      baseRing.rotation.x = -Math.PI / 2;
+      baseRing.rotation.z = corner.angle;
+      baseRing.position.y = 0.09;
+      keepGroup.add(baseRing);
 
-      // Protective round-cap dome shield
+      // Upright HD-2D Faction Castle billboard!
+      const billboard = new THREE.Group();
+      keepGroup.add(billboard);
+
+      const cTex = loadEnvTex(CASTLE_BY_INDEX[corner.playerIndex] ?? 'castle_light');
+      const spriteMat = new THREE.MeshStandardMaterial({
+        map: cTex,
+        alphaTest: 0.42,
+        roughness: 0.85,
+        side: THREE.DoubleSide,
+      });
+      const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), spriteMat);
+      spriteMesh.scale.set(13.2, 13.2, 1);
+      spriteMesh.position.y = 6.2;
+      billboard.add(spriteMesh);
+
       const shieldDome = new THREE.Mesh(
-        new THREE.SphereGeometry(6.0, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.SphereGeometry(6.6, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2),
         new THREE.MeshBasicMaterial({
           color: 0x60a5fa,
           transparent: true,
@@ -199,104 +165,94 @@ export class CastleManager {
       shieldDome.visible = false;
       keepGroup.add(shieldDome);
 
-      // Floating HP bar
-      const hpBg = new THREE.Mesh(
-        new THREE.PlaneGeometry(5.2, 0.58),
-        new THREE.MeshBasicMaterial({ color: 0x0b1120, side: THREE.DoubleSide }),
-      );
-      hpBg.position.set(0, 12.6, 0);
-      keepGroup.add(hpBg);
-
-      const hpFill = new THREE.Mesh(
-        new THREE.PlaneGeometry(5.0, 0.38),
-        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
-      );
-      hpFill.position.set(0, 12.6, 0.03);
-      keepGroup.add(hpFill);
+      const hpBar = new HpBarSprite(true);
+      hpBar.sprite.scale.set(6.2, 1.8, 1);
+      hpBar.sprite.position.set(0, 13.2, 0);
+      keepGroup.add(hpBar.sprite);
 
       root.add(keepGroup);
 
-      // Defensive Towers with glowing braziers & Lv3 turret crystal
-      const towers: Array<{ group: THREE.Group; hpFill: THREE.Mesh; crystal: THREE.Mesh; flame: THREE.Mesh }> = [];
+      // HD-2D Defensive Watchtowers
+      const towers: CastleVisual['towers'] = [];
       for (const tp of corner.towerPositions) {
         const tg = new THREE.Group();
         tg.position.set(tp.x, 0, tp.z);
 
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.38, 4.4, 6), wallMat);
-        body.position.y = 2.2;
-        body.castShadow = true;
-        body.receiveShadow = true;
-        tg.add(body);
-
-        const top = new THREE.Mesh(new THREE.ConeGeometry(1.48, 2.0, 6), roofMat);
-        top.position.y = 5.3;
-        top.castShadow = true;
-        tg.add(top);
-
-        const flame = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.32, 0),
-          new THREE.MeshBasicMaterial({ color: 0xfb923c }),
+        const tShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(2.5, 16),
+          new THREE.MeshBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.34, depthWrite: false }),
         );
-        flame.position.y = 6.55;
-        tg.add(flame);
+        tShadow.rotation.x = -Math.PI / 2;
+        tShadow.position.y = 0.05;
+        tg.add(tShadow);
+
+        const tRing = new THREE.Mesh(
+          new THREE.RingGeometry(2.1, 2.5, 6),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+        );
+        tRing.rotation.x = -Math.PI / 2;
+        tRing.rotation.z = corner.angle;
+        tRing.position.y = 0.08;
+        tg.add(tRing);
+
+        const tBill = new THREE.Group();
+        tg.add(tBill);
+
+        const tMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(5.8, 5.8),
+          new THREE.MeshStandardMaterial({
+            map: towerTex,
+            alphaTest: 0.42,
+            roughness: 0.85,
+            side: THREE.DoubleSide,
+          }),
+        );
+        tMesh.position.y = 2.75;
+        tBill.add(tMesh);
 
         const crystal = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.55, 0),
           new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.9, flatShading: true }),
         );
-        crystal.position.y = 6.8;
+        crystal.position.y = 6.2;
         crystal.visible = false;
-        tg.add(crystal);
+        tBill.add(crystal);
 
-        const tHpBg = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.4, 0.32),
-          new THREE.MeshBasicMaterial({ color: 0x0b1120, side: THREE.DoubleSide }),
-        );
-        tHpBg.position.set(0, 7.6, 0);
-        tg.add(tHpBg);
-
-        const tHpFill = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.2, 0.2),
-          new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
-        );
-        tHpFill.position.set(0, 7.6, 0.02);
-        tg.add(tHpFill);
+        const tHpBar = new HpBarSprite(true);
+        tHpBar.sprite.scale.set(3.4, 0.98, 1);
+        tHpBar.sprite.position.set(0, 6.7, 0);
+        tg.add(tHpBar.sprite);
 
         root.add(tg);
-        towers.push({ group: tg, hpFill: tHpFill, crystal, flame });
+        towers.push({ group: tg, billboard: tBill, hpBar: tHpBar, crystal });
       }
 
       this.group.add(root);
       this.castles.set(corner.playerIndex, {
         group: root,
         keepGroup,
-        spireMesh,
-        spireRoof,
-        guildSpire,
-        guildOrb,
-        hpBarBg: hpBg,
-        hpBarFill: hpFill,
+        billboard,
+        spriteMesh,
+        hpBar,
         shieldDome,
+        baseRing,
         towers,
         shakeTimer: 0,
         baseX: corner.castlePos.x,
         baseZ: corner.castlePos.z,
+        colorHex,
         lowHp: false,
       });
     }
   }
 
-  public update(dt: number, timeSec: number, cameraQuat: THREE.Quaternion): void {
+  public update(dt: number, timeSec: number, _cameraQuat: THREE.Quaternion, cameraYaw: number): void {
     this.smokeAccum += dt;
     const emitSmoke = this.smokeAccum >= 0.45;
     if (emitSmoke) this.smokeAccum = 0;
 
     for (const vis of this.castles.values()) {
-      vis.hpBarBg.quaternion.copy(cameraQuat);
-      vis.hpBarFill.quaternion.copy(cameraQuat);
-      vis.guildOrb.rotation.y = timeSec * 1.8;
-      vis.guildOrb.position.y = 5.1 + Math.sin(timeSec * 3.2) * 0.22;
-
+      vis.billboard.rotation.y = cameraYaw;
       if (vis.shakeTimer > 0) {
         vis.shakeTimer = Math.max(0, vis.shakeTimer - dt);
         const amp = vis.shakeTimer * 1.4;
@@ -313,10 +269,8 @@ export class CastleManager {
 
       for (const t of vis.towers) {
         if (!t.group.visible) continue;
-        t.flame.scale.setScalar(0.85 + Math.sin(timeSec * 9 + t.group.position.x) * 0.2);
+        t.billboard.rotation.y = cameraYaw;
         t.crystal.rotation.y = timeSec * 2.4;
-        t.group.children[4].quaternion.copy(cameraQuat);
-        t.group.children[5].quaternion.copy(cameraQuat);
       }
     }
   }
