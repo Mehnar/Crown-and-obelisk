@@ -227,7 +227,7 @@ html, body {
   top: 68px;
   left: 12px;
   width: clamp(216px, 18vw, 260px);
-  max-height: calc(100vh - 290px);
+  max-height: calc(100vh - 340px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -275,7 +275,7 @@ html, body {
   top: 68px;
   right: 12px;
   width: clamp(276px, 22vw, 326px);
-  max-height: calc(100vh - 290px);
+  max-height: calc(100vh - 340px);
   overflow-y: auto;
   padding: 12px;
   display: flex;

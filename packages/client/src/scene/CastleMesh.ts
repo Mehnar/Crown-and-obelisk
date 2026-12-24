@@ -119,6 +119,29 @@ export class CastleManager {
       base.receiveShadow = true;
       keepGroup.add(base);
 
+      // Gothic battlements / merlons along castle walls
+      for (let m = -2.2; m <= 2.21; m += 1.46) {
+        for (const edge of [-2.75, 2.75]) {
+          const mx = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.45), darkStoneMat);
+          mx.position.set(m, 4.16, edge);
+          keepGroup.add(mx);
+          const mz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, 0.62), darkStoneMat);
+          mz.position.set(edge, 4.16, m);
+          keepGroup.add(mz);
+        }
+      }
+
+      // Glowing faction arrow-slit windows on central spire
+      const winMat = new THREE.MeshBasicMaterial({ color });
+      for (const wy of [4.2, 5.6]) {
+        const w1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 2.82), winMat);
+        w1.position.y = wy;
+        keepGroup.add(w1);
+        const w2 = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.72, 0.28), winMat);
+        w2.position.y = wy;
+        keepGroup.add(w2);
+      }
+
       // Gate arch facing center
       const gate = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.2, 0.5), darkStoneMat);
       const facing = Math.atan2(-corner.castlePos.x, -corner.castlePos.z);

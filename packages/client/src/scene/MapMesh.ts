@@ -4,32 +4,146 @@ import type { RouteId } from '@crown/data';
 import type { ArenaMap, ClientSnapshot } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 
-function buildDarkStoneTexture(): THREE.CanvasTexture {
+/**
+ * Generates a dramatic 1024x1024 dark-fantasy obsidian flagstone & hex-grid
+ * arena CanvasTexture aligned cleanly with exact world XZ corner roads.
+ */
+function buildDarkHexArenaTexture(map: ArenaMap): THREE.CanvasTexture {
+  const S = 1024;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = S;
+  c.height = S;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#252d3a';
-  ctx.fillRect(0, 0, 512, 512);
+  const R = map.arenaRadius + 1.4;
+  const toU = (wx: number) => ((wx + R) / (R * 2)) * S;
+  const toV = (wz: number) => ((wz + R) / (R * 2)) * S;
 
-  // Mossy dark stone flagstones
-  const tile = 64;
-  for (let y = 0; y < 512; y += tile) {
-    const off = (y / tile) % 2 === 0 ? 0 : tile / 2;
-    for (let x = -tile; x < 512 + tile; x += tile) {
-      const shade = 34 + ((x * 13 + y * 7) & 15);
-      const moss = ((x * 3 + y * 11) % 7) === 0;
-      ctx.fillStyle = moss ? `rgb(${shade - 4}, ${shade + 12}, ${shade - 2})` : `rgb(${shade}, ${shade + 4}, ${shade + 14})`;
-      ctx.fillRect(x + off + 3, y + 3, tile - 6, tile - 6);
-      ctx.fillStyle = 'rgba(255,255,255,0.04)';
-      ctx.fillRect(x + off + 3, y + 3, tile - 6, 4);
+  // Deep moody twilight stone base
+  const grad = ctx.createRadialGradient(S / 2, S / 2, 40, S / 2, S / 2, S * 0.52);
+  grad.addColorStop(0, '#323c4e');
+  grad.addColorStop(0.55, '#202836');
+  grad.addColorStop(0.92, '#141a26');
+  grad.addColorStop(1, '#0c1018');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+
+  // Weathered dark flagstones & subtle moss veins
+  for (let i = 0; i < 620; i++) {
+    const a = (i * 2.39996) % (Math.PI * 2);
+    const rad = Math.sqrt((i % 503) / 503) * (S * 0.48);
+    const px = S / 2 + Math.cos(a) * rad;
+    const py = S / 2 + Math.sin(a) * rad;
+    ctx.fillStyle =
+      i % 9 === 0
+        ? 'rgba(42, 74, 52, 0.25)'
+        : i % 3 === 0
+          ? 'rgba(148, 163, 184, 0.08)'
+          : 'rgba(10, 14, 22, 0.28)';
+    ctx.fillRect(px - 14, py - 10, 28 + (i % 14), 20 + (i % 10));
+  }
+
+  // Sharp etched dark-steel honeycomb hex grid across the entire arena
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+  ctx.lineWidth = 1.6;
+  const hr = 36;
+  const dx = hr * 1.5;
+  const dy = hr * Math.sqrt(3);
+  for (let gx = 0; gx < S + hr; gx += dx) {
+    const col = Math.round(gx / dx);
+    for (let gy = 0; gy < S + hr; gy += dy) {
+      const cy = gy + (col % 2 === 0 ? 0 : dy / 2);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const ang = (Math.PI / 3) * k;
+        const hx = gx + Math.cos(ang) * hr;
+        const hy = cy + Math.sin(ang) * hr;
+        if (k === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.stroke();
     }
   }
+
+  // Ash-stone & amber-trimmed causeways radiating to each corner castle
+  for (const corner of map.corners) {
+    const x1 = S / 2;
+    const y1 = S / 2;
+    const x2 = toU(corner.castlePos.x);
+    const y2 = toV(corner.castlePos.z);
+
+    // Outer carved border glow
+    ctx.strokeStyle = 'rgba(212, 167, 68, 0.28)';
+    ctx.lineWidth = 72;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Dark slate center causeway
+    ctx.strokeStyle = '#333d4f';
+    ctx.lineWidth = 58;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Inner stone slab joints
+    const nx = -(y2 - y1) / (Math.hypot(x2 - x1, y2 - y1) || 1);
+    const ny = (x2 - x1) / (Math.hypot(x2 - x1, y2 - y1) || 1);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.lineWidth = 3;
+    for (let s = 1; s < 14; s++) {
+      const t = s / 14;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      ctx.beginPath();
+      ctx.moveTo(sx - nx * 27, sy - ny * 27);
+      ctx.lineTo(sx + nx * 27, sy + ny * 27);
+      ctx.stroke();
+    }
+
+    // Castle stone courtyard pad with faction tint rim
+    ctx.fillStyle = '#252d3c';
+    ctx.strokeStyle = PLAYER_COLORS[corner.playerIndex] ?? '#eab949';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(x2, y2, 84, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Central arcane runic Obelisk stone plaza
+  const pRad = 122;
+  const pGrad = ctx.createRadialGradient(S / 2, S / 2, 20, S / 2, S / 2, pRad);
+  pGrad.addColorStop(0, '#1e3a5f');
+  pGrad.addColorStop(0.65, '#273245');
+  pGrad.addColorStop(1, '#141c2b');
+  ctx.fillStyle = pGrad;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3.5;
+  ctx.globalAlpha = 0.65;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, pRad - 18, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, pRad - 46, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#d4a744';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
+  ctx.stroke();
+
   const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -38,7 +152,7 @@ export class MapMesh {
   private obstaclesGroup = new THREE.Group();
   private slotsGroup = new THREE.Group();
   private arrowsGroup = new THREE.Group();
-  private cloudsGroup = new THREE.Group();
+  private shardGroup = new THREE.Group();
   private slotMeshes: Array<{ slotIndex: number; mesh: THREE.Mesh; ring: THREE.Mesh }> = [];
   private selectedSlotIndex: number | null = null;
   private hoveredSlotIndex: number | null = null;
@@ -59,17 +173,17 @@ export class MapMesh {
     this.group.add(this.obstaclesGroup);
     this.group.add(this.slotsGroup);
     this.group.add(this.arrowsGroup);
-    this.group.add(this.cloudsGroup);
+    this.group.add(this.shardGroup);
 
-    // Gradient sky dome (twilight cobalt zenith -> warm golden-violet horizon)
+    // Moody obsidian twilight sky dome
     const skyGeo = new THREE.SphereGeometry(185, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x050814) },
-        midColor: { value: new THREE.Color(0x111a2e) },
-        horizonColor: { value: new THREE.Color(0x282138) },
+        topColor: { value: new THREE.Color(0x040712) },
+        midColor: { value: new THREE.Color(0x0f1729) },
+        horizonColor: { value: new THREE.Color(0x281f38) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -94,113 +208,109 @@ export class MapMesh {
     });
     this.group.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Drifting stylized low-poly clouds around the floating plateau
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.95,
+    // Floating jagged dark obsidian rock shards orbiting the abyss (replaces bright clouds!)
+    const shardRockMat = new THREE.MeshStandardMaterial({
+      color: 0x1b2232,
+      roughness: 0.9,
+      metalness: 0.2,
       flatShading: true,
-      transparent: true,
-      opacity: 0.72,
     });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const dist = 54 + (i % 3) * 14;
-      const cloud = new THREE.Group();
-      for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2 + (p === 1 ? 1.4 : 0), 0), cloudMat);
-        puff.scale.set(1.4, 0.55, 1.0);
-        puff.position.set((p - 1) * 3.1, p === 1 ? 0.8 : 0, 0);
-        cloud.add(puff);
+    const shardGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const dist = 50 + (i % 4) * 8;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 + (i % 3) * 0.9, 0), shardRockMat);
+      rock.scale.set(1.2, 2.2, 0.9);
+      rock.position.set(Math.cos(a) * dist, -4 - (i % 4) * 3.2, Math.sin(a) * dist);
+      rock.rotation.set(i * 0.4, a, i * 0.2);
+      if (i % 4 === 0) {
+        const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), shardGlowMat);
+        vein.position.y = 1.6;
+        rock.add(vein);
       }
-      cloud.position.set(Math.cos(a) * dist, -4 - (i % 4) * 2.5, Math.sin(a) * dist);
-      cloud.rotation.y = a + Math.PI / 2;
-      this.cloudsGroup.add(cloud);
+      this.shardGroup.add(rock);
     }
 
-    // Floating golden ambient motes / fireflies
-    const count = 80;
+    // Floating arcane embers
+    const count = 90;
     const pos = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.random() * 40;
       pos[i * 3] = Math.cos(a) * r;
-      pos[i * 3 + 1] = 1.2 + Math.random() * 11;
+      pos[i * 3 + 1] = 1.2 + Math.random() * 12;
       pos[i * 3 + 2] = Math.sin(a) * r;
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dustPoints = new THREE.Points(
       dustGeo,
-      new THREE.PointsMaterial({ color: 0xfde68a, size: 0.38, transparent: true, opacity: 0.55 }),
+      new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.36, transparent: true, opacity: 0.55 }),
     );
     this.group.add(this.dustPoints);
 
-    // Obelisk pedestal with stepped stone tiers
+    // Ornate Dark-Fantasy Obelisk Pedestal
     const ped1 = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.1, 3.6, 0.65, 8),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88, flatShading: true }),
+      new THREE.CylinderGeometry(3.4, 4.0, 0.75, 6),
+      new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.85, metalness: 0.25, flatShading: true }),
     );
-    ped1.position.y = 0.32;
+    ped1.position.y = 0.35;
     ped1.receiveShadow = true;
     ped1.castShadow = true;
     this.group.add(ped1);
 
     const ped2 = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.1, 2.6, 0.9, 8),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.82, flatShading: true }),
+      new THREE.CylinderGeometry(2.3, 2.8, 1.0, 6),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78, metalness: 0.3, flatShading: true }),
     );
-    ped2.position.y = 1.05;
+    ped2.position.y = 1.15;
     ped2.receiveShadow = true;
     ped2.castShadow = true;
     this.group.add(ped2);
 
-    // Main Obelisk crystal
-    const crystalGeo = new THREE.OctahedronGeometry(1.55, 0);
+    const crystalGeo = new THREE.OctahedronGeometry(1.75, 0);
     const crystalMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.95,
-      roughness: 0.18,
-      metalness: 0.3,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.25,
+      roughness: 0.14,
+      metalness: 0.4,
       flatShading: true,
     });
     this.obeliskCrystal = new THREE.Mesh(crystalGeo, crystalMat);
-    this.obeliskCrystal.scale.set(0.82, 1.85, 0.82);
-    this.obeliskCrystal.position.y = 4.4;
+    this.obeliskCrystal.scale.set(0.84, 2.05, 0.84);
+    this.obeliskCrystal.position.y = 4.6;
     this.obeliskCrystal.castShadow = true;
     this.group.add(this.obeliskCrystal);
 
-    // 3 orbiting runic shards around Obelisk
-    const shardGeo = new THREE.OctahedronGeometry(0.45, 0);
+    const shardGeo = new THREE.OctahedronGeometry(0.48, 0);
     for (let i = 0; i < 3; i++) {
       const shard = new THREE.Mesh(shardGeo, crystalMat);
-      shard.scale.set(0.65, 1.7, 0.65);
+      shard.scale.set(0.65, 1.8, 0.65);
       shard.castShadow = true;
       this.group.add(shard);
       this.obeliskShards.push(shard);
     }
 
-    // Obelisk capture radius ring + inner rune ring
-    const ringGeo = new THREE.RingGeometry(7.15, 7.65, 48);
+    const ringGeo = new THREE.RingGeometry(7.15, 7.72, 48);
     ringGeo.rotateX(-Math.PI / 2);
     this.obeliskRing = new THREE.Mesh(
       ringGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
     );
-    this.obeliskRing.position.y = 0.09;
+    this.obeliskRing.position.y = 0.1;
     this.group.add(this.obeliskRing);
 
     const progGeo = new THREE.CircleGeometry(7.15, 48);
     progGeo.rotateX(-Math.PI / 2);
     this.obeliskProgressMesh = new THREE.Mesh(
       progGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22, side: THREE.DoubleSide }),
     );
-    this.obeliskProgressMesh.position.y = 0.06;
+    this.obeliskProgressMesh.position.y = 0.07;
     this.obeliskProgressMesh.scale.set(0.01, 0.01, 0.01);
     this.group.add(this.obeliskProgressMesh);
 
-    // Sudden Death shrinking red ring
     const sdGeo = new THREE.RingGeometry(0.96, 1.0, 64);
     sdGeo.rotateX(-Math.PI / 2);
     this.suddenDeathRing = new THREE.Mesh(
@@ -214,18 +324,20 @@ export class MapMesh {
 
   public syncMap(map: ArenaMap, selfPlayerIndex: number): void {
     const newIslandKey = `${map.playerCount}`;
-    if (this.islandKey !== newIslandKey) {
+    if (newIslandKey !== this.islandKey) {
       this.islandKey = newIslandKey;
       this.rebuildIsland(map);
     }
-    const newObsKey = `${map.playerCount}_${map.obstacleLayoutIndex}`;
-    if (this.obstacleKey !== newObsKey) {
+
+    const newObsKey = `${map.playerCount}:${map.obstacleLayoutIndex}`;
+    if (newObsKey !== this.obstacleKey) {
       this.obstacleKey = newObsKey;
       this.rebuildObstacles(map);
     }
-    const newSlotsKey = `${map.playerCount}_${selfPlayerIndex}`;
-    if (this.slotsKey !== newSlotsKey) {
-      this.slotsKey = newSlotsKey;
+
+    const newSlotKey = `${map.playerCount}:${selfPlayerIndex}`;
+    if (newSlotKey !== this.slotsKey) {
+      this.slotsKey = newSlotKey;
       this.rebuildSlots(map, selfPlayerIndex);
     }
   }
@@ -236,200 +348,134 @@ export class MapMesh {
       o.traverse((child) => {
         const ac = child as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
         ac.geometry?.dispose();
-        if (Array.isArray(ac.material)) ac.material.forEach((m) => m.dispose());
-        else ac.material?.dispose();
+        if (Array.isArray(ac.material)) {
+          ac.material.forEach((m) => {
+            (m as { userData?: { ownedTexture?: THREE.Texture } }).userData?.ownedTexture?.dispose();
+            m.dispose();
+          });
+        } else if (ac.material) {
+          (ac.material as { userData?: { ownedTexture?: THREE.Texture } }).userData?.ownedTexture?.dispose();
+          ac.material.dispose();
+        }
       });
       this.group.remove(o);
     }
 
-    // Dark weathered flagstone & moss CanvasTexture (Underlords / WC3 moody arena!)
-    const tex = buildDarkStoneTexture();
-    const topGeo = new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius - 0.6, 2.4, 40);
-    const topMat = new THREE.MeshStandardMaterial({
-      map: tex,
-      color: 0xb8c4cf,
-      roughness: 0.9,
-      metalness: 0.08,
-      flatShading: true,
-    });
-    topMat.userData.ownedTexture = tex;
-    const top = new THREE.Mesh(topGeo, topMat);
-    top.position.y = -1.2;
-    top.receiveShadow = true;
-    top.userData.isIsland = true;
-    this.group.add(top);
+    const rimCylinder = new THREE.Mesh(
+      new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius - 0.6, 2.4, 48),
+      new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.9, metalness: 0.25, flatShading: true }),
+    );
+    rimCylinder.position.y = -1.24;
+    rimCylinder.receiveShadow = true;
+    rimCylinder.userData.isIsland = true;
+    this.group.add(rimCylinder);
 
-    // Obsidian stone border trim ring with subtle bronze sheen
+    // Rich 1024x1024 dark-fantasy hex-stone arena disc
+    const darkTex = buildDarkHexArenaTexture(map);
+    const discGeo = new THREE.CircleGeometry(map.arenaRadius + 1.4, 64);
+    const discMat = new THREE.MeshStandardMaterial({
+      map: darkTex,
+      roughness: 0.88,
+      metalness: 0.12,
+    });
+    discMat.userData.ownedTexture = darkTex;
+    const disc = new THREE.Mesh(discGeo, discMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.01;
+    disc.receiveShadow = true;
+    disc.userData.isIsland = true;
+    this.group.add(disc);
+
+    // Bronze/obsidian outer parapet trim ring
     const trim = new THREE.Mesh(
-      new THREE.TorusGeometry(map.arenaRadius + 1.1, 0.85, 6, 42),
-      new THREE.MeshStandardMaterial({ color: 0x3b352e, roughness: 0.78, metalness: 0.25, flatShading: true }),
+      new THREE.TorusGeometry(map.arenaRadius + 1.25, 0.9, 6, 48),
+      new THREE.MeshStandardMaterial({ color: 0x4b4032, roughness: 0.72, metalness: 0.35, flatShading: true }),
     );
     trim.rotation.x = Math.PI / 2;
-    trim.position.y = -0.35;
+    trim.position.y = -0.25;
     trim.userData.isIsland = true;
     this.group.add(trim);
 
-    // Dark obsidian underside cliff
+    // Dark obsidian underside abyss cliff
     const cliff = new THREE.Mesh(
-      new THREE.ConeGeometry(map.arenaRadius - 0.8, 19, 20),
-      new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.96, flatShading: true }),
+      new THREE.ConeGeometry(map.arenaRadius - 0.6, 21, 18),
+      new THREE.MeshStandardMaterial({ color: 0x121826, roughness: 0.96, flatShading: true }),
     );
     cliff.rotation.x = Math.PI;
-    cliff.position.y = -11.5;
+    cliff.position.y = -12.6;
     cliff.userData.isIsland = true;
     this.group.add(cliff);
 
-    // Center dark-runed stone plaza around Obelisk
-    const plaza = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.6, 10.2, 0.16, 24),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78, metalness: 0.15, flatShading: true }),
-    );
-    plaza.position.y = 0.01;
-    plaza.receiveShadow = true;
-    plaza.userData.isIsland = true;
-    this.group.add(plaza);
-
-    // Dark slate roads with glowing amber/stone curbs
-    const curbMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      emissive: 0x78350f,
-      emissiveIntensity: 0.22,
-      roughness: 0.72,
-      flatShading: true,
-    });
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x2e3545, roughness: 0.88, flatShading: true });
-
-    for (const c of map.corners) {
-      const len = Math.hypot(c.castlePos.x, c.castlePos.z);
-      const yaw = Math.atan2(c.castlePos.x, c.castlePos.z);
-      const pathGroup = new THREE.Group();
-      pathGroup.position.set(c.castlePos.x * 0.5, 0.02, c.castlePos.z * 0.5);
-      pathGroup.rotation.y = yaw;
-      pathGroup.userData.isIsland = true;
-
-      const road = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.1, len), roadMat);
-      road.receiveShadow = true;
-      pathGroup.add(road);
-
-      for (const sx of [-2.65, 2.65]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, len - 8), curbMat);
-        curb.position.set(sx, 0.05, 0);
-        curb.receiveShadow = true;
-        pathGroup.add(curb);
-      }
-      this.group.add(pathGroup);
-
-      // Corner stone pad under castle
-      const pad = new THREE.Mesh(
-        new THREE.CylinderGeometry(7.2, 7.8, 0.28, 12),
-        new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88, flatShading: true }),
-      );
-      pad.position.set(c.castlePos.x, 0.06, c.castlePos.z);
-      pad.receiveShadow = true;
-      pad.userData.isIsland = true;
-      this.group.add(pad);
-    }
-
-    // Scatter decorative grass tufts, low terrain hills & wildflowers (never blocking combat readability)
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x4d7c42, roughness: 0.95, flatShading: true });
-    const patchMat = new THREE.MeshStandardMaterial({ color: 0x365b33, roughness: 0.96, flatShading: true });
-    const patchMat2 = new THREE.MeshStandardMaterial({ color: 0x48743f, roughness: 0.95, flatShading: true });
-    const flowerMats = [
-      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
-      new THREE.MeshBasicMaterial({ color: 0xfbcfe8 }),
-      new THREE.MeshBasicMaterial({ color: 0xbae6fd }),
-    ];
-    for (let i = 0; i < 18; i++) {
-      const a = (i * 2.3999) % (Math.PI * 2);
-      const r = 14 + (i % 4) * 6.5;
-      const patch = new THREE.Mesh(
-        new THREE.CylinderGeometry(3.8 + (i % 3) * 1.1, 4.4 + (i % 3) * 1.2, 0.08, 7),
-        i % 2 === 0 ? patchMat : patchMat2,
-      );
-      patch.position.set(Math.cos(a) * r, 0.005, Math.sin(a) * r);
-      patch.rotation.y = a;
-      patch.receiveShadow = true;
-      patch.userData.isIsland = true;
-      this.group.add(patch);
-    }
-    for (let i = 0; i < 52; i++) {
-      const a = (i * 2.3999) % (Math.PI * 2);
-      const r = 12.5 + (i % 5) * 5.8;
-      const gx = Math.cos(a) * r;
-      const gz = Math.sin(a) * r;
-      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.78, 4), tuftMat);
-      tuft.position.set(gx, 0.32, gz);
-      tuft.rotation.y = a;
-      tuft.userData.isIsland = true;
-      this.group.add(tuft);
-      if (i % 3 === 0) {
-        const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.19, 0), flowerMats[i % 3]);
-        fl.position.set(gx + 0.38, 0.25, gz + 0.22);
-        fl.userData.isIsland = true;
-        this.group.add(fl);
-      }
+    // Glowing rune boundary bollards around arena edge
+    const bollardMat = new THREE.MeshStandardMaterial({ color: 0x262f40, roughness: 0.78, flatShading: true });
+    const runeMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const bx = Math.cos(a) * (map.arenaRadius + 0.6);
+      const bz = Math.sin(a) * (map.arenaRadius + 0.6);
+      const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 2.2, 6), bollardMat);
+      bol.position.set(bx, 1.0, bz);
+      bol.castShadow = true;
+      bol.userData.isIsland = true;
+      this.group.add(bol);
+      const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), runeMat);
+      cap.position.set(bx, 2.4, bz);
+      cap.userData.isIsland = true;
+      this.group.add(cap);
     }
   }
 
   private rebuildObstacles(map: ArenaMap): void {
     clearAndDisposeGroup(this.obstaclesGroup);
+    const basaltMat = new THREE.MeshStandardMaterial({ color: 0x252d3c, roughness: 0.88, metalness: 0.2, flatShading: true });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x3b465c, roughness: 0.8, metalness: 0.22, flatShading: true });
+    const runeGlowMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.1, flatShading: true });
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.95, flatShading: true });
+    const pineDarkMat = new THREE.MeshStandardMaterial({ color: 0x18312b, roughness: 0.9, flatShading: true });
+    const pineRimMat = new THREE.MeshStandardMaterial({ color: 0x24463d, roughness: 0.88, flatShading: true });
+
     for (const obs of map.obstacles) {
       if (obs.kind === 'rock') {
-        const g = new THREE.DodecahedronGeometry(obs.radius, 0);
-        const m = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9, flatShading: true });
-        const mesh = new THREE.Mesh(g, m);
-        mesh.scale.set(1, obs.height / (obs.radius * 1.6), 1);
-        mesh.position.set(obs.x, obs.height * 0.35, obs.z);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        this.obstaclesGroup.add(mesh);
+        const crag = new THREE.Mesh(new THREE.DodecahedronGeometry(obs.radius, 0), basaltMat);
+        crag.scale.set(1, obs.height / (obs.radius * 1.45), 1);
+        crag.position.set(obs.x, obs.height * 0.4, obs.z);
+        crag.castShadow = true;
+        crag.receiveShadow = true;
+        this.obstaclesGroup.add(crag);
 
-        const moss = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(obs.radius * 0.55, 0),
-          new THREE.MeshStandardMaterial({ color: 0x4d7c42, roughness: 0.95, flatShading: true }),
-        );
-        moss.position.set(obs.x + 0.4, obs.height * 0.62, obs.z);
-        moss.scale.set(1.2, 0.4, 1.1);
-        this.obstaclesGroup.add(moss);
+        const spur = new THREE.Mesh(new THREE.ConeGeometry(obs.radius * 0.65, obs.height * 0.85, 5), slateMat);
+        spur.position.set(obs.x + obs.radius * 0.45, obs.height * 0.38, obs.z - obs.radius * 0.25);
+        spur.rotation.z = -0.25;
+        spur.castShadow = true;
+        this.obstaclesGroup.add(spur);
       } else if (obs.kind === 'pillar') {
-        const col = new THREE.Mesh(
-          new THREE.CylinderGeometry(obs.radius * 0.68, obs.radius * 0.85, obs.height, 6),
-          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78, flatShading: true }),
-        );
-        col.position.set(obs.x, obs.height * 0.5, obs.z);
-        col.castShadow = true;
-        col.receiveShadow = true;
-        this.obstaclesGroup.add(col);
+        // Carved glowing rune monolith
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius * 1.05, 0.7, 6), slateMat);
+        base.position.set(obs.x, 0.35, obs.z);
+        this.obstaclesGroup.add(base);
 
-        const cap = new THREE.Mesh(
-          new THREE.BoxGeometry(obs.radius * 1.7, 0.55, obs.radius * 1.7),
-          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7, flatShading: true }),
-        );
-        cap.position.set(obs.x, obs.height + 0.1, obs.z);
-        cap.castShadow = true;
-        this.obstaclesGroup.add(cap);
+        const mono = new THREE.Mesh(new THREE.CylinderGeometry(obs.radius * 0.48, obs.radius * 0.72, obs.height + 0.4, 6), basaltMat);
+        mono.position.set(obs.x, obs.height * 0.5 + 0.3, obs.z);
+        mono.castShadow = true;
+        this.obstaclesGroup.add(mono);
+
+        const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), runeGlowMat);
+        core.position.set(obs.x, obs.height + 1.05, obs.z);
+        this.obstaclesGroup.add(core);
       } else {
-        const trunk = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.32, 0.52, 1.6, 6),
-          new THREE.MeshStandardMaterial({ color: 0x5c3d2e, roughness: 0.95, flatShading: true }),
-        );
-        trunk.position.set(obs.x, 0.8, obs.z);
+        // Gnarled dark-fantasy slate pine
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.52, 1.8, 6), barkMat);
+        trunk.position.set(obs.x, 0.9, obs.z);
         trunk.castShadow = true;
         this.obstaclesGroup.add(trunk);
 
-        const c1 = new THREE.Mesh(
-          new THREE.ConeGeometry(obs.radius * 1.1, 2.8, 7),
-          new THREE.MeshStandardMaterial({ color: 0x1e5c35, roughness: 0.88, flatShading: true }),
-        );
-        c1.position.set(obs.x, 2.4, obs.z);
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(obs.radius * 1.15, 2.9, 6), pineDarkMat);
+        c1.position.set(obs.x, 2.5, obs.z);
         c1.castShadow = true;
         this.obstaclesGroup.add(c1);
 
-        const c2 = new THREE.Mesh(
-          new THREE.ConeGeometry(obs.radius * 0.78, 2.3, 7),
-          new THREE.MeshStandardMaterial({ color: 0x2d7a47, roughness: 0.85, flatShading: true }),
-        );
-        c2.position.set(obs.x, 3.85, obs.z);
+        const c2 = new THREE.Mesh(new THREE.ConeGeometry(obs.radius * 0.82, 2.4, 6), pineRimMat);
+        c2.position.set(obs.x, 4.0, obs.z);
         c2.castShadow = true;
         this.obstaclesGroup.add(c2);
       }
@@ -443,7 +489,6 @@ export class MapMesh {
     if (!corner) return;
 
     for (const slot of corner.slots) {
-      // 6-sided flat-top/pointy honeycomb HEX slot aligned with corner facing!
       const disc = new THREE.Mesh(
         new THREE.CircleGeometry(1.88, 6),
         new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, side: THREE.DoubleSide }),
@@ -582,13 +627,12 @@ export class MapMesh {
       const nx = dx / fullDist;
       const nz = dz / fullDist;
       const color = routeColors[sq.route];
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 });
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
 
-      // Clean ground chevrons leading along the route
       const chevronCount = Math.min(4, Math.max(2, Math.floor(fullDist / 6)));
       for (let i = 1; i <= chevronCount; i++) {
-        const d = 1.6 + i * 1.9;
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.9, 4), mat);
+        const d = 1.9 + i * 1.95;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.96, 4), mat);
         cone.rotation.x = Math.PI / 2;
         cone.rotation.z = -Math.atan2(nx, nz);
         cone.position.set(slot.x + nx * d, 0.28, slot.z + nz * d);
@@ -605,20 +649,19 @@ export class MapMesh {
     timeSec: number,
   ): void {
     this.obeliskCrystal.rotation.y = timeSec * 1.1;
-    this.obeliskCrystal.position.y = 4.4 + Math.sin(timeSec * 2.5) * 0.35;
+    this.obeliskCrystal.position.y = 4.6 + Math.sin(timeSec * 2.5) * 0.35;
 
     for (let i = 0; i < this.obeliskShards.length; i++) {
       const a = timeSec * 1.4 + (i * Math.PI * 2) / 3;
       this.obeliskShards[i].position.set(
-        Math.cos(a) * 2.8,
-        3.6 + Math.sin(timeSec * 3.1 + i * 2) * 0.45,
-        Math.sin(a) * 2.8,
+        Math.cos(a) * 3.0,
+        3.8 + Math.sin(timeSec * 3.1 + i * 2) * 0.45,
+        Math.sin(a) * 3.0,
       );
       this.obeliskShards[i].rotation.y = -a;
     }
 
-    // Slow drifting clouds & dust motes
-    this.cloudsGroup.rotation.y = timeSec * 0.015;
+    this.shardGroup.rotation.y = timeSec * 0.018;
     this.dustPoints.rotation.y = timeSec * 0.03;
 
     let colorHex = 0x38bdf8;

@@ -230,9 +230,9 @@ export class SceneManager {
   public focusCastle(playerIndex: number, snapshot: ClientSnapshot): void {
     const c = snapshot.map.corners[playerIndex];
     if (!c) return;
-    this.desiredTarget.set(c.castlePos.x * 0.45, 0, c.castlePos.z * 0.45);
+    this.desiredTarget.set(c.castlePos.x * 0.42, 0, c.castlePos.z * 0.42);
     this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 52;
+    this.desiredDist = 60;
   }
 
   public focusObelisk(): void {
