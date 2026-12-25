@@ -20,7 +20,7 @@ export const SPELL_BY_FACTION: Record<FactionId, SpellDef> = Object.fromEntries(
 
 export const FACTION_NAMES: Record<FactionId, string> = {
   light: 'Союз Света',
-  dark: 'Легион Тьмы',
+  dark: 'Легион Падших',
   undead: 'Орда Нежити',
 };
 

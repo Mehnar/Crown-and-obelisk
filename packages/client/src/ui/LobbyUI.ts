@@ -1,19 +1,38 @@
-import { PLAYER_COLORS } from '@crown/data';
+import { FACTION_NAMES, PLAYER_COLORS } from '@crown/data';
+import type { FactionId } from '@crown/data';
 import type { LobbyState } from '../clientTypes.js';
 
 export interface LobbyCallbacks {
-  onCreateRoom: (name: string, playerCount: 2 | 3 | 4) => void;
-  onQuickPlay: (name: string, playerCount: 2 | 3 | 4) => void;
-  onJoinRoom: (code: string, name: string) => void;
+  onCreateRoom: (name: string, playerCount: 2 | 3 | 4, faction: FactionId) => void;
+  onQuickPlay: (name: string, playerCount: 2 | 3 | 4, faction: FactionId) => void;
+  onJoinRoom: (code: string, name: string, faction: FactionId) => void;
+  onSelectFaction?: (faction: FactionId) => void;
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
   onLeaveRoom?: () => void;
+}
+
+const FACTION_OPTIONS: Array<{ id: FactionId; desc: string }> = [
+  { id: 'light', desc: 'Цитадель Света' },
+  { id: 'dark', desc: 'Цитадель Падших' },
+  { id: 'undead', desc: 'Цитадель Нежити' },
+];
+
+function getFactionPortraitUrl(faction: FactionId): string {
+  return `/portraits/faction_${faction}.png`;
+}
+
+function readSavedFaction(): FactionId {
+  const raw = localStorage.getItem('co_player_faction');
+  if (raw === 'light' || raw === 'dark' || raw === 'undead') return raw;
+  return 'light';
 }
 
 export class LobbyUI {
   private el: HTMLElement;
   private cb: LobbyCallbacks;
   private savedName: string;
+  private selectedFaction: FactionId;
   private initialCode: string;
 
   constructor(cb: LobbyCallbacks) {
@@ -21,6 +40,7 @@ export class LobbyUI {
     this.el = document.createElement('div');
     this.el.className = 'lobby-overlay';
     this.savedName = localStorage.getItem('co_player_name') || 'Командир';
+    this.selectedFaction = readSavedFaction();
     this.initialCode = new URLSearchParams(window.location.search).get('room')?.toUpperCase() || '';
     this.renderJoin();
   }
@@ -37,13 +57,40 @@ export class LobbyUI {
     this.el.style.display = 'none';
   }
 
+  private renderFactionPickerHtml(activeFaction: FactionId): string {
+    return `
+      <div class="faction-picker-wrap">
+        <div class="faction-picker-label">
+          <span>Выберите сторону</span>
+          <span class="faction-picker-note">косметически: портрет и замок, магазин общий для всех</span>
+        </div>
+        <div class="faction-picker">
+          ${FACTION_OPTIONS.map((opt) => {
+            const selected = opt.id === activeFaction;
+            return `
+              <button type="button" class="faction-card faction-${opt.id} ${selected ? 'is-selected' : ''}" data-faction-pick="${opt.id}">
+                <div class="faction-portrait-box">
+                  <img src="${getFactionPortraitUrl(opt.id)}" alt="${escapeAttr(FACTION_NAMES[opt.id])}" draggable="false" />
+                </div>
+                <div class="faction-card-name">${escapeHtml(FACTION_NAMES[opt.id])}</div>
+                <div class="faction-card-sub">${opt.desc}</div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
   public renderJoin(): void {
     this.el.innerHTML = `
       <div class="panel lobby-card">
         <div class="lobby-title">
           <h1>CROWN &amp; OBELISK</h1>
-          <p>3D тактический автобаттлер • 1v1v1 • Свет • Тьма • Нежить</p>
+          <p>HD-2D тактический автобаттлер • ${FACTION_NAMES.light} • ${FACTION_NAMES.dark} • ${FACTION_NAMES.undead}</p>
         </div>
+
+        ${this.renderFactionPickerHtml(this.selectedFaction)}
 
         <div class="lobby-row">
           <input id="co-name" class="lobby-input" maxlength="18" placeholder="Ваш никнейм" value="${escapeAttr(this.savedName)}" />
@@ -79,13 +126,24 @@ export class LobbyUI {
     const countSelect = this.el.querySelector<HTMLSelectElement>('#co-count')!;
     const codeInput = this.el.querySelector<HTMLInputElement>('#co-code')!;
 
+    this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const faction = btn.dataset.factionPick as FactionId;
+        this.selectedFaction = faction;
+        localStorage.setItem('co_player_faction', faction);
+        this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((other) => {
+          other.classList.toggle('is-selected', other.dataset.factionPick === faction);
+        });
+      });
+    });
+
     this.el.querySelectorAll<HTMLButtonElement>('[data-quick]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const name = nameInput.value.trim() || 'Командир';
         const count = Number(btn.dataset.quick) as 2 | 3 | 4;
         localStorage.setItem('co_player_name', name);
         this.savedName = name;
-        this.cb.onQuickPlay(name, count);
+        this.cb.onQuickPlay(name, count, this.selectedFaction);
       });
     });
 
@@ -93,7 +151,7 @@ export class LobbyUI {
       const name = nameInput.value.trim() || 'Командир';
       localStorage.setItem('co_player_name', name);
       this.savedName = name;
-      this.cb.onCreateRoom(name, Number(countSelect.value) as 2 | 3 | 4);
+      this.cb.onCreateRoom(name, Number(countSelect.value) as 2 | 3 | 4, this.selectedFaction);
     });
 
     this.el.querySelector('#co-join')!.addEventListener('click', () => {
@@ -102,13 +160,15 @@ export class LobbyUI {
       if (!code) return;
       localStorage.setItem('co_player_name', name);
       this.savedName = name;
-      this.cb.onJoinRoom(code, name);
+      this.cb.onJoinRoom(code, name, this.selectedFaction);
     });
   }
 
   public renderRoom(lobby: LobbyState, myPlayerId: string | null): void {
     const isHost = lobby.hostPlayerId === myPlayerId;
     const inviteUrl = `${window.location.origin}/?room=${lobby.roomCode}`;
+    const mySlot = lobby.slots.find((s) => s.playerId === myPlayerId);
+    const activeFaction: FactionId = mySlot?.faction ?? this.selectedFaction;
 
     this.el.innerHTML = `
       <div class="panel lobby-card">
@@ -116,6 +176,8 @@ export class LobbyUI {
           <h1>КОМНАТА: <span style="letter-spacing:0.16em">${lobby.roomCode}</span></h1>
           <p>Отправьте ссылку друзьям или добавьте ботов для теста</p>
         </div>
+
+        ${this.renderFactionPickerHtml(activeFaction)}
 
         <div class="lobby-row">
           <input class="lobby-input" readonly value="${escapeAttr(inviteUrl)}" />
@@ -140,12 +202,16 @@ export class LobbyUI {
                   ? `<button class="btn btn-sm" data-toggle-bot="${s.slotIndex}">${s.isBot ? 'Убрать бота' : '+ Бот'}</button>`
                   : `<span style="color:var(--text-muted);font-size:11px">${status}</span>`;
 
+              const slotFaction: FactionId = s.faction ?? 'light';
               return `
                 <div class="slot-item">
-                  <div>
-                    <span class="color-dot" style="background:${color}"></span>
-                    <strong>${escapeHtml(s.name)}</strong>
-                    ${s.playerId && s.isBot ? `<span style="margin-left:6px;font-size:11px;color:var(--gold)">(ИИ)</span>` : ''}
+                  <div class="slot-identity">
+                    <img class="slot-faction-portrait" src="${getFactionPortraitUrl(slotFaction)}" alt="${escapeAttr(FACTION_NAMES[slotFaction])}" draggable="false" />
+                    <span class="color-dot" style="background:${color};margin-right:0"></span>
+                    <div class="slot-meta">
+                      <strong>${escapeHtml(s.name)}${s.playerId && s.isBot ? ` <span style="font-size:11px;color:var(--gold)">(ИИ)</span>` : ''}</strong>
+                      <span class="slot-faction-name">${escapeHtml(FACTION_NAMES[slotFaction])}</span>
+                    </div>
                   </div>
                   ${botBtn}
                 </div>
@@ -162,6 +228,15 @@ export class LobbyUI {
         <button id="co-leave-room" class="btn" style="padding:9px;font-size:13px;">← Выйти в главное меню</button>
       </div>
     `;
+
+    this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const faction = btn.dataset.factionPick as FactionId;
+        this.selectedFaction = faction;
+        localStorage.setItem('co_player_faction', faction);
+        this.cb.onSelectFaction?.(faction);
+      });
+    });
 
     this.el.querySelector('#co-copy')?.addEventListener('click', (e) => {
       navigator.clipboard?.writeText(inviteUrl).catch(() => {});

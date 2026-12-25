@@ -148,6 +148,7 @@ export interface PlayerState {
   name: string;
   playerIndex: number;
   color: string;
+  cosmeticFaction: FactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;
@@ -209,6 +210,11 @@ export interface UnitEntity {
   atkTimer: number;
   aoeRadius: number;
   cleaveRatio: number;
+  cleaveRadius: number;
+  cleaveBurnDps: number;
+  cleaveBurnDuration: number;
+  armorShred: number;
+  armorShredDuration: number;
   lifesteal: number;
   reflect: number;
   siegeBonus: number;
@@ -245,6 +251,15 @@ export interface UnitEntity {
   auraEnemySlow: number;
   auraEnemyAntiHeal: number;
   auraHpMult: number;
+  auraFactionOnly?: FactionId;
+  auraHeroesOnly: boolean;
+  auraNonStackingKey?: string;
+  factionDamageAuraMinUnique: number;
+  factionDamageAuraFaction?: FactionId;
+  factionDamageAuraMult: number;
+  skeletonSummonBonus: number;
+  skeletonStatHpMult: number;
+  skeletonStatDmgMult: number;
   summonInterval: number;
   summonTimer: number;
   summonCount: number;
@@ -254,6 +269,10 @@ export interface UnitEntity {
   stunTimer: number;
   poisonTimer: number;
   poisonDotDps: number;
+  burnTimer: number;
+  burnDotDps: number;
+  armorDebuffTimer: number;
+  armorDebuffAmount: number;
   slowTimer: number;
   slowAmount: number;
   antiHealTimer: number;
@@ -487,6 +506,7 @@ export interface PublicEnemyView {
   name: string;
   playerIndex: number;
   color: string;
+  cosmeticFaction: FactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;

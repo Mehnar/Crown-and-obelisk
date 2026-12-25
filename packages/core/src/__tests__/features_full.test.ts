@@ -11,9 +11,9 @@ import { generateArenaMap } from '../map.js';
 import { MatchEngine } from '../match.js';
 import { SeededRng } from '../rng.js';
 
-describe('Full V2 Feature Coverage (18 Heroes, 72 Evolution Branches, 9 Doctrines, 6 Items, 4x3 Maps)', () => {
-  it('simulates all 18 heroes at 3★ across both A/A and B/B evolution paths without NaN', () => {
-    expect(HEROES.length).toBe(18);
+describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrines, 6 Items, 4x3 Maps)', () => {
+  it('simulates all 24 heroes at 3★ across both A/A and B/B evolution paths without NaN', () => {
+    expect(HEROES.length).toBe(24);
     for (const def of HEROES) {
       for (const branch of ['branchA', 'branchB'] as const) {
         const engine = new MatchEngine(

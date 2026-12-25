@@ -137,11 +137,131 @@ html, body {
   padding: 16px;
 }
 .lobby-card {
-  width: min(580px, 100%);
-  padding: 26px 28px;
+  width: min(640px, 100%);
+  padding: 24px 26px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  max-height: 96vh;
+  overflow-y: auto;
+}
+.faction-picker-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.faction-picker-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold);
+  flex-wrap: wrap;
+}
+.faction-picker-note {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.faction-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.faction-card {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 2px solid var(--border-subtle);
+  background: rgba(15, 20, 30, 0.78);
+  color: var(--text);
+  transition: transform 0.1s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+.faction-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold-dim);
+}
+.faction-card.is-selected {
+  background: rgba(45, 36, 22, 0.92);
+}
+.faction-card.faction-light.is-selected {
+  border-color: var(--light);
+  box-shadow: 0 0 14px rgba(245, 208, 97, 0.35);
+}
+.faction-card.faction-dark.is-selected {
+  border-color: var(--dark);
+  box-shadow: 0 0 14px rgba(240, 98, 93, 0.35);
+}
+.faction-card.faction-undead.is-selected {
+  border-color: var(--undead);
+  box-shadow: 0 0 14px rgba(110, 224, 126, 0.32);
+}
+.faction-portrait-box {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-width: 120px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #0d111a;
+}
+.faction-portrait-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.faction-card-name {
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.15;
+}
+.faction-card-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.slot-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.slot-faction-portrait {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: center top;
+  border: 1px solid var(--border-gold);
+  flex-shrink: 0;
+}
+.slot-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  min-width: 0;
+}
+.slot-faction-name {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.pill-faction-portrait {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: center top;
+  border: 2px solid var(--border-gold);
+  flex-shrink: 0;
 }
 .lobby-title { text-align: center; }
 .lobby-title h1 { font-size: 32px; letter-spacing: 0.04em; color: var(--gold); text-shadow: 0 2px 14px rgba(245, 197, 66, 0.3); }

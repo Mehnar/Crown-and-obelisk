@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PLAYER_COLORS } from '@crown/data';
+import type { FactionId } from '@crown/data';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
 import { HpBarSprite } from './HpBarSprite.js';
 
@@ -8,6 +9,7 @@ interface CastleVisual {
   keepGroup: THREE.Group;
   billboard: THREE.Group;
   spriteMesh: THREE.Mesh;
+  castleFaction: FactionId;
   hpBar: HpBarSprite;
   shieldDome: THREE.Mesh;
   baseRing: THREE.Mesh;
@@ -39,7 +41,12 @@ function loadEnvTex(name: string): THREE.Texture {
   return tex;
 }
 
-const CASTLE_BY_INDEX = ['castle_light', 'castle_dark', 'castle_undead', 'castle_light'];
+const CASTLE_BY_FACTION: Record<FactionId, string> = {
+  light: 'castle_light',
+  dark: 'castle_dark',
+  undead: 'castle_undead',
+};
+const DEFAULT_FACTION_BY_INDEX: FactionId[] = ['light', 'dark', 'undead', 'light'];
 
 export class CastleManager {
   public readonly group = new THREE.Group();
@@ -66,6 +73,15 @@ export class CastleManager {
       vis.spriteMesh.scale.set(13.2 * thScale, 13.2 * thScale, 1);
       vis.spriteMesh.position.y = 6.2 * thScale;
       vis.keepGroup.visible = p.alive;
+
+      const desiredFaction: FactionId =
+        p.cosmeticFaction ?? DEFAULT_FACTION_BY_INDEX[p.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
+      if (vis.castleFaction !== desiredFaction) {
+        const mat = vis.spriteMesh.material as THREE.MeshStandardMaterial;
+        mat.map = loadEnvTex(CASTLE_BY_FACTION[desiredFaction]);
+        mat.needsUpdate = true;
+        vis.castleFaction = desiredFaction;
+      }
 
       const count = p.fortificationsLevel >= 2 ? 2 : 1;
       for (let i = 0; i < vis.towers.length; i++) {
@@ -141,7 +157,8 @@ export class CastleManager {
       const billboard = new THREE.Group();
       keepGroup.add(billboard);
 
-      const cTex = loadEnvTex(CASTLE_BY_INDEX[corner.playerIndex] ?? 'castle_light');
+      const defaultFaction: FactionId = DEFAULT_FACTION_BY_INDEX[corner.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
+      const cTex = loadEnvTex(CASTLE_BY_FACTION[defaultFaction]);
       const spriteMat = new THREE.MeshStandardMaterial({
         map: cTex,
         alphaTest: 0.42,
@@ -233,6 +250,7 @@ export class CastleManager {
         keepGroup,
         billboard,
         spriteMesh,
+        castleFaction: defaultFaction,
         hpBar,
         shieldDome,
         baseRing,

@@ -86,6 +86,10 @@ function applyBranchPreview(acc: {
   siegeBonusAdd: number;
   critChanceAdd: number;
   aoeRadius: number;
+  cleaveRatio: number;
+  cleaveRadius: number;
+  cleaveBurnDps: number;
+  armorShred: number;
   stunSec: number;
   prioritizeBackline: boolean;
 }, mod?: BranchModifiers): void {
@@ -98,9 +102,14 @@ function applyBranchPreview(acc: {
   if (mod.speedMult) acc.speedMult *= mod.speedMult;
   if (mod.lifestealBonus) acc.lifestealAdd += mod.lifestealBonus;
   if (mod.siegeBonusAdd) acc.siegeBonusAdd += mod.siegeBonusAdd;
+  if (mod.siegeBonusSet !== undefined) acc.siegeBonusAdd = mod.siegeBonusSet;
   if (mod.critChanceAdd) acc.critChanceAdd += mod.critChanceAdd;
   if (mod.aoeRadiusMult) acc.aoeRadius *= mod.aoeRadiusMult;
   if (mod.aoeRadiusMin) acc.aoeRadius = Math.max(acc.aoeRadius, mod.aoeRadiusMin);
+  if (mod.cleaveRatio) acc.cleaveRatio = Math.max(acc.cleaveRatio, mod.cleaveRatio);
+  if (mod.cleaveRadiusSet !== undefined) acc.cleaveRadius = mod.cleaveRadiusSet;
+  if (mod.cleaveBurnDps !== undefined) acc.cleaveBurnDps = Math.max(acc.cleaveBurnDps, mod.cleaveBurnDps);
+  if (mod.armorShredSet !== undefined) acc.armorShred = mod.armorShredSet;
   if (mod.stunDuration) acc.stunSec = Math.max(acc.stunSec, mod.stunDuration);
   if (mod.prioritizeBackline) acc.prioritizeBackline = true;
 }
@@ -131,6 +140,10 @@ function computeHeroLiveStats(
     siegeBonusAdd: def.stats.siegeBonus ?? 0,
     critChanceAdd: 0,
     aoeRadius: def.stats.aoeRadius ?? 0,
+    cleaveRatio: def.stats.cleaveRatio ?? 0,
+    cleaveRadius: def.stats.cleaveRadius ?? 2.6,
+    cleaveBurnDps: def.stats.cleaveBurnDps ?? 0,
+    armorShred: def.stats.armorShred ?? 0,
     stunSec: def.stats.stunDuration ?? 0,
     prioritizeBackline: Boolean(def.stats.prioritizeBackline),
   };
@@ -212,6 +225,9 @@ function computeHeroLiveStats(
   if (acc.siegeBonusAdd >= 0.1) traits.push(`Осада +${Math.round(acc.siegeBonusAdd * 100)}%`);
   if (acc.critChanceAdd >= 0.05) traits.push(`Крит ${Math.round(acc.critChanceAdd * 100)}%`);
   if (acc.aoeRadius >= 0.5) traits.push(`Сплеш ${acc.aoeRadius.toFixed(1)}`);
+  if (acc.cleaveRatio > 0) traits.push(`Рассеч. ${Math.round(acc.cleaveRatio * 100)}% (R${acc.cleaveRadius.toFixed(1)})`);
+  if (acc.cleaveBurnDps > 0) traits.push(`Горение ${acc.cleaveBurnDps}/с`);
+  if (acc.armorShred > 0) traits.push(`-${acc.armorShred} брони`);
   if (acc.stunSec > 0) traits.push(`Оглуш. ${acc.stunSec.toFixed(1)}с`);
   if (acc.prioritizeBackline) traits.push('Бьёт тыл');
 
@@ -509,7 +525,7 @@ export class PlanningHUD {
           .map(
             (p) => `
           <div class="player-pill ${p.id === snapshot.self.id ? 'is-self' : ''} ${!p.alive ? 'is-dead' : ''}">
-            <span class="color-dot" style="background:${p.color};margin-right:0"></span>
+            <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
             <div style="flex:1;min-width:0;">
               <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
                 <span class="pill-name">${p.name}</span>

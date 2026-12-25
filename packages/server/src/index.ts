@@ -32,7 +32,7 @@ const MIME_TYPES: Record<string, string> = {
 function getCacheControl(relPath: string, ext: string): string {
   if (ext === '.html' || relPath.endsWith('manifest.json')) return 'no-store';
   if (relPath.startsWith('assets/')) return 'public, max-age=31536000, immutable';
-  if (relPath.startsWith('sprites/') || relPath.startsWith('models/')) {
+  if (relPath.startsWith('sprites/') || relPath.startsWith('portraits/') || relPath.startsWith('models/')) {
     return 'public, max-age=604800';
   }
   return 'public, max-age=3600';
@@ -111,7 +111,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create_room') {
-      roomManager.createRoom(ws, msg.name, msg.playerCount ?? 3, msg.sessionToken);
+      roomManager.createRoom(ws, msg.name, msg.playerCount ?? 3, msg.sessionToken, msg.faction);
       return;
     }
 
@@ -122,6 +122,7 @@ wss.on('connection', (ws) => {
         msg.type === 'join_room' ? msg.name : 'Игрок',
         msg.sessionToken,
         msg.type === 'reconnect',
+        msg.type === 'join_room' ? msg.faction : undefined,
       );
       return;
     }
@@ -130,7 +131,10 @@ wss.on('connection', (ws) => {
     if (!ctx) return;
 
     const { room, playerId } = ctx;
-    if (msg.type === 'toggle_bot') {
+    if (msg.type === 'set_faction') {
+      const err = room.setFaction(playerId, msg.faction);
+      if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
+    } else if (msg.type === 'toggle_bot') {
       const err = room.toggleBot(playerId, msg.slotIndex);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
     } else if (msg.type === 'start_match') {
