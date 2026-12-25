@@ -1181,12 +1181,8 @@ export class MapMesh {
     this.obeliskProgressMesh.scale.set(s, 1, s);
   }
 
-  public updateSuddenDeath(active: boolean, radius: number): void {
-    this.suddenDeathRing.visible = active;
-    if (active) {
-      this.suddenDeathRing.scale.set(radius, 1, radius);
-      const pulse = 0.78 + 0.18 * Math.sin(performance.now() * 0.005);
-      (this.suddenDeathRing.material as THREE.MeshBasicMaterial).opacity = pulse;
-    }
+  public updateSuddenDeath(_active: boolean, _radius: number): void {
+    // Sudden Death shrinking danger zone disabled
+    this.suddenDeathRing.visible = false;
   }
 }
