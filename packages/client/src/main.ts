@@ -9,6 +9,7 @@ import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
 import { HeroHoverTag } from './ui/HeroHoverTag.js';
 import { LobbyUI } from './ui/LobbyUI.js';
+import { OnboardingModal } from './ui/OnboardingModal.js';
 import { PlanningHUD } from './ui/PlanningHUD.js';
 import { HoverPopover } from './ui/Popover.js';
 
@@ -33,6 +34,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 let pendingQuickPlayCount: (2 | 3 | 4) | null = null;
 let lastSeenMergeSeq = 0;
+let onboardingOfferedForMatch = false;
 
 const toastContainer = document.createElement('div');
 toastContainer.className = 'toast-container';
@@ -169,9 +171,11 @@ function leaveToMainMenu(skipConfirm = false): void {
   prevPhase = 'LOBBY';
   pendingQuickPlayCount = null;
   lastSeenMergeSeq = 0;
+  onboardingOfferedForMatch = false;
 
   popover.hide();
   heroHoverTag.hide();
+  onboarding.close();
   planningHud.hideAll();
   battleHud.hideAll();
   artifactModal.update(null, false);
@@ -248,6 +252,9 @@ const planningHud = new PlanningHUD(
     onFocusCastle() {
       if (currentSnapshot) scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
     },
+    onOpenOnboarding() {
+      onboarding.showTour(0);
+    },
     onLeaveMatch() {
       leaveToMainMenu(false);
     },
@@ -261,6 +268,22 @@ const artifactModal = new ArtifactModal((artifactId) => {
   sound.coin();
   net.sendPlanning({ type: 'pick_draft_artifact', artifactId });
 });
+
+const onboarding = new OnboardingModal(() => {
+  syncArtifactModal();
+});
+
+function syncArtifactModal(): void {
+  artifactModal.update(
+    currentSnapshot?.self.pendingDraft ?? null,
+    Boolean(
+      currentSnapshot &&
+        currentSnapshot.phase === 'PLANNING' &&
+        currentSnapshot.self.alive &&
+        !onboarding.isOpen(),
+    ),
+  );
+}
 
 const battleHud = new BattleHUD(
   {
@@ -307,6 +330,7 @@ for (const el of planningHud.getElements()) {
 }
 for (const el of battleHud.getElements()) uiRoot.appendChild(el);
 uiRoot.appendChild(artifactModal.getElement());
+uiRoot.appendChild(onboarding.getElement());
 uiRoot.appendChild(popover.getElement());
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
@@ -469,10 +493,12 @@ net.onMessage((msg) => {
       inspectedUnit = null;
       if (currentSnapshot.phase === 'BATTLE') {
         selectedHeroUid = null;
+        onboarding.close();
         battleHud.clearLogs();
         sound.horn();
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         sound.victory();
+        onboardingOfferedForMatch = false;
         net.clearSavedRoom();
       }
       prevPhase = currentSnapshot.phase;
@@ -505,13 +531,22 @@ net.onMessage((msg) => {
       selectedHeroUid = null;
     }
 
+    if (
+      !onboardingOfferedForMatch &&
+      currentSnapshot.phase === 'PLANNING' &&
+      currentSnapshot.round === 1 &&
+      currentSnapshot.self.alive &&
+      currentSnapshot.self.doctrines.length === 0 &&
+      currentSnapshot.self.heroes.length === 0
+    ) {
+      onboardingOfferedForMatch = true;
+      onboarding.showOffer();
+    }
+
     scene.applySnapshot(currentSnapshot, selectedHeroUid);
     syncHud();
     battleHud.updateFromSnapshot(currentSnapshot);
-    artifactModal.update(
-      currentSnapshot.self.pendingDraft,
-      currentSnapshot.phase === 'PLANNING' && currentSnapshot.self.alive,
-    );
+    syncArtifactModal();
     return;
   }
 

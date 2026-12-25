@@ -5,7 +5,6 @@ import {
   createBattleState,
   getRoundCastleDamageCap,
   stepBattle,
-  SUDDEN_DEATH_START_RADIUS,
 } from '../combat.js';
 import { MatchEngine } from '../match.js';
 import { SeededRng } from '../rng.js';
@@ -373,7 +372,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
   });
 
-  it('Sudden Death shrinks from 30, ignores armor outside ring, emits burn VFX, and boosts combat stats', () => {
+  it('keeps Sudden Death zone disabled even late in battle (no ring burn damage)', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'TankA', isBot: false },
@@ -391,23 +390,18 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     ];
     const rng = new SeededRng(333);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
-    expect(battle.suddenDeathRadius).toBe(SUDDEN_DEATH_START_RADIUS);
     const u1 = battle.units.find((u) => u.heroUid === 't1')!;
     u1.armor = 500;
     u1.x = 0;
     u1.z = 29;
     const hpBefore = u1.hp;
-    battle.elapsedSec = BALANCE.suddenDeathStartSec + 5;
+    battle.elapsedSec = 45;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
-    expect(battle.suddenDeathActive).toBe(true);
-    expect(battle.suddenDeathRadius).toBeLessThan(SUDDEN_DEATH_START_RADIUS);
-    expect(u1.frameDmgMult).toBeGreaterThanOrEqual(1.4 - 0.001);
-    expect(u1.frameAtkSpeedMult).toBeGreaterThanOrEqual(1.5 - 0.001);
-    expect(u1.frameAntiHeal).toBeGreaterThanOrEqual(0.6 - 0.001);
-    // True damage ignores 500 armor (>= 55 DPS * 0.05 = 2.75 HP per tick)
-    expect(hpBefore - u1.hp).toBeGreaterThan(2.5);
-    // Emits red burn damage_num VFX event for units outside the ring
-    expect(battle.vfxQueue.some((e) => e.type === 'damage_num' && e.color === '#ff4d4f')).toBe(true);
+    expect(battle.suddenDeathActive).toBe(false);
+    expect(battle.suddenDeathRadius).toBe(999);
+    expect(u1.hp).toBe(hpBefore);
+    expect(u1.frameDmgMult).toBeCloseTo(1.0, 2);
+    expect(battle.vfxQueue.some((e) => e.type === 'damage_num' && e.color === '#ff4d4f')).toBe(false);
   });
 
   it('prevents stalemate between catapult holding captured Obelisk and guard unit at castle', () => {
