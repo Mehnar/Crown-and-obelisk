@@ -106,6 +106,58 @@ export class GameRoom {
     return this.clients.size === 0;
   }
 
+  public hasConnectedHumans(): boolean {
+    return this.clients.size > 0;
+  }
+
+  public handleExplicitLeave(playerId: string): { shouldDestroy: boolean } {
+    this.clients.delete(playerId);
+    const slot = this.slots.find((s) => s.playerId === playerId);
+
+    if (!this.engine) {
+      if (slot) {
+        slot.playerId = null;
+        slot.sessionToken = null;
+        slot.isBot = false;
+        slot.connected = false;
+        slot.name = `Пустой слот ${slot.slotIndex + 1}`;
+      }
+      if (this.hostPlayerId === playerId) {
+        const nextHuman = this.slots.find((s) => s.playerId && !s.isBot && s.connected);
+        if (nextHuman && nextHuman.playerId) this.hostPlayerId = nextHuman.playerId;
+      }
+      if (this.clients.size === 0) return { shouldDestroy: true };
+      this.broadcastLobby();
+      return { shouldDestroy: false };
+    }
+
+    // Match in progress
+    if (this.clients.size === 0) return { shouldDestroy: true };
+
+    if (slot) {
+      slot.isBot = true;
+      slot.sessionToken = null;
+      slot.connected = true;
+    }
+    const p = this.engine.getPlayer(playerId);
+    if (p) {
+      p.isBot = true;
+      p.connected = true;
+    }
+    if (this.engine.state.phase === 'PLANNING') {
+      this.engine.runBotsPlanning();
+      this.engine.startBattleIfReady();
+    }
+    this.broadcast({
+      type: 'toast',
+      level: 'info',
+      text: `${slot?.name ?? 'Игрок'} покинул матч — управление передано боту`,
+    });
+    this.broadcastLobby();
+    this.broadcastSnapshots();
+    return { shouldDestroy: false };
+  }
+
   public addHuman(name: string, token: string): { playerId: string; slotIndex: number } | null {
     if (this.engine !== null) return null;
     const slot = this.slots.find((s) => !s.playerId && !s.isBot);
@@ -411,6 +463,19 @@ export class RoomManager {
     const playerId = this.socketToPlayer.get(ws);
     if (!room || !playerId) return null;
     return { room, playerId };
+  }
+
+  public leaveRoom(ws: WebSocket): void {
+    const room = this.socketToRoom.get(ws);
+    const playerId = this.socketToPlayer.get(ws);
+    this.socketToRoom.delete(ws);
+    this.socketToPlayer.delete(ws);
+    if (!room || !playerId) return;
+    const { shouldDestroy } = room.handleExplicitLeave(playerId);
+    if (shouldDestroy) {
+      room.stopLoop();
+      this.rooms.delete(room.roomCode);
+    }
   }
 
   public handleDisconnect(ws: WebSocket): void {

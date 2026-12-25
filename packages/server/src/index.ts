@@ -105,6 +105,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'leave_room') {
+      roomManager.leaveRoom(ws);
+      return;
+    }
+
     if (msg.type === 'create_room') {
       roomManager.createRoom(ws, msg.name, msg.playerCount ?? 3, msg.sessionToken);
       return;
