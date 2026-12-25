@@ -1137,3 +1137,92 @@ html, body {
   box-shadow: 0 0 0 2px #fbbf24, 0 0 26px rgba(251, 191, 36, 0.58) !important;
   border-radius: 10px;
 }
+
+/* ─── Field Capacity Bar & Bidirectional Bench <-> Field Drag & Drop ─── */
+.field-cap-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.field-cap-bar.has-room {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #dcfce7;
+}
+.field-cap-bar.is-full {
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.88), rgba(153, 27, 27, 0.78));
+  border: 1px solid #f87171;
+  color: #fee2e2;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+}
+.cap-sub { opacity: 0.88; font-size: 11px; }
+.cap-max { font-size: 10px; font-weight: 900; color: #fde68a; border: 1px solid #fde68a; border-radius: 4px; padding: 1px 5px; }
+
+.th-upgrade-pulse {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+  animation: sdPulse 1.4s ease-in-out infinite;
+}
+
+.bench-strip-panel { position: relative; transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease; }
+.bench-drop-hint {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  border-radius: 9px;
+  pointer-events: none;
+  color: #fde68a;
+  background: rgba(15, 23, 42, 0.72);
+  border: 2px dashed rgba(251, 191, 36, 0.75);
+}
+.bench-strip-panel.bench-drop-ready .bench-drop-hint { display: flex; }
+.bench-strip-panel.bench-drop-hover {
+  border-color: #4ade80 !important;
+  box-shadow: 0 0 20px rgba(74, 222, 128, 0.55);
+}
+.bench-strip-panel.bench-drop-hover .bench-drop-hint {
+  color: #dcfce7;
+  background: rgba(20, 83, 45, 0.82);
+  border-color: #4ade80;
+}
+
+.bench-cell.occupied { cursor: grab; }
+.bench-cell.occupied:active { cursor: grabbing; }
+
+.bench-drag-ghost {
+  position: fixed;
+  z-index: 98;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgba(11, 17, 29, 0.94);
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+  min-width: 148px;
+}
+.bench-ghost-top { display: flex; align-items: center; gap: 7px; }
+.bench-ghost-portrait { width: 28px; height: 28px; object-fit: contain; }
+.bench-ghost-status {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  padding-top: 3px;
+}
+.bench-ghost-status.ok { color: #86efac; }
+.bench-ghost-status.swap { color: #7dd3fc; }
+.bench-ghost-status.blocked { color: #fca5a5; }

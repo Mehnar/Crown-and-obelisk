@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { BALANCE } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
@@ -15,6 +16,8 @@ export interface SceneCallbacks {
   onClickGround: (x: number, z: number) => void;
   onRightClickGround?: (x: number, z: number) => void;
   onRightClickHero?: (heroUid: string) => void;
+  onFieldDragState?: (heroUid: string | null, overBench: boolean) => void;
+  onDropHeroToBench?: (heroUid: string) => void;
   onHoverUnit?: (info: InspectedUnitInfo | null, screenX: number, screenY: number) => void;
 }
 
@@ -182,7 +185,7 @@ export class SceneManager {
         this.floatingText.clear();
         this.mapMesh.updateSuddenDeath(false, 44);
       }
-      this.mapMesh.setSlotsVisible(true, findSelectedSlot(snapshot, selectedHeroUid));
+      this.syncSlotHighlights(snapshot, selectedHeroUid, false);
       this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
       this.mapMesh.updateRouteArrows(snapshot, selectedHeroUid);
       this.units.showPlanningPreview(snapshot, selectedHeroUid);
@@ -276,6 +279,60 @@ export class SceneManager {
     this.desiredDist = 44;
   }
 
+  public previewBenchDrag(
+    clientX: number,
+    clientY: number,
+    active: boolean,
+  ): { slotIndex: number | null; occupied: boolean; blocked: boolean } {
+    if (!active || !this.lastSnapshot || this.currentPhase !== 'PLANNING') {
+      if (this.lastSnapshot && this.currentPhase === 'PLANNING') {
+        this.syncSlotHighlights(this.lastSnapshot, null, false);
+      }
+      this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+      return { slotIndex: null, occupied: false, blocked: false };
+    }
+
+    this.updateMouseNdc(clientX, clientY);
+    this.syncSlotHighlights(this.lastSnapshot, null, true);
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+    if (slotHits.length > 0) {
+      const slotIndex = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
+      const occupied = this.lastSnapshot.self.heroes.some((h) => h.slotIndex === slotIndex);
+      const fieldCount = this.lastSnapshot.self.heroes.filter((h) => h.slotIndex !== null).length;
+      const hardCap = BALANCE.townHall.maxUnits[this.lastSnapshot.self.townHallLevel] ?? 3;
+      const blocked = fieldCount >= hardCap && !occupied;
+      this.mapMesh.setHoveredSlot(slotIndex, true);
+      return { slotIndex, occupied, blocked };
+    }
+    this.mapMesh.setHoveredSlot(null, true);
+    return { slotIndex: null, occupied: false, blocked: false };
+  }
+
+  private syncSlotHighlights(
+    snapshot: ClientSnapshot,
+    selectedHeroUid: string | null,
+    externalBenchDrag: boolean,
+  ): void {
+    const hardCap = BALANCE.townHall.maxUnits[snapshot.self.townHallLevel] ?? 3;
+    const occupied = new Set<number>();
+    for (const h of snapshot.self.heroes) {
+      if (h.slotIndex !== null) occupied.add(h.slotIndex);
+    }
+    const fieldIsFull = occupied.size >= hardCap;
+    const selHero = selectedHeroUid ? snapshot.self.heroes.find((h) => h.uid === selectedHeroUid) : undefined;
+    const benchPlacementActive = externalBenchDrag || Boolean(selHero && selHero.slotIndex === null);
+    this.mapMesh.setSlotsVisible(true, findSelectedSlot(snapshot, selectedHeroUid), fieldIsFull, occupied, benchPlacementActive);
+  }
+
+  private isPointOverBench(clientX: number, clientY: number): boolean {
+    const el = document.querySelector('.bench-strip-panel');
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    return clientX >= r.left - 8 && clientX <= r.right + 8 && clientY >= r.top - 14 && clientY <= r.bottom + 8;
+  }
+
   public enterLobbyMode(): void {
     this.currentPhase = 'LOBBY';
     this.lastSnapshot = null;
@@ -310,6 +367,7 @@ export class SceneManager {
       this.codes.clear();
       this.isPanDragging = false;
       this.callbacks.onHoverUnit?.(null, 0, 0);
+      this.callbacks.onFieldDragState?.(null, false);
       if (this.dragHeroUid && this.lastSnapshot) {
         this.units.resetDraggedHeroPosition(this.dragHeroUid, this.lastSnapshot);
         this.dragHeroUid = null;
@@ -380,14 +438,19 @@ export class SceneManager {
       if (this.dragHeroUid && this.lastSnapshot) {
         const uid = this.dragHeroUid;
         this.dragHeroUid = null;
+        this.callbacks.onFieldDragState?.(null, false);
         if (this.dragMoved) {
-          this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-          if (slotHits.length > 0) {
-            const slotIdx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
-            this.callbacks.onPlaceHero(uid, slotIdx);
+          if (this.isPointOverBench(e.clientX, e.clientY)) {
+            this.callbacks.onDropHeroToBench?.(uid);
           } else {
-            this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
+            this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+            const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+            if (slotHits.length > 0) {
+              const slotIdx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
+              this.callbacks.onPlaceHero(uid, slotIdx);
+            } else {
+              this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
+            }
           }
         } else {
           this.callbacks.onSelectHero(uid);
@@ -455,12 +518,18 @@ export class SceneManager {
 
       if (this.dragHeroUid && this.dragMoved) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        const overBench = this.isPointOverBench(e.clientX, e.clientY);
+        this.callbacks.onFieldDragState?.(this.dragHeroUid, overBench);
         const pt = this.raycastGround();
         if (pt) this.units.setDraggedHeroPosition(this.dragHeroUid, pt.x, pt.z);
-        this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-        const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-        const hov = slotHits.length > 0 ? (slotHits[0].object.userData as { slotIndex: number }).slotIndex : null;
-        this.mapMesh.setHoveredSlot(hov, true);
+        if (overBench) {
+          this.mapMesh.setHoveredSlot(null, false);
+        } else {
+          this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+          const hov = slotHits.length > 0 ? (slotHits[0].object.userData as { slotIndex: number }).slotIndex : null;
+          this.mapMesh.setHoveredSlot(hov, true);
+        }
         dom.style.cursor = 'grabbing';
         return;
       }
