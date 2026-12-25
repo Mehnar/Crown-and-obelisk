@@ -524,4 +524,45 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(d1.color).toBeTruthy();
     expect(d1.playerIndex).toBe(0);
   });
+
+  it('supports 1v1 (2p) and 1v3 (4p) bot matches and curves 1v1 left/right flanks oppositely', () => {
+    // Verify 1v1 left vs right flank curves around Obelisk on opposite X sides
+    const duelEngine = new MatchEngine(
+      [
+        { id: 'p0', name: 'South', isBot: false },
+        { id: 'p1', name: 'North', isBot: false },
+      ],
+      808,
+    );
+    const p0 = duelEngine.getPlayer('p0')!;
+    p0.heroes = [
+      { uid: 'fl', defId: 'light_griffin', star: 1, slotIndex: 1, benchIndex: null, route: 'left', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'fr', defId: 'dark_rider', star: 1, slotIndex: 2, benchIndex: null, route: 'right', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+    ];
+    duelEngine.getPlayer('p1')!.heroes = [
+      { uid: 'def1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    const duelRng = new SeededRng(808);
+    const duelBattle = createBattleState(1, duelEngine.state.players, duelEngine.state.map, duelRng);
+    for (let i = 0; i < 40; i++) stepBattle(duelBattle, duelEngine.state.players, duelEngine.state.map, duelRng, 0.05);
+    const fl = duelBattle.units.find((u) => u.heroUid === 'fl')!;
+    const fr = duelBattle.units.find((u) => u.heroUid === 'fr')!;
+    expect(fl.x).toBeLessThan(-2);
+    expect(fr.x).toBeGreaterThan(2);
+
+    // Full bot matches for 2p and 4p
+    for (const count of [2, 4]) {
+      const bots = Array.from({ length: count }, (_, idx) => ({ id: `b${idx}`, name: `Bot${idx}`, isBot: true }));
+      const eng = new MatchEngine(bots, 900 + count);
+      let maxR = 0;
+      while (eng.state.phase !== 'GAME_OVER' && maxR < 35) {
+        maxR = Math.max(maxR, eng.state.round);
+        if (eng.state.phase === 'PLANNING') { eng.runBotsPlanning(); eng.startBattleIfReady(); }
+        else if (eng.state.phase === 'BATTLE') { eng.tickBattle(0.05); }
+        else if (eng.state.phase === 'ROUND_SUMMARY') { eng.startNextPlanningRound(); }
+      }
+      expect(eng.state.phase).toBe('GAME_OVER');
+      expect(maxR).toBeLessThanOrEqual(25);
+    }
+  });
 });

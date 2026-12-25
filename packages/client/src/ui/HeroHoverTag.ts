@@ -62,7 +62,7 @@ export class HeroHoverTag {
 
       const hint =
         !info.isEnemy && snapshot.phase === 'PLANNING'
-          ? 'Перетащи / ЛКМ — подробнее'
+          ? 'ЛКМ — подробнее • ПКМ — в резерв'
           : 'ЛКМ — подробнее';
 
       this.el.innerHTML = `
