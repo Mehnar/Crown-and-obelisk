@@ -11,6 +11,7 @@ import type {
   CastleEntity,
   CommandResult,
   HeroInstance,
+  HornMode,
   PlayerState,
   ProjectileEntity,
   TowerEntity,
@@ -520,6 +521,9 @@ function spawnHeroUnit(
     attackSeq: 0,
     rallyTarget: null,
     rallyTimer: 0,
+    rallyMode: null,
+    rallyTargetId: null,
+    rallyTargetKind: null,
     targetId: null,
     frameArmorBonus: 0,
     frameDmgMult: 1,
@@ -541,6 +545,8 @@ export function castBattleHorn(
   playerId: string,
   targetX: number,
   targetZ: number,
+  hintTargetId?: string,
+  hintTargetKind?: 'unit' | 'tower' | 'castle',
 ): CommandResult {
   const ctrl = battle.controls[playerId];
   if (!ctrl) return { ok: false, error: 'Игрок не участвует в бою.' };
@@ -549,30 +555,136 @@ export function castBattleHorn(
   const clamped = clampToArena(targetX, targetZ, BALANCE.arenaRadius - 2);
   ctrl.hornUsed = true;
 
+  let mode: HornMode = 'rally';
+  let lockedId: string | null = null;
+  let lockedKind: 'unit' | 'tower' | 'castle' | null = null;
+  let anchor: Vec2 = clamped;
+  let duration = BALANCE.hornDurationSec;
+  let vfxColor = '#fbbf24';
+  let vfxRadius = 6.0;
+  let vfxText = '🚩 СБОР: Атака-марш!';
+
+  const setFocusTarget = (u: UnitEntity): void => {
+    mode = 'focus';
+    lockedId = u.id;
+    lockedKind = 'unit';
+    anchor = { x: u.x, z: u.z };
+    duration = BALANCE.hornFocusDurationSec;
+    vfxColor = '#ef4444';
+    vfxRadius = 3.0;
+    const hName = HERO_MAP[u.heroDefId]?.name ?? 'цель';
+    vfxText = `🎯 ФОКУС: ${hName}!`;
+  };
+
+  const setTowerTarget = (t: TowerEntity): void => {
+    mode = 'siege';
+    lockedId = t.id;
+    lockedKind = 'tower';
+    anchor = { x: t.x, z: t.z };
+    duration = BALANCE.hornSiegeDurationSec;
+    vfxColor = '#f97316';
+    vfxRadius = 4.0;
+    vfxText = '🏰 ПРОРЫВ: Осада башни!';
+  };
+
+  const setCastleTarget = (c: CastleEntity): void => {
+    mode = 'siege';
+    lockedId = c.id;
+    lockedKind = 'castle';
+    anchor = { x: c.x, z: c.z };
+    duration = BALANCE.hornSiegeDurationSec;
+    vfxColor = '#f97316';
+    vfxRadius = 6.5;
+    vfxText = '🏰 ПРОРЫВ: Осада замка!';
+  };
+
+  // 1) Explicit target hint (authoritatively validated against live enemy state & proximity)
+  if (hintTargetKind && hintTargetId) {
+    if (hintTargetKind === 'unit') {
+      const u = battle.units.find(
+        (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
+      );
+      if (u) setFocusTarget(u);
+    } else if (hintTargetKind === 'tower') {
+      const t = battle.towers.find(
+        (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
+      );
+      if (t) setTowerTarget(t);
+    } else if (hintTargetKind === 'castle') {
+      const c = battle.castles.find(
+        (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
+      );
+      if (c) {
+        if (!c.shieldActive) {
+          setCastleTarget(c);
+        } else {
+          const nearbyTower = battle.towers
+            .filter((t) => t.alive && t.playerId === c.playerId && dist(t.x, t.z, clamped.x, clamped.z) <= 11)
+            .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
+          if (nearbyTower) setTowerTarget(nearbyTower);
+        }
+      }
+    }
+  }
+
+  // 2) Proximity auto-detection if no valid explicit hint matched
+  if (mode === 'rally') {
+    const nearHero = battle.units
+      .filter((u) => u.alive && u.playerId !== playerId && u.role === 'hero' && dist(u.x, u.z, clamped.x, clamped.z) <= 3.0)
+      .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
+    const nearSummon = !nearHero
+      ? battle.units
+          .filter((u) => u.alive && u.playerId !== playerId && u.role === 'summon' && dist(u.x, u.z, clamped.x, clamped.z) <= 2.2)
+          .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0]
+      : undefined;
+    if (nearHero) {
+      setFocusTarget(nearHero);
+    } else if (nearSummon) {
+      setFocusTarget(nearSummon);
+    } else {
+      const nearTower = battle.towers
+        .filter((t) => t.alive && t.playerId !== playerId && dist(t.x, t.z, clamped.x, clamped.z) <= 4.5)
+        .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
+      if (nearTower) {
+        setTowerTarget(nearTower);
+      } else {
+        const nearCastle = battle.castles
+          .filter((c) => c.alive && c.playerId !== playerId && !c.shieldActive && dist(c.x, c.z, clamped.x, clamped.z) <= 7.5)
+          .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
+        if (nearCastle) setCastleTarget(nearCastle);
+      }
+    }
+  }
+
   const heroCandidates = battle.units
     .filter((u) => u.alive && u.playerId === playerId && u.role === 'hero')
-    .map((u) => ({ u, d: dist(u.x, u.z, clamped.x, clamped.z) }))
+    .map((u) => ({ u, d: dist(u.x, u.z, anchor.x, anchor.z) }))
     .sort((a, b) => a.d - b.d)
     .slice(0, BALANCE.hornMaxHeroes);
 
   const summonCandidates = battle.units
     .filter((u) => u.alive && u.playerId === playerId && u.role === 'summon')
-    .map((u) => ({ u, d: dist(u.x, u.z, clamped.x, clamped.z) }))
+    .map((u) => ({ u, d: dist(u.x, u.z, anchor.x, anchor.z) }))
     .sort((a, b) => a.d - b.d)
     .slice(0, 6);
 
   for (const { u } of [...heroCandidates, ...summonCandidates]) {
-    u.rallyTarget = { x: clamped.x, z: clamped.z };
-    u.rallyTimer = BALANCE.hornDurationSec;
+    u.rallyTarget = { x: anchor.x, z: anchor.z };
+    u.rallyTimer = duration;
+    u.rallyMode = mode;
+    u.rallyTargetId = lockedId;
+    u.rallyTargetKind = lockedKind;
   }
 
   battle.vfxQueue.push({
     type: 'horn',
     playerId,
-    x: clamped.x,
-    z: clamped.z,
-    radius: 6,
-    color: '#fbbf24',
+    x: anchor.x,
+    z: anchor.z,
+    radius: vfxRadius,
+    color: vfxColor,
+    text: vfxText,
+    hornMode: mode,
   });
   return { ok: true };
 }
@@ -720,9 +832,9 @@ export function stepBattle(
     // Sudden Death zone disabled — keep combat stat multipliers untouched
     void sdActive;
 
-    // Rally Horn sprint bonus
+    // Rally Horn sprint bonus (+30% for Siege/Focus breakthrough, +25% for Rally Attack-Move)
     if (u.rallyTarget && u.rallyTimer > 0) {
-      u.frameMoveSpeedMult += 0.25;
+      u.frameMoveSpeedMult += u.rallyMode === 'siege' || u.rallyMode === 'focus' ? 0.3 : 0.25;
     }
 
     // Obelisk Army Blessing (+20% dmg, +20% move speed; +30% siege dmg applied on tower/castle hits)
@@ -741,7 +853,12 @@ export function stepBattle(
     if (u.armorBuffTimer > 0) u.armorBuffTimer = Math.max(0, u.armorBuffTimer - dt);
     if (u.rallyTimer > 0) {
       u.rallyTimer = Math.max(0, u.rallyTimer - dt);
-      if (u.rallyTimer === 0) u.rallyTarget = null;
+      if (u.rallyTimer === 0) {
+        u.rallyTarget = null;
+        u.rallyMode = null;
+        u.rallyTargetId = null;
+        u.rallyTargetKind = null;
+      }
     }
 
     const syn = synMap.get(u.playerId);
@@ -958,71 +1075,133 @@ export function stepBattle(
     let isAttacking = false;
 
     const unitSiegeRush = isSiegeRush && u.playerId === soleSurvivorId;
+    let activeTarget: SelectedTarget | null = target;
 
-    if (u.rallyTarget && u.rallyTimer > 0) {
+    const clearUnitRally = (): void => {
+      u.rallyTarget = null;
+      u.rallyTimer = 0;
+      u.rallyMode = null;
+      u.rallyTargetId = null;
+      u.rallyTargetKind = null;
+    };
+
+    const resolveLockedHornTarget = (): SelectedTarget | null => {
+      if (!u.rallyTargetId || !u.rallyTargetKind) return null;
+      if (u.rallyTargetKind === 'tower') {
+        const t = battle.towers.find((tw) => tw.id === u.rallyTargetId && tw.alive && tw.playerId !== u.playerId);
+        return t ? { kind: 'tower', id: t.id, x: t.x, z: t.z, extraRadius: 2.55, tower: t } : null;
+      }
+      if (u.rallyTargetKind === 'castle') {
+        const c = battle.castles.find(
+          (ca) => ca.id === u.rallyTargetId && ca.alive && ca.playerId !== u.playerId && !ca.shieldActive,
+        );
+        return c ? { kind: 'castle', id: c.id, x: c.x, z: c.z, extraRadius: 5.45, castle: c } : null;
+      }
+      const tu = unitById.get(u.rallyTargetId);
+      if (tu && tu.alive && tu.playerId !== u.playerId) {
+        return { kind: 'unit', id: tu.id, x: tu.x, z: tu.z, extraRadius: tu.radius, unit: tu };
+      }
+      return null;
+    };
+
+    if (u.rallyTarget && u.rallyTimer > 0 && u.rallyMode === 'siege') {
+      const locked = resolveLockedHornTarget();
+      if (!locked) {
+        clearUnitRally();
+      } else {
+        activeTarget = locked;
+        u.targetId = locked.id;
+        if (dist(u.x, u.z, locked.x, locked.z) <= u.range + locked.extraRadius) {
+          shouldMove = false;
+          isAttacking = true;
+          u.facing = Math.atan2(locked.x - u.x, locked.z - u.z);
+        } else {
+          desiredX = locked.x;
+          desiredZ = locked.z;
+        }
+      }
+    } else if (u.rallyTarget && u.rallyTimer > 0 && u.rallyMode === 'focus') {
+      const locked = resolveLockedHornTarget();
+      if (!locked) {
+        clearUnitRally();
+      } else {
+        activeTarget = locked;
+        u.rallyTarget = { x: locked.x, z: locked.z };
+        u.targetId = locked.id;
+        if (dist(u.x, u.z, locked.x, locked.z) <= u.range + locked.extraRadius) {
+          shouldMove = false;
+          isAttacking = true;
+          u.facing = Math.atan2(locked.x - u.x, locked.z - u.z);
+        } else {
+          desiredX = locked.x;
+          desiredZ = locked.z;
+        }
+      }
+    } else if (u.rallyTarget && u.rallyTimer > 0) {
       const distRally = dist(u.x, u.z, u.rallyTarget.x, u.rallyTarget.z);
       if (distRally <= 4.0) {
-        u.rallyTarget = null;
-        u.rallyTimer = 0;
+        clearUnitRally();
       }
     }
 
-    if (u.rallyTarget && u.rallyTimer > 0) {
+    if (u.rallyTarget && u.rallyTimer > 0 && u.rallyMode !== 'siege' && u.rallyMode !== 'focus') {
       // Rally Horn Attack-Move: fight enemies encountered along the path instead of walking past blindly!
       const engageAlongPath =
-        target &&
-        (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius ||
-          (target.kind === 'unit' &&
-            dist(u.x, u.z, target.x, target.z) <= Math.max(u.range + target.extraRadius, 6.5)));
-      if (engageAlongPath && target) {
-        u.targetId = target.id;
-        if (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {
+        activeTarget &&
+        (dist(u.x, u.z, activeTarget.x, activeTarget.z) <= u.range + activeTarget.extraRadius ||
+          (activeTarget.kind === 'unit' &&
+            dist(u.x, u.z, activeTarget.x, activeTarget.z) <= Math.max(u.range + activeTarget.extraRadius, 6.5)));
+      if (engageAlongPath && activeTarget) {
+        u.targetId = activeTarget.id;
+        if (dist(u.x, u.z, activeTarget.x, activeTarget.z) <= u.range + activeTarget.extraRadius) {
           shouldMove = false;
           isAttacking = true;
-          u.facing = Math.atan2(target.x - u.x, target.z - u.z);
+          u.facing = Math.atan2(activeTarget.x - u.x, activeTarget.z - u.z);
         } else {
-          desiredX = target.x;
-          desiredZ = target.z;
+          desiredX = activeTarget.x;
+          desiredZ = activeTarget.z;
         }
       } else {
         desiredX = u.rallyTarget.x;
         desiredZ = u.rallyTarget.z;
       }
-    } else if (target) {
-      u.targetId = target.id;
-      if (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {
-        shouldMove = false;
-        isAttacking = true;
-        u.facing = Math.atan2(target.x - u.x, target.z - u.z);
-      } else {
-        desiredX = target.x;
-        desiredZ = target.z;
-      }
-    } else {
-      u.targetId = null;
-      if (
-        !unitSiegeRush &&
-        !centerPushOut &&
-        !battle.suddenDeathActive &&
-        u.route === 'center' &&
-        dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.0
-      ) {
-        // Hold the Obelisk capture circle cleanly until captured (or while enemies contest it)
-        shouldMove = false;
-      } else {
-        const wp = getRouteWaypoint(
-          u,
-          map,
-          battle.castles,
-          battle.suddenDeathActive,
-          unitSiegeRush,
-          guardReleased,
-        );
-        if (dist(u.x, u.z, wp.x, wp.z) > 2.2) {
-          desiredX = wp.x;
-          desiredZ = wp.z;
-        } else {
+    } else if (!u.rallyTarget || u.rallyTimer <= 0) {
+      if (activeTarget) {
+        u.targetId = activeTarget.id;
+        if (dist(u.x, u.z, activeTarget.x, activeTarget.z) <= u.range + activeTarget.extraRadius) {
           shouldMove = false;
+          isAttacking = true;
+          u.facing = Math.atan2(activeTarget.x - u.x, activeTarget.z - u.z);
+        } else {
+          desiredX = activeTarget.x;
+          desiredZ = activeTarget.z;
+        }
+      } else {
+        u.targetId = null;
+        if (
+          !unitSiegeRush &&
+          !centerPushOut &&
+          !battle.suddenDeathActive &&
+          u.route === 'center' &&
+          dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.0
+        ) {
+          // Hold the Obelisk capture circle cleanly until captured (or while enemies contest it)
+          shouldMove = false;
+        } else {
+          const wp = getRouteWaypoint(
+            u,
+            map,
+            battle.castles,
+            battle.suddenDeathActive,
+            unitSiegeRush,
+            guardReleased,
+          );
+          if (dist(u.x, u.z, wp.x, wp.z) > 2.2) {
+            desiredX = wp.x;
+            desiredZ = wp.z;
+          } else {
+            shouldMove = false;
+          }
         }
       }
     }
@@ -1125,6 +1304,7 @@ export function stepBattle(
         if (
           isSquishyRanged(u) &&
           !unitSiegeRush &&
+          !(u.rallyMode === 'siege' && u.rallyTimer > 0) &&
           !findFlankMeleeEscort(u, livingUnits, false)
         ) {
           const safeDist = BALANCE.fortifications.towerRange + 1.5; // 13.0 > tower range 11.5
@@ -1148,12 +1328,12 @@ export function stepBattle(
       u.vz = 0;
     }
 
-    if (isAttacking && target && u.atkTimer <= 0) {
+    if (isAttacking && activeTarget && u.atkTimer <= 0) {
       u.atkTimer = u.atkCooldown;
       u.attackSeq += 1;
-      performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng, map);
+      performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map);
       if (u.doubleStrikeChance > 0 && rng.next() < u.doubleStrikeChance) {
-        performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng, map);
+        performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map);
       }
     }
   }
@@ -1686,7 +1866,12 @@ function performUnitAttack(
   map?: ArenaMap,
 ): void {
   const isCrit = u.critChance > 0 && rng.next() < u.critChance;
-  const dmg = u.damage * u.frameDmgMult * (isCrit ? u.critMult : 1);
+  const hornSiege = u.rallyMode === 'siege' && u.rallyTimer > 0 ? BALANCE.hornSiegeDmgBonus : 0;
+  const hornFocusMult =
+    u.rallyMode === 'focus' && u.rallyTimer > 0 && u.rallyTargetId === target.id
+      ? 1 + BALANCE.hornFocusDmgBonus
+      : 1;
+  const dmg = u.damage * u.frameDmgMult * (isCrit ? u.critMult : 1) * hornFocusMult;
   const aoe = u.aoeRadius * u.frameAoeMult;
   const ls = u.lifesteal + u.frameLifestealBonus;
 
@@ -1737,7 +1922,7 @@ function performUnitAttack(
       fireZoneDps: u.fireZoneDps,
       fireZoneRadius: u.fireZoneRadius,
       fireZoneDuration: u.fireZoneDuration,
-      siegeBonus: u.siegeBonus,
+      siegeBonus: u.siegeBonus + hornSiege,
       heroBonus: u.heroBonus,
       lifesteal: ls,
       fromTower: false,
@@ -1777,7 +1962,7 @@ function performUnitAttack(
   } else if (target.kind === 'tower' && target.tower && target.tower.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
-    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + obSiege) * summonMult);
+    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + hornSiege + obSiege) * summonMult);
     if (target.tower.hp <= 0) {
       target.tower.alive = false;
       battle.vfxQueue.push({ type: 'explosion', x: target.tower.x, z: target.tower.z, radius: 3.5, color: '#f97316' });
@@ -1785,7 +1970,7 @@ function performUnitAttack(
   } else if (target.kind === 'castle' && target.castle && target.castle.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
-    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + obSiege) * 0.06 * summonMult);
+    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + hornSiege + obSiege) * 0.06 * summonMult);
   }
 }
 
@@ -2129,6 +2314,11 @@ function spawnSummon(
     antiHealTimer: 0,
     armorBuffTimer: 0,
     alive: true,
+    rallyTarget: null,
+    rallyTimer: 0,
+    rallyMode: null,
+    rallyTargetId: null,
+    rallyTargetKind: null,
     radius: 0.55,
     critChance: 0,
     critMult: 1,

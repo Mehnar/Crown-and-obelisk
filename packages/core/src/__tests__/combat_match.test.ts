@@ -363,13 +363,110 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const u2 = battle.units.find((u) => u.heroUid === 'h2')!;
     u1.x = 0; u1.z = 8;
     u2.x = 0; u2.z = 4;
-    // Rally behind the enemy orc
+    // Rally behind the enemy orc (empty ground stays in Attack-Move 'rally' mode)
     expect(castBattleHorn(battle, 'p1', 0, -25).ok).toBe(true);
+    expect(u1.rallyMode).toBe('rally');
     for (let i = 0; i < 60; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     }
     expect(u2.hp).toBeLessThan(u2.maxHp);
     expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
+  });
+
+  it('Smart Horn siege mode ignores blocking enemies and rushes target tower (+15% siege dmg, ranged not bounced)', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Sieger', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      404,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 'h1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'h1r', defId: 'light_archer', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    p2.heroes = [
+      { uid: 'h2', defId: 'dark_orc', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    const rng = new SeededRng(404);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const paladin = battle.units.find((u) => u.heroUid === 'h1')!;
+    const archer = battle.units.find((u) => u.heroUid === 'h1r')!;
+    const blocker = battle.units.find((u) => u.heroUid === 'h2')!;
+    const tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
+
+    // Position paladin outside tower and archer INSIDE tower range (where old safety perimeter bounced her to 13.0)
+    const dirX = tower.x === 0 && tower.z === 0 ? 1 : -tower.x / Math.hypot(tower.x, tower.z);
+    const dirZ = tower.x === 0 && tower.z === 0 ? 0 : -tower.z / Math.hypot(tower.x, tower.z);
+    paladin.x = tower.x + dirX * 14;
+    paladin.z = tower.z + dirZ * 14;
+    archer.x = tower.x + dirX * 10.5;
+    archer.z = tower.z + dirZ * 10.5;
+    blocker.x = tower.x + dirX * 8;
+    blocker.z = tower.z + dirZ * 8;
+    // Keep blocker harmlessly slow so our units survive to hit the tower
+    blocker.damage = 0;
+
+    expect(castBattleHorn(battle, 'p1', tower.x, tower.z, tower.id, 'tower').ok).toBe(true);
+    expect(paladin.rallyMode).toBe('siege');
+    expect(paladin.rallyTargetId).toBe(tower.id);
+    expect(archer.rallyMode).toBe('siege');
+    expect(archer.rallyTargetId).toBe(tower.id);
+
+    const startTowerHp = tower.hp;
+    const startBlockerHp = blocker.hp;
+    for (let i = 0; i < 65; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(tower.hp).toBeLessThan(startTowerHp);
+    expect(blocker.hp).toBe(startBlockerHp);
+    // Ranged unit must NOT be bounced out to 13.0 when explicitly ordered to siege
+    const archerDist = Math.hypot(archer.x - tower.x, archer.z - tower.z);
+    expect(archerDist).toBeLessThan(12.0);
+  });
+
+  it('Smart Horn focus mode bypasses closer tank to strike locked enemy hero', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Assassin', isBot: false },
+        { id: 'p2', name: 'BacklineOwner', isBot: false },
+      ],
+      505,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 'h1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    p2.heroes = [
+      { uid: 'h2t', defId: 'dark_orc', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'h2a', defId: 'light_archer', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    const rng = new SeededRng(505);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const paladin = battle.units.find((u) => u.heroUid === 'h1')!;
+    const tank = battle.units.find((u) => u.heroUid === 'h2t')!;
+    const archer = battle.units.find((u) => u.heroUid === 'h2a')!;
+
+    paladin.x = 0; paladin.z = 12;
+    tank.x = 0; tank.z = 8;
+    archer.x = 3; archer.z = 3;
+    tank.damage = 0;
+    archer.damage = 0;
+
+    expect(castBattleHorn(battle, 'p1', archer.x, archer.z, archer.id, 'unit').ok).toBe(true);
+    expect(paladin.rallyMode).toBe('focus');
+    expect(paladin.rallyTargetId).toBe(archer.id);
+
+    const startTankHp = tank.hp;
+    const startArcherHp = archer.hp;
+    for (let i = 0; i < 70; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(archer.hp).toBeLessThan(startArcherHp);
+    expect(tank.hp).toBe(startTankHp);
   });
 
   it('keeps Sudden Death zone disabled even late in battle (no ring burn damage)', () => {

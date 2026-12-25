@@ -70,7 +70,7 @@ export class EffectsManager {
     this.reticle.visible = visible;
     if (visible) {
       this.reticle.position.set(x, 0.28, z);
-      this.reticle.scale.set(radius, radius, 1);
+      this.reticle.scale.set(radius, 1, radius);
       (this.reticle.material as THREE.MeshBasicMaterial).color.setHex(color);
     }
   }
@@ -253,14 +253,20 @@ export class EffectsManager {
       }
       this.spawnRing(ev.x, ev.z, maxR, color, 0.75);
     } else if (ev.type === 'horn') {
-      // Planted golden War Banner + expanding acoustic ring
+      // Planted War Banner tinted by Horn mode (gold rally / orange siege / crimson focus) + acoustic ring
       const banner = new THREE.Group();
       banner.position.set(ev.x, 0, ev.z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.6, 5), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.08, 3.6, 5),
+        new THREE.MeshBasicMaterial({ color }),
+      );
       pole.position.y = 1.8;
       banner.add(pole);
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.0, 0.1), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
-      flag.position.set(0.7, 3.0, 0);
+      const flag = new THREE.Mesh(
+        new THREE.BoxGeometry(1.5, 1.05, 0.1),
+        new THREE.MeshBasicMaterial({ color }),
+      );
+      flag.position.set(0.75, 3.0, 0);
       banner.add(flag);
       this.group.add(banner);
       this.transients.push({
@@ -271,7 +277,7 @@ export class EffectsManager {
           obj.position.y = t > 0.85 ? -((t - 0.85) / 0.15) * 4 : 0;
         },
       });
-      this.spawnRing(ev.x, ev.z, ev.radius ?? 6, color, 1.1);
+      this.spawnRing(ev.x, ev.z, ev.radius ?? 6, color, 1.15);
     } else if (ev.type === 'hero_died') {
       this.spawnRing(ev.x, ev.z, 2.8, color, 0.65);
       this.spawnBurst(ev.x, 1.5, ev.z, 0xf87171, 8, 5, 8, 0.6);

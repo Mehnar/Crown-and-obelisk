@@ -1,6 +1,7 @@
 import type { BranchKey, ClassId, FactionId, RouteId, StarLevel } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
+export type HornMode = 'rally' | 'siege' | 'focus';
 
 export interface Vec2 {
   x: number;
@@ -263,6 +264,9 @@ export interface UnitEntity {
   attackSeq: number;
   rallyTarget: Vec2 | null;
   rallyTimer: number;
+  rallyMode: HornMode | null;
+  rallyTargetId: string | null;
+  rallyTargetKind: 'unit' | 'tower' | 'castle' | null;
   targetId: string | null;
   frameArmorBonus: number;
   frameDmgMult: number;
@@ -401,6 +405,7 @@ export interface VfxEvent {
   color?: string;
   text?: string;
   isCrit?: boolean;
+  hornMode?: HornMode;
 }
 
 export interface HeroDamageStat {
@@ -614,7 +619,7 @@ export type PlanningCommand =
   | { type: 'set_ready'; ready: boolean };
 
 export type BattleCommand =
-  | { type: 'cast_horn'; x: number; z: number }
+  | { type: 'cast_horn'; x: number; z: number; targetId?: string; targetKind?: 'unit' | 'tower' | 'castle' }
   | { type: 'cast_spell'; x: number; z: number };
 
 export interface CommandResult {

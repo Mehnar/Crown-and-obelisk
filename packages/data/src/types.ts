@@ -267,6 +267,10 @@ export interface BalanceConfig {
   obeliskStrikeGold: number;
   obeliskMaxGoldPerRound: number;
   hornDurationSec: number;
+  hornSiegeDurationSec: number;
+  hornFocusDurationSec: number;
+  hornSiegeDmgBonus: number;
+  hornFocusDmgBonus: number;
   hornMaxHeroes: number;
   maxSummonsPerPlayer: number;
   poolCountsByTier: Record<HeroTier, number>;
