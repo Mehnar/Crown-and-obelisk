@@ -27,7 +27,7 @@ export interface PlanningCallbacks {
   onClearInspect: () => void;
   onToggleMute: () => void;
   onFocusCastle: () => void;
-  onEmoteDance: () => void;
+  onEmoteDance?: () => void;
   isMuted: () => boolean;
 }
 
@@ -218,7 +218,7 @@ export class PlanningHUD {
     `;
 
     this.topEl.querySelector('#co-mute')?.addEventListener('click', () => this.cb.onToggleMute());
-    this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance());
+    this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance?.());
     this.topEl.querySelector('#co-cam-home')?.addEventListener('click', () => this.cb.onFocusCastle());
     this.topEl.querySelector('#co-ready-btn')?.addEventListener('click', () => {
       this.cb.onCommand({ type: 'set_ready', ready: !snapshot.self.ready });
