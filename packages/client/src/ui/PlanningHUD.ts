@@ -393,7 +393,26 @@ export class PlanningHUD {
 
   private renderLeftRail(snapshot: ClientSnapshot): void {
     const p = snapshot.self;
-    const synList = p.synergies.activeList;
+    const rawSynList = p.synergies.activeList;
+    // Sort Underlords-style: active synergies first (highest tier, highest count), then closest to activating
+    const synList = [...rawSynList].sort((a, b) => {
+      const aAct = a.activeTierCount !== null ? 1 : 0;
+      const bAct = b.activeTierCount !== null ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+      const aDef = SYNERGY_MAP[a.id];
+      const bDef = SYNERGY_MAP[b.id];
+      if (aAct === 1) {
+        const aTierIdx = aDef ? aDef.tiers.findIndex((t) => t.count === a.activeTierCount) : 0;
+        const bTierIdx = bDef ? bDef.tiers.findIndex((t) => t.count === b.activeTierCount) : 0;
+        if (aTierIdx !== bTierIdx) return bTierIdx - aTierIdx;
+        return b.count - a.count;
+      }
+      const aRatio = a.nextTierCount > 0 ? a.count / a.nextTierCount : 0;
+      const bRatio = b.nextTierCount > 0 ? b.count / b.nextTierCount : 0;
+      if (Math.abs(aRatio - bRatio) > 0.001) return bRatio - aRatio;
+      return b.count - a.count;
+    });
+    const activeSynCount = synList.filter((s) => s.activeTierCount !== null).length;
     const dominantSpell = SPELL_BY_FACTION[p.synergies.dominantFaction];
     const fieldCount = p.heroes.filter((h) => h.slotIndex !== null).length;
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
@@ -419,26 +438,62 @@ export class PlanningHUD {
           : ''
       }
 
-      <div class="panel side-box">
-        <div class="side-title">Синергии (${fieldCount}/${maxUnits})</div>
-        <div class="syn-note">Только уникальные герои</div>
+      <div class="panel side-box syn-panel">
+        <div class="syn-panel-head">
+          <div class="side-title">⚡ Синергии (${fieldCount}/${maxUnits})</div>
+          <span class="syn-active-count ${activeSynCount > 0 ? 'has-active' : ''}">Активно: ${activeSynCount}</span>
+        </div>
+        <div class="syn-note">Собирай уникальных героев — комбо дают мощные баффы!</div>
         ${
           synList.length === 0
             ? `<div class="muted-note">Купите героев внизу, чтобы собрать синергии.</div>`
             : synList
                 .map((s) => {
                   const def = SYNERGY_MAP[s.id];
+                  const color = def?.color ?? '#94a3b8';
                   const active = s.activeTierCount !== null;
+                  const maxTier = def ? def.tiers[def.tiers.length - 1].count : s.nextTierCount;
+                  const tierIdx = active && def ? def.tiers.findIndex((t) => t.count === s.activeTierCount) : -1;
+                  const isMaxTier = active && s.activeTierCount === maxTier;
+                  const isAlmost = !active && s.count === s.nextTierCount - 1;
                   const icon =
                     s.kind === 'faction'
                       ? factionIcon(s.id as FactionId, 16)
                       : classIcon(s.id as ClassId, 16);
+
+                  // Underlords-style segmented tier pips (e.g. ▪▪▪ | ▪▪)
+                  let pipsHtml = '';
+                  if (def) {
+                    let prevReq = 0;
+                    pipsHtml = def.tiers
+                      .map((t, idx) => {
+                        const segLen = t.count - prevReq;
+                        const seg = Array.from({ length: segLen }, (_, j) => {
+                          const pipNum = prevReq + j + 1;
+                          const filled = s.count >= pipNum;
+                          return `<span class="syn-pip ${filled ? 'filled' : ''}" ${filled ? `style="background:${color};box-shadow:0 0 6px ${color}88"` : ''}></span>`;
+                        }).join('');
+                        prevReq = t.count;
+                        return `${idx > 0 ? `<span class="syn-pip-sep"></span>` : ''}${seg}`;
+                      })
+                      .join('');
+                  }
+
+                  const badgeHtml = isMaxTier
+                    ? `<span class="syn-tier-pill" style="background:${color}33;border-color:${color};color:${color}">МАКС</span>`
+                    : active
+                      ? `<span class="syn-tier-pill" style="background:${color}22;border-color:${color};color:${color}">АКТИВНА</span>`
+                      : isAlmost
+                        ? `<span class="syn-almost-pill">Ещё 1!</span>`
+                        : '';
+
                   return `
-                    <div class="syn-item ${active ? 'active' : ''}" data-syn-id="${s.id}" style="border-left-color:${def?.color ?? '#94a3b8'}">
+                    <div class="syn-item ${active ? `active syn-tier-${tierIdx + 1}` : ''} ${isAlmost ? 'syn-almost' : ''}" data-syn-id="${s.id}" style="--syn-color:${color};border-left-color:${color}">
                       <div class="syn-row-head">
-                        <span style="display:flex;align-items:center;gap:6px;">${icon}<strong>${def?.name ?? s.id}</strong></span>
-                        <span style="color:${active ? def?.color : 'var(--text-muted)'};font-weight:800;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
+                        <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${badgeHtml}</span>
+                        <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;font-size:12px;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
                       </div>
+                      <div class="syn-pips">${pipsHtml}</div>
                       <div class="syn-desc">${s.description}</div>
                     </div>
                   `;
@@ -1067,24 +1122,41 @@ export class PlanningHUD {
                       ? `<span class="merge-badge merge-1">1/3</span>`
                       : '';
 
+                const alreadyOnField = fieldDefSet.has(def.id);
                 const matchesFaction = p.synergies.factionCounts[def.faction] > 0;
                 const matchesClass = def.classes.some((cid) => p.synergies.classCounts[cid] > 0);
                 const synMatch = matchesFaction || matchesClass;
 
+                let willActivateSyn = false;
+                if (!alreadyOnField) {
+                  const fSyn = SYNERGY_MAP[def.faction];
+                  const fc = p.synergies.factionCounts[def.faction];
+                  if (fSyn?.tiers.some((t) => t.count === fc + 1)) willActivateSyn = true;
+                  for (const cid of def.classes) {
+                    const cSyn = SYNERGY_MAP[cid];
+                    const cc = p.synergies.classCounts[cid];
+                    if (cSyn?.tiers.some((t) => t.count === cc + 1)) willActivateSyn = true;
+                  }
+                }
+                const synBadge =
+                  willActivateSyn && !willMerge2
+                    ? `<span class="syn-shop-badge">⚡ +Комбо!</span>`
+                    : '';
+
                 return `
-                  <button class="shop-card ${synMatch ? 'syn-match' : ''} ${willMerge2 ? 'can-merge' : ''}"
-                    style="--tier-color:${tierColor};border-color:${willMerge2 ? '#fbbf24' : tierColor}"
+                  <button class="shop-card ${synMatch ? 'syn-match' : ''} ${willActivateSyn ? 'syn-activate' : ''} ${willMerge2 ? 'can-merge' : ''}"
+                    style="--tier-color:${tierColor};border-color:${willMerge2 ? '#fbbf24' : willActivateSyn ? '#38bdf8' : tierColor}"
                     data-buy="${idx}" data-shop-def="${def.id}" ${canAfford ? '' : 'disabled'}>
                     <div class="shop-portrait-box" style="background:radial-gradient(circle at 50% 60%, ${tierColor}33, rgba(10,15,24,0.8))">
                       ${this.portraitHtml(def.id, def.faction, 'hero-portrait', 34)}
                       <span class="shop-price">${def.cost}g</span>
-                      ${mergeBadge}
+                      ${mergeBadge || synBadge}
                     </div>
                     <div class="shop-minimal-foot">
                       <span class="shop-name" style="color:${tierColor}">${def.name}</span>
                       <span class="shop-icon-row">
-                        ${factionIcon(def.faction, 16)}
-                        ${def.classes.map((cid) => classIcon(cid, 15)).join('')}
+                        <span class="shop-syn-ico ${matchesFaction ? 'syn-icon-lit' : ''}">${factionIcon(def.faction, 16)}</span>
+                        ${def.classes.map((cid) => `<span class="shop-syn-ico ${p.synergies.classCounts[cid] > 0 ? 'syn-icon-lit' : ''}">${classIcon(cid, 15)}</span>`).join('')}
                       </span>
                     </div>
                   </button>
@@ -1181,8 +1253,9 @@ export class PlanningHUD {
           body = 'Увеличивает лимит героев на поле (3 → 8), доход золота каждый раунд (+0..+5g) и шанс выпадения редких героев (2g–5g) в магазине.';
           extra = 'Горячая клавиша: <span class="kbd">F</span>';
         } else if (kind === 'fort') {
+          const fc = BALANCE.fortifications;
           title = `Укрепления (Lv${p.fortificationsLevel})`;
-          body = 'Защитные башни перед вашим Замком: Lv1 — 1 башня (420 HP / 34 ур.), Lv2 — 2 башни (560 HP / 44 ур.), Lv3 — 2 усиленные башни (780 HP / 58 ур.).';
+          body = `Защитные башни перед вашим Замком (×2.5 урона по призывам): Lv1 — ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP / ${fc.towerDamage[1]} ур.), Lv2 — ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP / ${fc.towerDamage[2]} ур.), Lv3 — ${fc.towerCount[3]} усил. баш. (${fc.towerHp[3]} HP / ${fc.towerDamage[3]} ур.).`;
         } else {
           title = `Гильдия (Lv${p.guildLevel})`;
           body = 'Усиливает глобальную магию [2] в бою (урон, лечение и DoT): Lv1 ×1.0 → Lv2 ×1.45 → Lv3 ×1.95.';

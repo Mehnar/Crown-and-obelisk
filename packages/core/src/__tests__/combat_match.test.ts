@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '@crown/data';
-import { createBattleState, stepBattle } from '../combat.js';
+import { castBattleHorn, createBattleState, getRoundCastleDamageCap, stepBattle } from '../combat.js';
 import { MatchEngine } from '../match.js';
 import { SeededRng } from '../rng.js';
 
@@ -71,7 +71,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const res = runFullBotMatch(20261224);
     expect(res.phase).toBe('GAME_OVER');
     expect(res.winnerId).toBeTruthy();
-    expect(res.rounds).toBeGreaterThanOrEqual(4);
+    expect(res.rounds).toBeGreaterThanOrEqual(6);
     expect(res.rounds).toBeLessThanOrEqual(25);
     expect(res.maxSingleRoundDamage).toBeLessThanOrEqual(BALANCE.maxRoundCastleDamage);
     expect(res.obeliskStrikeSeen).toBe(true);
@@ -291,5 +291,185 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     }
 
     expect(firstInTowerRange).toBe('tank');
+  });
+
+  it('scales castle damage cap by round (10 on R1, 14 on R3, 25 on R9+)', () => {
+    expect(getRoundCastleDamageCap(1)).toBe(10);
+    expect(getRoundCastleDamageCap(2)).toBe(10);
+    expect(getRoundCastleDamageCap(3)).toBe(14);
+    expect(getRoundCastleDamageCap(4)).toBe(14);
+    expect(getRoundCastleDamageCap(5)).toBe(18);
+    expect(getRoundCastleDamageCap(7)).toBe(22);
+    expect(getRoundCastleDamageCap(9)).toBe(BALANCE.maxRoundCastleDamage);
+
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+      ],
+      111,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      {
+        uid: 'd1',
+        defId: 'dark_dragon',
+        star: 3,
+        slotIndex: 0,
+        benchIndex: null,
+        route: 'left',
+        tier2Branch: 'branchA',
+        tier3Branch: 'branchA',
+        artifactId: null,
+        investedGold: 45,
+        purchasedThisRound: false,
+      },
+    ];
+    p2.heroes = [];
+    const rng = new SeededRng(111);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    for (let i = 0; i < 600 && !battle.finished; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    const c2 = battle.castles.find((c) => c.playerId === 'p2')!;
+    expect(c2.roundDamageTaken).toBeLessThanOrEqual(10 + 0.001);
+  });
+
+  it('Rally Horn performs attack-move (engages enemies along the path instead of walking past blindly)', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Raider', isBot: false },
+        { id: 'p2', name: 'Blocker', isBot: false },
+      ],
+      222,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 'h1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    p2.heroes = [
+      { uid: 'h2', defId: 'dark_orc', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    const rng = new SeededRng(222);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const u1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const u2 = battle.units.find((u) => u.heroUid === 'h2')!;
+    u1.x = 0; u1.z = 8;
+    u2.x = 0; u2.z = 4;
+    // Rally behind the enemy orc
+    expect(castBattleHorn(battle, 'p1', 0, -25).ok).toBe(true);
+    for (let i = 0; i < 60; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(u2.hp).toBeLessThan(u2.maxHp);
+    expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
+  });
+
+  it('Sudden Death shrinks from 34, ignores armor outside ring, and boosts combat stats', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'TankA', isBot: false },
+        { id: 'p2', name: 'TankB', isBot: false },
+      ],
+      333,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 't1', defId: 'light_paladin', star: 3, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: 'branchA', tier3Branch: 'branchA', artifactId: null, investedGold: 9, purchasedThisRound: false },
+    ];
+    p2.heroes = [
+      { uid: 't2', defId: 'undead_golem', star: 3, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: 'branchB', tier3Branch: 'branchB', artifactId: null, investedGold: 9, purchasedThisRound: false },
+    ];
+    const rng = new SeededRng(333);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    expect(battle.suddenDeathRadius).toBe(34);
+    const u1 = battle.units.find((u) => u.heroUid === 't1')!;
+    u1.armor = 500;
+    u1.x = 0;
+    u1.z = 30;
+    const hpBefore = u1.hp;
+    battle.elapsedSec = BALANCE.suddenDeathStartSec + 5;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.suddenDeathActive).toBe(true);
+    expect(battle.suddenDeathRadius).toBeLessThan(34);
+    expect(u1.frameDmgMult).toBeGreaterThanOrEqual(1.4 - 0.001);
+    expect(u1.frameAtkSpeedMult).toBeGreaterThanOrEqual(1.5 - 0.001);
+    expect(u1.frameAntiHeal).toBeGreaterThanOrEqual(0.6 - 0.001);
+    // True damage ignores 500 armor (>= 55 DPS * 0.05 = 2.75 HP per tick)
+    expect(hpBefore - u1.hp).toBeGreaterThan(2.5);
+  });
+
+  it('nerfs summons vs structures, resets inherited siegeBonus, and towers shred summons 2.5x', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Summoner', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      444,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 's1', defId: 'dark_imp_master', star: 2, slotIndex: 0, benchIndex: null, route: 'left', tier2Branch: 'branchB', tier3Branch: null, artifactId: null, investedGold: 6, purchasedThisRound: false },
+    ];
+    p2.heroes = [];
+    const rng = new SeededRng(444);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const master = battle.units.find((u) => u.heroUid === 's1')!;
+    master.siegeBonus = 2.0; // should NOT leak to spawned imps!
+    master.summonTimer = 0.01;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const imp = battle.units.find((u) => u.role === 'summon');
+    expect(imp).toBeTruthy();
+    expect(imp!.siegeBonus).toBe(0);
+    expect(imp!.lifespanTimer).toBeDefined();
+
+    // Place imp next to enemy tower & measure tower damage multiplier (2.5x)
+    const p2Tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
+    const towerHpBefore = p2Tower.hp;
+    imp!.x = p2Tower.x + 2.0;
+    imp!.z = p2Tower.z;
+    imp!.atkTimer = 0;
+    master.alive = false; // isolate imp vs tower
+    p2Tower.atkTimer = 0;
+    const impHpBefore = imp!.hp;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    // Imp deals 0.35x damage to tower
+    expect(towerHpBefore - p2Tower.hp).toBeCloseTo(imp!.damage * 0.35, 1);
+    // Advance until tower projectile hits imp
+    for (let i = 0; i < 15 && imp!.alive; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    const expectedTowerHit = p2Tower.damage * 2.5 * (100 / (100 + imp!.armor));
+    expect(impHpBefore - imp!.hp).toBeGreaterThanOrEqual(expectedTowerHit - 1);
+  });
+
+  it('populates activeSynergies on RoundSummary playerDeltas', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'SynPlayer', isBot: false },
+        { id: 'p2', name: 'Other', isBot: false },
+      ],
+      555,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    p1.heroes = [
+      { uid: 'h1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'h2', defId: 'light_archer', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'h3', defId: 'light_cleric', star: 1, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 2, purchasedThisRound: false },
+    ];
+    engine.getPlayer('p2')!.heroes = [];
+    engine.enterBattle();
+    for (let i = 0; i < 1200 && engine.state.phase === 'BATTLE'; i++) {
+      engine.tickBattle(0.05);
+    }
+    expect(engine.state.lastSummary).toBeTruthy();
+    const d1 = engine.state.lastSummary!.playerDeltas.find((d) => d.playerId === 'p1')!;
+    expect(d1.activeSynergies.some((s) => s.id === 'light' && s.activeTierCount === 3)).toBe(true);
+    expect(d1.color).toBeTruthy();
+    expect(d1.playerIndex).toBe(0);
   });
 });

@@ -1,6 +1,7 @@
-import { BALANCE, HERO_MAP, PLAYER_COLORS, SPELL_BY_FACTION } from '@crown/data';
+import { BALANCE, HERO_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
+import type { ClassId, FactionId } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, HeroDamageStat } from '../clientTypes.js';
-import { factionIcon, mergeStars } from './icons.js';
+import { classIcon, factionIcon, mergeStars } from './icons.js';
 
 export interface BattleHudCallbacks {
   onSelectTargeting: (mode: 'horn' | 'spell' | null) => void;
@@ -106,23 +107,49 @@ export class BattleHUD {
       const maxDmg = Math.max(1, ...topStats.map((d) => d.damage));
 
       this.summaryEl.innerHTML = `
-        <div class="panel modal-card" style="width:min(560px,100%)">
+        <div class="panel modal-card" style="width:min(620px,100%)">
           <h2 style="text-align:center;color:var(--gold);">Итоги раунда ${s.round}</h2>
-          <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;flex-direction:column;gap:8px;">
             ${s.playerDeltas
-              .map(
-                (d) => `
-              <div class="summary-row">
-                <strong>${d.name}${d.eliminated ? ' (ВЫБЫЛ)' : ''}</strong>
-                <span>
-                  <span style="color:#fca5a5">-${d.damageTaken} HP</span>
-                  (❤ ${d.hpAfter}) •
-                  <span style="color:var(--gold)">+${d.goldEarned}g</span>
-                  ${d.obeliskGold > 0 ? `<span style="color:#38bdf8">(Обел. +${d.obeliskGold}g)</span>` : ''}
-                </span>
+              .map((d) => {
+                const isWinner = s.survivorPlayerId === d.playerId;
+                const hasObelisk = s.obeliskOwnerId === d.playerId;
+                const pColor = d.color ?? PLAYER_COLORS[d.playerIndex] ?? '#3b82f6';
+                const syns = d.activeSynergies ?? [];
+                const synHtml =
+                  syns.length > 0
+                    ? syns
+                        .map((syn) => {
+                          const sDef = SYNERGY_MAP[syn.id];
+                          const sColor = sDef?.color ?? '#94a3b8';
+                          const icon =
+                            syn.kind === 'faction'
+                              ? factionIcon(syn.id as FactionId, 13)
+                              : classIcon(syn.id as ClassId, 13);
+                          return `<span class="summary-syn-pill" style="border-color:${sColor};color:${sColor};background:${sColor}20;">${icon} ${sDef?.name ?? syn.id} (${syn.count})</span>`;
+                        })
+                        .join('')
+                    : `<span class="summary-syn-empty">Без активных комбинаций</span>`;
+                return `
+              <div class="summary-row summary-row-rich ${isWinner ? 'summary-winner' : ''}">
+                <div class="summary-top-line">
+                  <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+                    <span class="color-dot" style="background:${pColor};margin-right:0;flex-shrink:0;"></span>
+                    <strong>${d.name}${d.eliminated ? ' (ВЫБЫЛ)' : ''}</strong>
+                    ${isWinner ? `<span class="summary-tag tag-win">👑 Выжил</span>` : ''}
+                    ${hasObelisk ? `<span class="summary-tag tag-ob">🔷 Обелиск</span>` : ''}
+                  </span>
+                  <span style="white-space:nowrap;">
+                    <span style="color:#fca5a5">-${d.damageTaken} HP</span>
+                    (❤ ${d.hpAfter}) •
+                    <span style="color:var(--gold)">+${d.goldEarned}g</span>
+                    ${d.obeliskGold > 0 ? `<span style="color:#38bdf8">(Обел. +${d.obeliskGold}g)</span>` : ''}
+                  </span>
+                </div>
+                <div class="summary-syn-row">${synHtml}</div>
               </div>
-            `,
-              )
+            `;
+              })
               .join('')}
           </div>
           ${
@@ -207,7 +234,7 @@ export class BattleHUD {
             ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ — ${frame.siegeRushSec ?? 0}с</div>`
             : ''
       }
-      ${frame.suddenDeathActive ? `<div class="sd-badge">ВНЕЗАПНАЯ СМЕРТЬ</div>` : ''}
+      ${frame.suddenDeathActive ? `<div class="sd-badge sd-badge-pulse">🔥 ВНЕЗАПНАЯ СМЕРТЬ • +40% урон • +50% скор. • -60% хил</div>` : ''}
     `;
 
     if (!this.meterSuppressed && frame.damageStats && frame.damageStats.length > 0) {
@@ -268,7 +295,7 @@ export class BattleHUD {
     this.barEl.innerHTML = `
       <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
         <strong style="display:flex;align-items:center;gap:6px;"><span class="kbd">1</span> Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
-        <span class="sub">Направить до ${BALANCE.hornMaxHeroes} героев на ${BALANCE.hornDurationSec}с</span>
+        <span class="sub">Атака-марш до ${BALANCE.hornMaxHeroes} героев (+25% скор., ${BALANCE.hornDurationSec}с)</span>
       </button>
       <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
         <strong style="color:${spell.color};display:flex;align-items:center;gap:6px;"><span class="kbd">2</span> ${factionIcon(spell.faction, 15)} ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>

@@ -276,6 +276,7 @@ export interface UnitEntity {
   radius: number;
   critChance: number;
   critMult: number;
+  lifespanTimer?: number;
 }
 
 export interface TowerEntity {
@@ -351,6 +352,7 @@ export interface ProjectileEntity {
   heroBonus: number;
   lifesteal: number;
   fromTower: boolean;
+  fromSummon?: boolean;
 }
 
 export interface ZoneEffect {
@@ -446,6 +448,8 @@ export interface RoundSummary {
   damageStats: HeroDamageStat[];
   playerDeltas: Array<{
     playerId: string;
+    playerIndex: number;
+    color: string;
     name: string;
     hpBefore: number;
     hpAfter: number;
@@ -453,6 +457,7 @@ export interface RoundSummary {
     goldEarned: number;
     obeliskGold: number;
     eliminated: boolean;
+    activeSynergies: ActiveSynergyInfo[];
   }>;
 }
 

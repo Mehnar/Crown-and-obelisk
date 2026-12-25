@@ -20,6 +20,14 @@ import type {
 
 export const BATTLE_DT = 0.05; // 20 Hz
 
+export function getRoundCastleDamageCap(round: number): number {
+  if (round <= 2) return 10;
+  if (round <= 4) return 14;
+  if (round <= 6) return 18;
+  if (round <= 8) return 22;
+  return BALANCE.maxRoundCastleDamage;
+}
+
 export function createBattleState(
   round: number,
   players: PlayerState[],
@@ -143,7 +151,7 @@ export function createBattleState(
   return {
     round,
     elapsedSec: 0,
-    suddenDeathRadius: BALANCE.arenaRadius + 2,
+    suddenDeathRadius: 34,
     suddenDeathActive: false,
     siegeRushTimer: null,
     obeliskFinishingCapture: false,
@@ -539,13 +547,19 @@ export function castBattleHorn(
   const clamped = clampToArena(targetX, targetZ, BALANCE.arenaRadius - 2);
   ctrl.hornUsed = true;
 
-  const candidates = battle.units
+  const heroCandidates = battle.units
     .filter((u) => u.alive && u.playerId === playerId && u.role === 'hero')
     .map((u) => ({ u, d: dist(u.x, u.z, clamped.x, clamped.z) }))
     .sort((a, b) => a.d - b.d)
     .slice(0, BALANCE.hornMaxHeroes);
 
-  for (const { u } of candidates) {
+  const summonCandidates = battle.units
+    .filter((u) => u.alive && u.playerId === playerId && u.role === 'summon')
+    .map((u) => ({ u, d: dist(u.x, u.z, clamped.x, clamped.z) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 6);
+
+  for (const { u } of [...heroCandidates, ...summonCandidates]) {
     u.rallyTarget = { x: clamped.x, z: clamped.z };
     u.rallyTimer = BALANCE.hornDurationSec;
   }
@@ -678,8 +692,19 @@ export function stepBattle(
   const isSiegeRush = soleSurvivorId !== null && !needsObeliskCapture && hasUnshieldedEnemyCastle;
   battle.obeliskFinishingCapture = needsObeliskCapture;
 
+  const sdActive = battle.elapsedSec >= BALANCE.suddenDeathStartSec;
+  const sdStartRadius = 34;
+
   // Reset per-frame aura bonuses & tick status timers
   for (const u of livingUnits) {
+    if (u.lifespanTimer !== undefined) {
+      u.lifespanTimer -= dt;
+      if (u.lifespanTimer <= 0) {
+        handleUnitDeath(battle, u, players, playerMap, rng);
+        continue;
+      }
+    }
+
     u.frameArmorBonus = u.armorBuffTimer > 0 ? u.armorBuffAmount : 0;
     u.frameDmgMult = 1;
     u.frameAtkSpeedMult = 1;
@@ -689,6 +714,18 @@ export function stepBattle(
     u.frameHpMultBonus = 0;
     u.frameAntiHeal = u.antiHealTimer > 0 ? u.antiHealAmount : 0;
     u.frameSlow = u.slowTimer > 0 ? u.slowAmount : 0;
+
+    // Sudden Death overtime combat acceleration across the whole arena
+    if (sdActive) {
+      u.frameDmgMult += 0.4;
+      u.frameAtkSpeedMult += 0.5;
+      u.frameAntiHeal = Math.max(u.frameAntiHeal, 0.6);
+    }
+
+    // Rally Horn sprint bonus
+    if (u.rallyTarget && u.rallyTimer > 0) {
+      u.frameMoveSpeedMult += 0.25;
+    }
 
     // Obelisk Army Blessing (+20% dmg, +20% move speed; +30% siege dmg applied on tower/castle hits)
     if (battle.obelisk.ownerPlayerId === u.playerId) {
@@ -822,8 +859,8 @@ export function stepBattle(
     }
   }
 
-  // Sudden Death shrinking ring
-  if (battle.elapsedSec >= BALANCE.suddenDeathStartSec) {
+  // Sudden Death shrinking ring (true armor-ignoring damage outside ring)
+  if (sdActive) {
     battle.suddenDeathActive = true;
     const progress = Math.min(
       1,
@@ -831,12 +868,16 @@ export function stepBattle(
         Math.max(1, BALANCE.battleDurationSec - BALANCE.suddenDeathStartSec),
     );
     battle.suddenDeathRadius =
-      BALANCE.arenaRadius + 2 - progress * (BALANCE.arenaRadius + 2 - BALANCE.suddenDeathMinRadius);
+      sdStartRadius - progress * (sdStartRadius - BALANCE.suddenDeathMinRadius);
 
     for (const u of livingUnits) {
       if (!u.alive) continue;
       if (Math.hypot(u.x, u.z) > battle.suddenDeathRadius) {
-        applyDamageToUnit(battle, u, BALANCE.suddenDeathDps * dt, null, true, false, players, playerMap, rng);
+        const sdDps = Math.max(BALANCE.suddenDeathDps, u.maxHp * 0.1) * (1 + progress);
+        u.hp -= sdDps * dt;
+        if (u.hp <= 0) {
+          handleUnitDeath(battle, u, players, playerMap, rng);
+        }
       }
     }
   }
@@ -913,22 +954,45 @@ export function stepBattle(
     let isAttacking = false;
 
     const unitSiegeRush = isSiegeRush && u.playerId === soleSurvivorId;
+    const outsideSafeRing =
+      battle.suddenDeathActive && Math.hypot(u.x, u.z) > battle.suddenDeathRadius - 1.0;
 
     if (u.rallyTarget && u.rallyTimer > 0) {
       const distRally = dist(u.x, u.z, u.rallyTarget.x, u.rallyTarget.z);
-      if (distRally > 3.5) {
+      if (distRally <= 4.0) {
+        u.rallyTarget = null;
+        u.rallyTimer = 0;
+      }
+    }
+
+    if (u.rallyTarget && u.rallyTimer > 0) {
+      // Rally Horn Attack-Move: fight enemies encountered along the path instead of walking past blindly!
+      const engageAlongPath =
+        target &&
+        (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius ||
+          (target.kind === 'unit' &&
+            dist(u.x, u.z, target.x, target.z) <= Math.max(u.range + target.extraRadius, 6.5)));
+      if (engageAlongPath && target) {
+        u.targetId = target.id;
+        if (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {
+          shouldMove = false;
+          isAttacking = true;
+          u.facing = Math.atan2(target.x - u.x, target.z - u.z);
+        } else {
+          desiredX = target.x;
+          desiredZ = target.z;
+        }
+      } else {
         desiredX = u.rallyTarget.x;
         desiredZ = u.rallyTarget.z;
-      } else if (target && dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {
-        shouldMove = false;
-        isAttacking = true;
-        u.facing = Math.atan2(target.x - u.x, target.z - u.z);
-      } else if (target) {
-        desiredX = target.x;
-        desiredZ = target.z;
-      } else {
-        shouldMove = false;
       }
+    } else if (
+      outsideSafeRing &&
+      !(target && dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius)
+    ) {
+      // Pull units inward when outside the shrinking Sudden Death ring
+      desiredX = map.obeliskPos.x;
+      desiredZ = map.obeliskPos.z;
     } else if (target) {
       u.targetId = target.id;
       if (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {
@@ -1231,7 +1295,7 @@ export function stepBattle(
     } else if (survivorNeedsCapture) {
       // Wait for center units to finish capturing Obelisk before starting Siege Rush countdown
     } else {
-      if (battle.siegeRushTimer === null) battle.siegeRushTimer = 16.0;
+      if (battle.siegeRushTimer === null) battle.siegeRushTimer = 12.0;
       battle.siegeRushTimer -= dt;
       if (battle.siegeRushTimer <= 0) {
         battle.finished = true;
@@ -1649,6 +1713,7 @@ function performUnitAttack(
       heroBonus: u.heroBonus,
       lifesteal: ls,
       fromTower: false,
+      fromSummon: u.role === 'summon',
     });
     return;
   }
@@ -1683,14 +1748,16 @@ function performUnitAttack(
     }
   } else if (target.kind === 'tower' && target.tower && target.tower.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
-    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + obSiege));
+    const summonMult = u.role === 'summon' ? 0.35 : 1.0;
+    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + obSiege) * summonMult);
     if (target.tower.hp <= 0) {
       target.tower.alive = false;
       battle.vfxQueue.push({ type: 'explosion', x: target.tower.x, z: target.tower.z, radius: 3.5, color: '#f97316' });
     }
   } else if (target.kind === 'castle' && target.castle && target.castle.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
-    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + obSiege) * 0.085);
+    const summonMult = u.role === 'summon' ? 0.35 : 1.0;
+    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + obSiege) * 0.06 * summonMult);
   }
 }
 
@@ -1709,7 +1776,8 @@ function resolveProjectileImpact(
     const t = battle.towers.find((tw) => tw.id === p.targetId);
     if (t && t.alive) {
       const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? 0.3 : 0;
-      t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege));
+      const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
+      t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege) * summonMult);
       if (t.hp <= 0) {
         t.alive = false;
         battle.vfxQueue.push({ type: 'explosion', x: t.x, z: t.z, radius: 3.5, color: '#f97316' });
@@ -1721,7 +1789,10 @@ function resolveProjectileImpact(
   if (p.targetKind === 'castle') {
     const c = battle.castles.find((ca) => ca.id === p.targetId);
     const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? 0.3 : 0;
-    if (c && c.alive) applyDamageToCastle(battle, c, p.damage * (1 + p.siegeBonus + obSiege) * 0.085);
+    const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
+    if (c && c.alive) {
+      applyDamageToCastle(battle, c, p.damage * (1 + p.siegeBonus + obSiege) * 0.06 * summonMult);
+    }
     return;
   }
 
@@ -1799,6 +1870,7 @@ function applyDamageToUnit(
 
   let dmg = rawDamage;
   if (isTowerHit && target.towerDmgTakenMult !== 1) dmg *= target.towerDmgTakenMult;
+  if (isTowerHit && target.role === 'summon') dmg *= 2.5;
   const effectiveArmor = Math.max(0, target.armor + target.frameArmorBonus);
   dmg *= 100 / (100 + effectiveArmor);
   target.hp -= dmg;
@@ -1899,7 +1971,8 @@ function handleUnitDeath(
 
 function applyDamageToCastle(battle: BattleState, castle: CastleEntity, amount: number): number {
   if (!castle.alive || castle.shieldActive || amount <= 0) return 0;
-  const remainingCap = Math.max(0, BALANCE.maxRoundCastleDamage - castle.roundDamageTaken);
+  const roundCap = getRoundCastleDamageCap(battle.round);
+  const remainingCap = Math.max(0, roundCap - castle.roundDamageTaken);
   const actual = Math.min(remainingCap, amount);
   if (actual <= 0) return 0;
 
@@ -1916,7 +1989,7 @@ function applyDamageToCastle(battle: BattleState, castle: CastleEntity, amount: 
     color: '#ef4444',
   });
 
-  if (castle.roundDamageTaken >= BALANCE.maxRoundCastleDamage - 0.001) {
+  if (castle.roundDamageTaken >= roundCap - 0.001) {
     castle.shieldActive = true;
     battle.vfxQueue.push({
       type: 'castle_shield',
@@ -1926,7 +1999,7 @@ function applyDamageToCastle(battle: BattleState, castle: CastleEntity, amount: 
       z: castle.z,
       radius: 5.5,
       color: '#60a5fa',
-      text: 'ЩИТ (лимит -25)',
+      text: `ЩИТ (лимит -${roundCap})`,
     });
   }
 
@@ -1989,6 +2062,19 @@ function spawnSummon(
     atkTimer: 0.25,
     aoeRadius: 0,
     cleaveRatio: 0,
+    siegeBonus: 0,
+    heroBonus: 0,
+    lifesteal: 0,
+    reflect: 0,
+    towerDmgTakenMult: 1,
+    poisonDps: 0,
+    poisonDuration: 0,
+    slowFactor: 0,
+    antiHeal: 0,
+    stunDurationOnHit: 0,
+    knockbackOnHit: 0,
+    fireZoneDps: 0,
+    fireZoneDuration: 0,
     healAmount: 0,
     reviveAllyOnce: false,
     doubleStrikeChance: 0,
@@ -2018,6 +2104,7 @@ function spawnSummon(
     radius: 0.55,
     critChance: 0,
     critMult: 1,
+    lifespanTimer: 16.0,
   };
   if (map) resolveObstaclesAndBounds(unit, map, battle.towers, battle.castles);
   battle.units.push(unit);

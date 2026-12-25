@@ -227,6 +227,8 @@ export interface RoundSummary {
   damageStats: HeroDamageStat[];
   playerDeltas: Array<{
     playerId: string;
+    playerIndex: number;
+    color: string;
     name: string;
     hpBefore: number;
     hpAfter: number;
@@ -234,6 +236,7 @@ export interface RoundSummary {
     goldEarned: number;
     obeliskGold: number;
     eliminated: boolean;
+    activeSynergies: ActiveSynergyInfo[];
   }>;
 }
 
