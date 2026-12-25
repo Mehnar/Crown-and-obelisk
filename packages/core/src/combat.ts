@@ -152,7 +152,7 @@ export function createBattleState(
   return {
     round,
     elapsedSec: 0,
-    suddenDeathRadius: SUDDEN_DEATH_START_RADIUS,
+    suddenDeathRadius: 999,
     suddenDeathActive: false,
     suddenDeathVfxTimer: 0,
     siegeRushTimer: null,
@@ -694,8 +694,8 @@ export function stepBattle(
   const isSiegeRush = soleSurvivorId !== null && !needsObeliskCapture && hasUnshieldedEnemyCastle;
   battle.obeliskFinishingCapture = needsObeliskCapture;
 
-  const sdActive = battle.elapsedSec >= BALANCE.suddenDeathStartSec;
-  const sdStartRadius = SUDDEN_DEATH_START_RADIUS;
+  // Sudden Death zone disabled — battles resolve via anti-stalemate AI & battleDurationSec
+  const sdActive = false;
 
   // Reset per-frame aura bonuses & tick status timers
   for (const u of livingUnits) {
@@ -717,12 +717,8 @@ export function stepBattle(
     u.frameAntiHeal = u.antiHealTimer > 0 ? u.antiHealAmount : 0;
     u.frameSlow = u.slowTimer > 0 ? u.slowAmount : 0;
 
-    // Sudden Death overtime combat acceleration across the whole arena
-    if (sdActive) {
-      u.frameDmgMult += 0.4;
-      u.frameAtkSpeedMult += 0.5;
-      u.frameAntiHeal = Math.max(u.frameAntiHeal, 0.6);
-    }
+    // Sudden Death zone disabled — keep combat stat multipliers untouched
+    void sdActive;
 
     // Rally Horn sprint bonus
     if (u.rallyTarget && u.rallyTimer > 0) {
@@ -861,44 +857,9 @@ export function stepBattle(
     }
   }
 
-  // Sudden Death shrinking ring (true armor-ignoring damage outside ring)
-  if (sdActive) {
-    battle.suddenDeathActive = true;
-    const progress = Math.min(
-      1,
-      (battle.elapsedSec - BALANCE.suddenDeathStartSec) /
-        Math.max(1, BALANCE.battleDurationSec - BALANCE.suddenDeathStartSec),
-    );
-    battle.suddenDeathRadius =
-      sdStartRadius - progress * (sdStartRadius - BALANCE.suddenDeathMinRadius);
-
-    battle.suddenDeathVfxTimer -= dt;
-    const emitSdBurn = battle.suddenDeathVfxTimer <= 0;
-    if (emitSdBurn) battle.suddenDeathVfxTimer = 0.75;
-
-    for (const u of livingUnits) {
-      if (!u.alive) continue;
-      if (Math.hypot(u.x, u.z) > battle.suddenDeathRadius) {
-        const sdDps = Math.max(BALANCE.suddenDeathDps, u.maxHp * 0.1) * (1 + progress);
-        u.hp -= sdDps * dt;
-        if (emitSdBurn) {
-          battle.vfxQueue.push({
-            type: 'damage_num',
-            playerId: u.playerId,
-            playerIndex: u.playerIndex,
-            x: u.x,
-            z: u.z,
-            amount: Math.max(1, Math.round(sdDps * 0.75)),
-            color: '#ff4d4f',
-            isCrit: false,
-          });
-        }
-        if (u.hp <= 0) {
-          handleUnitDeath(battle, u, players, playerMap, rng);
-        }
-      }
-    }
-  }
+  // Sudden Death shrinking ring disabled
+  battle.suddenDeathActive = false;
+  battle.suddenDeathRadius = 999;
 
   // Persistent zones
   for (let i = battle.zones.length - 1; i >= 0; i--) {
@@ -997,8 +958,6 @@ export function stepBattle(
     let isAttacking = false;
 
     const unitSiegeRush = isSiegeRush && u.playerId === soleSurvivorId;
-    const outsideSafeRing =
-      battle.suddenDeathActive && Math.hypot(u.x, u.z) > battle.suddenDeathRadius - 1.0;
 
     if (u.rallyTarget && u.rallyTimer > 0) {
       const distRally = dist(u.x, u.z, u.rallyTarget.x, u.rallyTarget.z);
@@ -1029,13 +988,6 @@ export function stepBattle(
         desiredX = u.rallyTarget.x;
         desiredZ = u.rallyTarget.z;
       }
-    } else if (
-      outsideSafeRing &&
-      !(target && dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius)
-    ) {
-      // Pull units inward when outside the shrinking Sudden Death ring
-      desiredX = map.obeliskPos.x;
-      desiredZ = map.obeliskPos.z;
     } else if (target) {
       u.targetId = target.id;
       if (dist(u.x, u.z, target.x, target.z) <= u.range + target.extraRadius) {

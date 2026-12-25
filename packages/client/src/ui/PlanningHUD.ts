@@ -28,6 +28,7 @@ export interface PlanningCallbacks {
   onToggleMute: () => void;
   onFocusCastle: () => void;
   onEmoteDance?: () => void;
+  onOpenOnboarding?: () => void;
   onLeaveMatch?: () => void;
   isMuted: () => boolean;
 }
@@ -364,7 +365,8 @@ export class PlanningHUD {
           <span>🕺</span><span class="kbd">T</span>
         </button>
         <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
-        <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню">🚪</button>
+        <button id="co-help" class="btn btn-icon-kbd btn-help" title="Обучение (как играть)"><span style="font-weight:900;font-size:13px;">?</span></button>
+        <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню"><span style="font-size:11px;font-weight:800;">Выход</span></button>
       </div>
 
       <div class="top-group players-strip ${snapshot.players.length >= 4 ? 'players-4' : ''}">
@@ -394,6 +396,7 @@ export class PlanningHUD {
     `;
 
     this.topEl.querySelector('#co-mute')?.addEventListener('click', () => this.cb.onToggleMute());
+    this.topEl.querySelector('#co-help')?.addEventListener('click', () => this.cb.onOpenOnboarding?.());
     this.topEl.querySelector('#co-leave')?.addEventListener('click', () => this.cb.onLeaveMatch?.());
     this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance?.());
     this.topEl.querySelector('#co-cam-home')?.addEventListener('click', () => this.cb.onFocusCastle());

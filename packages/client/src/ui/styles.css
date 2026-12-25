@@ -1064,3 +1064,76 @@ html, body {
 }
 .players-strip.players-4 .pill-name { font-size: 12px; }
 .players-strip.players-4 .pill-stats { font-size: 10.5px; }
+
+/* ─── Interactive 5-step Onboarding Modal & Spotlight ─── */
+.btn-help { color: var(--gold) !important; border-color: rgba(245, 197, 66, 0.45) !important; }
+.onb-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  pointer-events: auto;
+}
+.onb-backdrop.onb-offer { background: rgba(6, 10, 18, 0.74); }
+.onb-backdrop.onb-tour { background: rgba(6, 10, 18, 0.52); }
+.onb-backdrop.onb-pos-top { align-items: flex-start; padding-top: 84px; }
+.onb-backdrop.onb-pos-right { justify-content: flex-start; padding-left: min(260px, 24vw); }
+.onb-card {
+  width: min(490px, 100%);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+}
+.onb-offer-card { text-align: center; align-items: center; padding: 26px 26px; }
+.onb-icon-big { font-size: 38px; line-height: 1; }
+.onb-title { font-size: 22px; color: var(--gold); margin: 0; }
+.onb-sub { font-size: 14px; color: var(--text-muted); line-height: 1.45; margin: 0; }
+.onb-offer-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 4px; }
+.onb-head { display: flex; align-items: center; justify-content: space-between; }
+.onb-step-label { font-size: 11px; font-weight: 800; color: var(--gold); text-transform: uppercase; letter-spacing: 0.06em; }
+.onb-title-row { display: flex; align-items: center; gap: 10px; }
+.onb-step-icon { font-size: 24px; line-height: 1; }
+.onb-step-title { font-size: 18px; color: #f8fafc; margin: 0; }
+.onb-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: #e2e8f0;
+}
+.onb-list code {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: #fde68a;
+  font-size: 12px;
+}
+.onb-step-dots { display: flex; justify-content: center; gap: 6px; margin-top: 2px; }
+.onb-dot {
+  width: 24px;
+  height: 5px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  background: rgba(148, 163, 184, 0.28);
+}
+.onb-dot.done { background: rgba(251, 191, 36, 0.55); }
+.onb-dot.active { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.7); }
+.onb-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.onb-highlight {
+  z-index: 95 !important;
+  outline: 2px solid #fbbf24 !important;
+  box-shadow: 0 0 0 2px #fbbf24, 0 0 26px rgba(251, 191, 36, 0.58) !important;
+  border-radius: 10px;
+}
