@@ -15,6 +15,7 @@ export interface SpriteRig {
   isSummon: boolean;
   isFloating: boolean;
   facingLeft: boolean;
+  nativeFlipSign: 1 | -1;
   classId: ClassId;
   faction: FactionId;
   heroDefId: string;
@@ -32,6 +33,24 @@ export interface BuildSpriteOptions {
   tier2Branch?: BranchKey | null;
   tier3Branch?: BranchKey | null;
 }
+
+// Audited visually from the 20 raw HD-2D sprite PNGs:
+// these sprites naturally face LEFT and must be mirrored horizontally to face RIGHT.
+const SPRITE_NATIVE_FACING_LEFT: ReadonlySet<string> = new Set([
+  'light_cleric',
+  'light_griffin',
+  'light_catapult',
+  'light_archangel',
+  'dark_orc',
+  'dark_imp_master',
+  'dark_rider',
+  'dark_dragon',
+  'undead_crossbow',
+  'undead_vampire',
+  'undead_lich',
+  'undead_dragon',
+  'summon_skeleton',
+]);
 
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map<string, THREE.Texture>();
@@ -116,6 +135,9 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   root.add(billboard);
 
   const flipGroup = new THREE.Group();
+  const nativeFlipSign: 1 | -1 = SPRITE_NATIVE_FACING_LEFT.has(spriteId) ? -1 : 1;
+  // Default visual orientation faces RIGHT until UnitMesh updates facing relative to camera
+  flipGroup.scale.x = nativeFlipSign;
   billboard.add(flipGroup);
 
   const tex = getSpriteTexture(spriteId);
@@ -167,6 +189,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
     isSummon,
     isFloating,
     facingLeft: false,
+    nativeFlipSign,
     classId,
     faction,
     heroDefId,

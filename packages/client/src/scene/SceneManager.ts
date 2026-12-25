@@ -131,6 +131,19 @@ export class SceneManager {
     if (!mode) this.effects.setReticle(false);
   }
 
+  public triggerEmoteDance(playerIndex: number, danceIndex: number, phrase: string): void {
+    this.units.triggerDanceForPlayer(playerIndex, danceIndex, 3.8);
+    if (!this.lastSnapshot) return;
+    const corner = this.lastSnapshot.map.corners[playerIndex];
+    if (!corner) return;
+    const pos = corner.slots[1] ?? corner.castlePos;
+    this.floatingText.spawn(`🕺 ${phrase}`, pos.x, 4.4, pos.z, {
+      color: '#fde047',
+      size: 'lg',
+      duration: 2.2,
+    });
+  }
+
   public applySnapshot(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
     const prevPhase = this.currentPhase;
     this.lastSnapshot = snapshot;
@@ -169,6 +182,7 @@ export class SceneManager {
             size: 'lg',
             duration: 1.5,
           });
+          this.units.triggerDanceForHero(merged.uid, Math.floor(Math.random() * 8), 3.6);
         }
       }
     } else if (snapshot.phase === 'ROUND_SUMMARY' || snapshot.phase === 'GAME_OVER') {
@@ -176,6 +190,9 @@ export class SceneManager {
       if (prevPhase !== snapshot.phase) {
         this.effects.clearAll();
         this.setTargetingMode(null);
+        const winnerId = snapshot.lastSummary?.survivorPlayerId ?? snapshot.winnerId ?? null;
+        const winnerIdx = winnerId ? (this.playerIndexById.get(winnerId) ?? null) : null;
+        this.units.triggerVictoryDance(winnerIdx);
       }
     } else {
       this.mapMesh.setSlotsVisible(false, null);

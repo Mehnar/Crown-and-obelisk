@@ -60,27 +60,23 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     ctx.fill();
   }
 
-  // Subtle etched honeycomb hex grid across the battlefield
-  ctx.strokeStyle = 'rgba(255, 244, 200, 0.09)';
-  ctx.lineWidth = 1.5;
-  const hr = 36;
-  const dx = hr * 1.5;
-  const dy = hr * Math.sqrt(3);
-  for (let gx = 0; gx < S + hr; gx += dx) {
-    const col = Math.round(gx / dx);
-    for (let gy = 0; gy < S + hr; gy += dy) {
-      const cy = gy + (col % 2 === 0 ? 0 : dy / 2);
-      ctx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        const ang = (Math.PI / 3) * k;
-        const hx = gx + Math.cos(ang) * hr;
-        const hy = cy + Math.sin(ang) * hr;
-        if (k === 0) ctx.moveTo(hx, hy);
-        else ctx.lineTo(hx, hy);
-      }
-      ctx.closePath();
-      ctx.stroke();
+  // Etched warm-ivory hex grid drawn 1-to-1 from map.hexTiles (exact pointy-top alignment!)
+  ctx.strokeStyle = 'rgba(255, 244, 200, 0.16)';
+  ctx.lineWidth = 1.6;
+  const pxHexR = (map.hexRadius / (R * 2)) * S;
+  for (const tile of map.hexTiles) {
+    const cx = toU(tile.x);
+    const cy = toV(tile.z);
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const ang = Math.PI / 6 + (Math.PI / 3) * k;
+      const hx = cx + Math.cos(ang) * pxHexR;
+      const hy = cy + Math.sin(ang) * pxHexR;
+      if (k === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
     }
+    ctx.closePath();
+    ctx.stroke();
   }
 
   // Cobblestone roads radiating cleanly to each castle corner
@@ -459,23 +455,27 @@ export class MapMesh {
     const corner = map.corners[selfPlayerIndex];
     if (!corner) return;
 
+    const fillR = map.hexRadius * 0.89;
+    const innerRingR = map.hexRadius * 0.81;
+    const outerRingR = map.hexRadius * 0.92;
+
     for (const slot of corner.slots) {
       const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.88, 6),
+        new THREE.CircleGeometry(fillR, 6),
         new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, side: THREE.DoubleSide }),
       );
       disc.rotation.x = -Math.PI / 2;
-      disc.rotation.z = corner.angle;
+      disc.rotation.z = Math.PI / 6;
       disc.position.set(slot.x, 0.09, slot.z);
       disc.userData = { isSlot: true, slotIndex: slot.slotIndex };
       this.slotsGroup.add(disc);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.7, 1.94, 6),
+        new THREE.RingGeometry(innerRingR, outerRingR, 6),
         new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.rotation.z = corner.angle;
+      ring.rotation.z = Math.PI / 6;
       ring.position.set(slot.x, 0.11, slot.z);
       this.slotsGroup.add(ring);
 

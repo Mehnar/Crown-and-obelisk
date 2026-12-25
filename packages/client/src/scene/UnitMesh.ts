@@ -12,8 +12,10 @@ interface UnitVisual {
   hpBar: HpBarSprite;
   collider: THREE.Mesh | null;
   auraRing: THREE.Mesh | null;
+  playerIndex: number;
   targetPos: THREE.Vector3;
   attackFacing: number;
+  pendingAttackFlip: boolean;
   star: 1 | 2 | 3;
   lastHp: number;
   lastMaxHp: number;
@@ -25,9 +27,21 @@ interface UnitVisual {
   attackDur: number;
   hitFlashTimer: number;
   flipCooldown: number;
+  danceTimer: number;
+  dancePhase: number;
   animSeed: number;
   stunned: boolean;
   moveAmount: number;
+}
+
+interface PlanningRigMeta {
+  rig: SpriteRig;
+  playerIndex: number;
+  heroUid: string;
+  dirX: number;
+  dirZ: number;
+  danceTimer: number;
+  dancePhase: number;
 }
 
 interface DyingUnit {
@@ -58,7 +72,7 @@ const SHARED_GEOS: ReadonlySet<THREE.BufferGeometry> = new Set([
 export class UnitManager {
   public readonly group = new THREE.Group();
   private planningGroup = new THREE.Group();
-  private planningRigs: SpriteRig[] = [];
+  private planningRigs: PlanningRigMeta[] = [];
   private planningHeroGroups = new Map<string, THREE.Group>();
   private battleUnits = new Map<string, UnitVisual>();
   private dyingUnits: DyingUnit[] = [];
@@ -83,6 +97,37 @@ export class UnitManager {
     if (phase === 'PLANNING') return this.pickablePlanningAll;
     if (phase === 'BATTLE') return this.pickableBattleAll;
     return [];
+  }
+
+  public triggerDanceForPlayer(playerIndex: number, danceIndex: number, durationSec = 3.8): void {
+    const phase = danceIndex * 0.9;
+    for (const meta of this.planningRigs) {
+      if (meta.playerIndex !== playerIndex) continue;
+      meta.danceTimer = durationSec;
+      meta.dancePhase = phase;
+    }
+    for (const vis of this.battleUnits.values()) {
+      if (vis.playerIndex !== playerIndex) continue;
+      vis.danceTimer = durationSec;
+      vis.dancePhase = phase;
+    }
+  }
+
+  public triggerDanceForHero(heroUid: string, danceIndex: number, durationSec = 3.6): void {
+    for (const meta of this.planningRigs) {
+      if (meta.heroUid !== heroUid) continue;
+      meta.danceTimer = durationSec;
+      meta.dancePhase = danceIndex * 0.9;
+    }
+  }
+
+  public triggerVictoryDance(winnerPlayerIndex: number | null): void {
+    for (const vis of this.battleUnits.values()) {
+      if (winnerPlayerIndex === null || vis.playerIndex === winnerPlayerIndex) {
+        vis.danceTimer = 8.0;
+        vis.dancePhase = Math.random() * 6.28;
+      }
+    }
   }
 
   public setDraggedHeroPosition(heroUid: string | null, x: number, z: number): void {
@@ -150,7 +195,16 @@ export class UnitManager {
           tier3Branch: h.tier3Branch,
         });
         hg.add(rig.root);
-        this.planningRigs.push(rig);
+        const plen = Math.hypot(slot.x, slot.z) || 1;
+        this.planningRigs.push({
+          rig,
+          playerIndex: snapshot.self.playerIndex,
+          heroUid: h.uid,
+          dirX: -slot.x / plen,
+          dirZ: -slot.z / plen,
+          danceTimer: 0,
+          dancePhase: 0,
+        });
 
         const hpBar = new HpBarSprite(false);
         const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
@@ -237,7 +291,16 @@ export class UnitManager {
           isGhost: true,
         });
         ghost.add(rig.root);
-        this.planningRigs.push(rig);
+        const glen = Math.hypot(slot.x, slot.z) || 1;
+        this.planningRigs.push({
+          rig,
+          playerIndex: enemy.playerIndex,
+          heroUid: gh.uid,
+          dirX: -slot.x / glen,
+          dirZ: -slot.z / glen,
+          danceTimer: 0,
+          dancePhase: 0,
+        });
 
         const hpBar = new HpBarSprite(false);
         const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[gh.star]);
@@ -340,8 +403,10 @@ export class UnitManager {
           hpBar,
           collider,
           auraRing,
+          playerIndex: u.playerIndex,
           targetPos: new THREE.Vector3(u.x, 0, u.z),
           attackFacing: u.facing,
+          pendingAttackFlip: false,
           star: u.star,
           lastHp: u.hp,
           lastMaxHp: u.maxHp,
@@ -353,6 +418,8 @@ export class UnitManager {
           attackDur: 0.26,
           hitFlashTimer: 0,
           flipCooldown: 0,
+          danceTimer: 0,
+          dancePhase: 0,
           animSeed: (u.x * 1.3 + u.z * 0.7) % 6.28,
           stunned: u.stunned,
           moveAmount: 0,
@@ -392,6 +459,8 @@ export class UnitManager {
       if (u.attackSeq > vis.lastAttackSeq) {
         vis.lastAttackSeq = u.attackSeq;
         vis.attackTimer = vis.attackDur;
+        vis.attackFacing = u.facing;
+        vis.pendingAttackFlip = true;
         if (vis.rig.classId === 'tank' || vis.rig.classId === 'assassin') {
           this.spawnSlashArc(vis.rig.root.position.x, vis.rig.root.position.z, u.facing, vis.rig.faction);
         }
@@ -443,18 +512,33 @@ export class UnitManager {
   }
 
   public interpolate(dt: number, timeSec: number, _cameraQuat: THREE.Quaternion, cameraYaw: number): void {
-    if (this.planningGroup.visible) {
-      for (let i = 0; i < this.planningRigs.length; i++) {
-        const rig = this.planningRigs[i];
-        rig.billboard.rotation.y = cameraYaw;
-        const breath = Math.sin(timeSec * 2.2 + i * 0.8);
-        rig.spriteMesh.position.y = rig.baseHeight * 0.48 + (rig.isFloating ? 0.22 + breath * 0.11 : 0);
-        rig.spriteMesh.scale.set(rig.baseHeight, rig.baseHeight * (1 + breath * 0.012), 1);
-      }
-    }
-
     const camRightX = Math.cos(cameraYaw);
     const camRightZ = -Math.sin(cameraYaw);
+
+    if (this.planningGroup.visible) {
+      for (let i = 0; i < this.planningRigs.length; i++) {
+        const meta = this.planningRigs[i];
+        const rig = meta.rig;
+        rig.billboard.rotation.y = cameraYaw;
+        const breath = Math.sin(timeSec * 2.2 + i * 0.8);
+
+        if (meta.danceTimer > 0) {
+          meta.danceTimer = Math.max(0, meta.danceTimer - dt);
+          const hop = Math.abs(Math.sin(timeSec * 12 + meta.dancePhase)) * 0.55;
+          const wiggle = Math.sin(timeSec * 12 + meta.dancePhase) * 0.16;
+          const flipSign = Math.sin(timeSec * 6 + meta.dancePhase) >= 0 ? 1 : -1;
+          rig.flipGroup.scale.x = flipSign * rig.nativeFlipSign;
+          rig.spriteMesh.position.y = rig.baseHeight * 0.48 + hop;
+          rig.spriteMesh.rotation.z = wiggle;
+          rig.spriteMesh.scale.set(rig.baseHeight * (1 + hop * 0.1), rig.baseHeight * (1 - hop * 0.06), 1);
+        } else {
+          applyRawSpriteFacing(rig, meta.dirX, meta.dirZ, camRightX, camRightZ, 0.08);
+          rig.spriteMesh.rotation.z = 0;
+          rig.spriteMesh.position.y = rig.baseHeight * 0.48 + (rig.isFloating ? 0.22 + breath * 0.11 : 0);
+          rig.spriteMesh.scale.set(rig.baseHeight, rig.baseHeight * (1 + breath * 0.012), 1);
+        }
+      }
+    }
 
     for (const vis of this.battleUnits.values()) {
       const rig = vis.rig;
@@ -467,26 +551,34 @@ export class UnitManager {
       const movingTarget = dist > 0.06 ? 1 : 0;
       vis.moveAmount += (movingTarget - vis.moveAmount) * Math.min(1, dt * 10);
 
-      // Snappy horizontal flip WITH hysteresis (never squishes through scale.x = 0!)
+      // Update facing: ALWAYS face the exact attack target immediately during/on attacks
+      // and when standing still in combat; smooth with short cooldown while walking.
       vis.flipCooldown = Math.max(0, vis.flipCooldown - dt);
-      if (vis.flipCooldown <= 0 && dist > 0.08) {
+      const isAttackingOrIdle = vis.pendingAttackFlip || vis.attackTimer > 0 || dist <= 0.08;
+      if (vis.danceTimer > 0) {
+        vis.danceTimer = Math.max(0, vis.danceTimer - dt);
+        if (vis.attackTimer > 0 || vis.moveAmount > 0.35) vis.danceTimer = 0;
+      }
+
+      if (vis.danceTimer > 0) {
+        const flipSign = Math.sin(timeSec * 6.5 + vis.dancePhase) >= 0 ? 1 : -1;
+        rig.flipGroup.scale.x = flipSign * rig.nativeFlipSign;
+      } else if (isAttackingOrIdle) {
+        const atkX = Math.sin(vis.attackFacing);
+        const atkZ = Math.cos(vis.attackFacing);
+        applySpriteFacing(vis, atkX, atkZ, camRightX, camRightZ, vis.pendingAttackFlip, 0.1);
+        vis.pendingAttackFlip = false;
+      } else if (vis.flipCooldown <= 0 && dist > 0.08) {
         const dirLen = Math.hypot(dx, dz) || 1;
-        const dotRight = (dx / dirLen) * camRightX + (dz / dirLen) * camRightZ;
-        if (Math.abs(dotRight) > 0.35) {
-          const wantLeft = dotRight < 0;
-          if (wantLeft !== rig.facingLeft) {
-            rig.facingLeft = wantLeft;
-            rig.flipGroup.scale.x = wantLeft ? -1 : 1;
-            vis.flipCooldown = 0.16;
-          }
-        }
+        applySpriteFacing(vis, dx / dirLen, dz / dirLen, camRightX, camRightZ, false, 0.22);
       }
 
       // Grounded weighty stride (no pogo bouncing!) + smooth hover for flyers
       const breath = Math.sin(timeSec * 2.5 + vis.animSeed);
+      const danceHop = vis.danceTimer > 0 ? Math.abs(Math.sin(timeSec * 12 + vis.dancePhase)) * 0.55 : 0;
       const strideBob = rig.isFloating
-        ? 0.24 + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.11
-        : Math.abs(Math.sin(timeSec * 7.4 + vis.animSeed)) * 0.075 * vis.moveAmount;
+        ? 0.24 + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.11 + danceHop
+        : Math.abs(Math.sin(timeSec * 7.4 + vis.animSeed)) * 0.075 * vis.moveAmount + danceHop;
 
       // Crisp directional lunge along target vector (zero goofy sideways tilt!)
       let lungeOffsetX = 0;
@@ -502,7 +594,12 @@ export class UnitManager {
 
       rig.billboard.position.set(lungeOffsetX, 0, lungeOffsetZ);
       rig.spriteMesh.position.y = rig.baseHeight * 0.48 + strideBob;
-      rig.spriteMesh.rotation.z = rig.isFloating ? 0 : Math.sin(timeSec * 7.4 + vis.animSeed) * 0.03 * vis.moveAmount;
+      rig.spriteMesh.rotation.z =
+        vis.danceTimer > 0
+          ? Math.sin(timeSec * 12 + vis.dancePhase) * 0.16
+          : rig.isFloating
+            ? 0
+            : Math.sin(timeSec * 7.4 + vis.animSeed) * 0.03 * vis.moveAmount;
       rig.spriteMesh.scale.set(
         rig.baseHeight * scalePunch,
         rig.baseHeight * scalePunch * (1 + breath * 0.012),
@@ -573,5 +670,39 @@ export class UnitManager {
     }
     this.slashArcs = [];
     this.planningGroup.visible = true;
+  }
+}
+
+function applyRawSpriteFacing(
+  rig: SpriteRig,
+  dirX: number,
+  dirZ: number,
+  camRightX: number,
+  camRightZ: number,
+  deadzone: number,
+): void {
+  const dotRight = dirX * camRightX + dirZ * camRightZ;
+  if (Math.abs(dotRight) <= deadzone) return;
+  const wantLeft = dotRight < 0;
+  rig.facingLeft = wantLeft;
+  rig.flipGroup.scale.x = (wantLeft ? -1 : 1) * rig.nativeFlipSign;
+}
+
+function applySpriteFacing(
+  vis: UnitVisual,
+  dirX: number,
+  dirZ: number,
+  camRightX: number,
+  camRightZ: number,
+  forceImmediate: boolean,
+  deadzone: number,
+): void {
+  const dotRight = dirX * camRightX + dirZ * camRightZ;
+  if (Math.abs(dotRight) <= deadzone) return;
+  const wantLeft = dotRight < 0;
+  if (wantLeft !== vis.rig.facingLeft && (forceImmediate || vis.flipCooldown <= 0)) {
+    vis.rig.facingLeft = wantLeft;
+    vis.rig.flipGroup.scale.x = (wantLeft ? -1 : 1) * vis.rig.nativeFlipSign;
+    vis.flipCooldown = forceImmediate ? 0.08 : 0.14;
   }
 }
