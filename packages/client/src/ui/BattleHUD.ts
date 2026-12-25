@@ -22,6 +22,7 @@ export class BattleHUD {
   private lastControlsKey = '';
   private lastHudRefreshMs = 0;
   private meterSuppressed = false;
+  private suddenDeathAnnounced = false;
 
   constructor(cb: BattleHudCallbacks, portraits: Record<string, string>) {
     this.cb = cb;
@@ -98,6 +99,7 @@ export class BattleHUD {
       this.activeMode = null;
       this.lastControlsKey = '';
       this.lastHudRefreshMs = 0;
+      this.suddenDeathAnnounced = false;
     }
 
     if (snapshot.phase === 'ROUND_SUMMARY' && snapshot.lastSummary) {
@@ -194,6 +196,11 @@ export class BattleHUD {
     const ctrl = frame.controls[snapshot.self.id] ?? null;
     this.renderControls(snapshot, ctrl);
 
+    if (frame.suddenDeathActive && !this.suddenDeathAnnounced) {
+      this.suddenDeathAnnounced = true;
+      this.pushLog('🔥 Внезапная смерть! Вне красного круга герои сгорают; всем: +40% урон, +50% скор., -60% хил');
+    }
+
     // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms)
     const now = performance.now();
     if (now - this.lastHudRefreshMs < 250) return;
@@ -234,7 +241,14 @@ export class BattleHUD {
             ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ — ${frame.siegeRushSec ?? 0}с</div>`
             : ''
       }
-      ${frame.suddenDeathActive ? `<div class="sd-badge sd-badge-pulse">🔥 ВНЕЗАПНАЯ СМЕРТЬ • +40% урон • +50% скор. • -60% хил</div>` : ''}
+      ${
+        frame.suddenDeathActive
+          ? `<div class="sd-badge sd-badge-pulse">
+              <div>🔥 ВНЕЗАПНАЯ СМЕРТЬ — круг сужается!</div>
+              <div class="sd-sub">Вне красного круга герои сгорают • +40% урон • +50% скор. • -60% хил</div>
+            </div>`
+          : ''
+      }
     `;
 
     if (!this.meterSuppressed && frame.damageStats && frame.damageStats.length > 0) {

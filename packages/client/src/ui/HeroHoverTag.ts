@@ -1,0 +1,113 @@
+import { CLASS_NAMES, FACTION_NAMES, HERO_MAP, ROUTE_NAMES, TIER_COLORS } from '@crown/data';
+import type { ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
+import { classIcon, factionIcon, mergeStars } from './icons.js';
+
+/**
+ * Lightweight pointer-events-none nameplate displayed right above a hovered hero
+ * on the 3D/2D arena so players can identify any unit model at a glance.
+ */
+export class HeroHoverTag {
+  private el: HTMLElement;
+  private portraits: Record<string, string>;
+  private lastKey = '';
+
+  constructor(portraits: Record<string, string>) {
+    this.portraits = portraits;
+    this.el = document.createElement('div');
+    this.el.className = 'hero-hover-tag';
+    this.el.style.display = 'none';
+  }
+
+  public getElement(): HTMLElement {
+    return this.el;
+  }
+
+  public show(info: InspectedUnitInfo, snapshot: ClientSnapshot, screenX: number, screenY: number): void {
+    const def = HERO_MAP[info.defId];
+    if (!def) {
+      this.hide();
+      return;
+    }
+
+    const tierColor = TIER_COLORS[def.tier];
+    const owner = snapshot.players.find((p) => p.id === info.playerId);
+    const inBattle = snapshot.phase === 'BATTLE';
+    const hpText =
+      inBattle && info.hp !== undefined && info.maxHp !== undefined
+        ? `${info.hp}/${info.maxHp}`
+        : `${info.maxHp ?? def.stats.hp}`;
+    const key = `${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpText}|${info.route ?? ''}|${info.isEnemy ? 1 : 0}`;
+
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      const pSrc = this.portraits[def.id];
+      const portraitHtml = pSrc
+        ? `<img class="hero-hover-portrait" src="${pSrc}" alt="" draggable="false" />`
+        : `<span class="hero-hover-portrait-fb">${factionIcon(def.faction, 22)}</span>`;
+
+      const ownerLine = info.isEnemy
+        ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#ef4444'};margin-right:0;"></span>Враг • ${owner?.name ?? ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
+        : `<span class="hero-hover-owner is-own">Ваш герой</span>`;
+
+      const routeIcon =
+        info.route === 'center'
+          ? '🔷'
+          : info.route === 'left'
+            ? '←'
+            : info.route === 'right'
+              ? '→'
+              : info.route === 'guard'
+                ? '🛡'
+                : '';
+
+      const hint =
+        !info.isEnemy && snapshot.phase === 'PLANNING'
+          ? 'Перетащи / ЛКМ — подробнее'
+          : 'ЛКМ — подробнее';
+
+      this.el.innerHTML = `
+        <div class="hero-hover-head">
+          <div class="hero-hover-pwrap" style="border-color:${tierColor}">${portraitHtml}</div>
+          <div style="min-width:0;">
+            <div class="hero-hover-name" style="color:${tierColor}">${def.name} ${mergeStars(info.star)}</div>
+            ${ownerLine}
+          </div>
+        </div>
+        <div class="hero-hover-meta">
+          <span class="tag-pill">${factionIcon(def.faction, 12)} ${FACTION_NAMES[def.faction]}</span>
+          ${def.classes.map((cid) => `<span class="tag-pill">${classIcon(cid, 12)} ${CLASS_NAMES[cid]}</span>`).join('')}
+        </div>
+        <div class="hero-hover-stats">
+          <span>❤ <strong>${hpText}</strong></span>
+          <span>⚔ <strong>${def.stats.damage}</strong></span>
+          <span>🛡 <strong>${def.stats.armor}</strong></span>
+          ${info.route ? `<span class="hero-hover-route">${routeIcon} ${ROUTE_NAMES[info.route]}</span>` : ''}
+        </div>
+        <div class="hero-hover-foot">${hint}</div>
+      `;
+    }
+
+    this.el.style.display = 'flex';
+    const rect = this.el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 10;
+
+    let left = screenX - rect.width / 2;
+    let top = screenY - rect.height - 14;
+    if (top < pad) {
+      top = screenY + 26;
+    }
+    left = Math.max(pad, Math.min(vw - rect.width - pad, left));
+    top = Math.max(pad, Math.min(vh - rect.height - pad, top));
+
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.top = `${Math.round(top)}px`;
+  }
+
+  public hide(): void {
+    if (this.el.style.display !== 'none') {
+      this.el.style.display = 'none';
+    }
+  }
+}
