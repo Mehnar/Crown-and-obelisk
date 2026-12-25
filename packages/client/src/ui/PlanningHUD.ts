@@ -234,6 +234,9 @@ export class PlanningHUD {
   private lastSnapshot: ClientSnapshot | null = null;
   private benchDrag: { heroUid: string; startX: number; startY: number; started: boolean; lastSlot: number | null } | null = null;
   private suppressBenchClickUntil = 0;
+  private fieldFullWarningUntil = 0;
+  private fieldFullWarningTimer: number | null = null;
+  private lastSelectedHeroUid: string | null = null;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -369,7 +372,31 @@ export class PlanningHUD {
     this.bottomEl.style.display = 'none';
     this.dragGhostEl.style.display = 'none';
     this.benchDrag = null;
+    if (this.fieldFullWarningTimer !== null) {
+      window.clearTimeout(this.fieldFullWarningTimer);
+      this.fieldFullWarningTimer = null;
+    }
+    this.fieldFullWarningUntil = 0;
     this.invalidate();
+  }
+
+  public triggerFieldFullWarning(): void {
+    this.fieldFullWarningUntil = performance.now() + 4500;
+    if (this.fieldFullWarningTimer !== null) {
+      window.clearTimeout(this.fieldFullWarningTimer);
+    }
+    this.bottomKey = '';
+    if (this.lastSnapshot && this.lastSnapshot.phase === 'PLANNING') {
+      this.renderBottomDock(this.lastSnapshot, this.lastSelectedHeroUid);
+    }
+    this.fieldFullWarningTimer = window.setTimeout(() => {
+      this.fieldFullWarningTimer = null;
+      this.fieldFullWarningUntil = 0;
+      this.bottomKey = '';
+      if (this.lastSnapshot && this.lastSnapshot.phase === 'PLANNING') {
+        this.renderBottomDock(this.lastSnapshot, this.lastSelectedHeroUid);
+      }
+    }, 4600);
   }
 
   private portraitHtml(defId: string, faction: FactionId, clsName = 'hero-portrait', fallbackSize = 30): string {
@@ -387,6 +414,7 @@ export class PlanningHUD {
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
     this.lastSnapshot = snapshot;
+    this.lastSelectedHeroUid = selectedHeroUid;
     this.renderTopBar(snapshot);
     this.renderLeftRail(snapshot);
 
@@ -1127,9 +1155,10 @@ export class PlanningHUD {
       .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.benchIndex ?? ''}:${h.slotIndex ?? ''}:${h.artifactId ? 1 : 0}:${needsEvolutionChoice(h) ? 1 : 0}`)
       .join(',');
 
+    const showFullWarning = performance.now() < this.fieldFullWarningUntil;
     const newKey =
       `${p.gold}|${p.freeRerollsLeft}|${p.freeRepositionsLeft}|${p.townHallLevel}|${p.fortificationsLevel}|${p.guildLevel}|` +
-      `${p.doctrines.join(',')}|${p.shop.join(',')}|${ownedSig}|${selectedHeroUid ?? ''}|` +
+      `${p.doctrines.join(',')}|${p.shop.join(',')}|${ownedSig}|${selectedHeroUid ?? ''}|${showFullWarning ? 1 : 0}|` +
       `${Object.values(p.synergies.factionCounts).join(',')}|${Object.values(p.synergies.classCounts).join(',')}`;
     if (newKey === this.bottomKey) return;
     this.bottomKey = newKey;
@@ -1144,6 +1173,8 @@ export class PlanningHUD {
     const benchCount = p.heroes.filter((h) => h.benchIndex !== null).length;
     const isFieldFull = fieldCount >= hardCap;
     const canUpgradeTh = thCost !== undefined && p.gold >= thCost;
+    const selHero = selectedHeroUid ? p.heroes.find((h) => h.uid === selectedHeroUid) ?? null : null;
+    const selDef = selHero ? HERO_MAP[selHero.defId] ?? null : null;
 
     const countByDefAndStar = new Map<string, { s1: number; s2: number }>();
     const fieldDefSet = new Set(p.heroes.filter((h) => h.slotIndex !== null).map((h) => h.defId));
@@ -1158,25 +1189,45 @@ export class PlanningHUD {
       p.freeRerollsLeft > 0 ? `Обновить (БЕСПЛ. ×${p.freeRerollsLeft})` : `Обновить (${BALANCE.rerollCost}g)`;
     const rerollDisabled = p.freeRerollsLeft <= 0 && p.gold < BALANCE.rerollCost;
 
-    const fieldCapBarHtml = isFieldFull
-      ? `<div class="panel field-cap-bar is-full">
-          <span>🔒 <strong>ПОЛЕ ЗАПОЛНЕНО: ${fieldCount}/${hardCap}</strong></span>
-          <span class="cap-sub">Ставить больше некуда${benchCount > 0 ? ' • перетащите на героя для замены' : ''}</span>
+    let fieldCapBarHtml: string;
+    if (showFullWarning) {
+      fieldCapBarHtml = `<div class="panel field-cap-bar is-full-alert">
+          <span>🔒 <strong>Больше героев поставить нельзя (${fieldCount}/${hardCap})!</strong></span>
+          <span class="cap-sub">${benchCount > 0 ? 'Перетащите на героя для замены или улучшите Ратушу' : 'Улучшите Ратушу для нового слота'}</span>
           ${
             thCost !== undefined
               ? `<button id="co-cap-up-th" class="btn btn-sm ${canUpgradeTh ? 'btn-gold' : ''}" ${canUpgradeTh ? '' : 'disabled'}>⬆ Ратуша [F] (${thCost}g → +1)</button>`
               : `<span class="cap-max">МАКС</span>`
           }
-        </div>`
-      : `<div class="panel field-cap-bar has-room">
+        </div>`;
+    } else if (selHero && selDef) {
+      const selHint =
+        selHero.slotIndex === null
+          ? isFieldFull
+            ? 'Кликните на героя поля для замены'
+            : 'Кликните на свободный гекс поля'
+          : 'Кликните на гекс или задайте маршрут WASD';
+      fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
+          <span>✦ Выбран: <strong>${selDef.name}</strong> ${mergeStars(selHero.star)}</span>
+          <span class="cap-sub">• ${selHint} (Esc — снять)</span>
+          <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
+        </div>`;
+    } else if (isFieldFull) {
+      fieldCapBarHtml = `<div class="panel field-cap-bar at-cap">
+          <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
+          <span class="cap-sub">• Улучшите Ратушу [F] для нового слота</span>
+        </div>`;
+    } else {
+      fieldCapBarHtml = `<div class="panel field-cap-bar has-room">
           <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
           <span class="cap-sub">• Можно поставить ещё ${hardCap - fieldCount}${maxUnits < hardCap ? ` (Элита ≤${maxUnits})` : ''}</span>
         </div>`;
+    }
 
     this.bottomEl.innerHTML = `
       <div class="panel dock-panel castle-upgrades">
         <div class="side-title">Замок • Поле: ${fieldCount}/${hardCap}</div>
-        <button id="co-up-th" data-castle-pop="th" class="btn upgrade-btn ${isFieldFull && canUpgradeTh ? 'th-upgrade-pulse' : ''}" ${thCost === undefined || p.gold < thCost ? 'disabled' : ''}>
+        <button id="co-up-th" data-castle-pop="th" class="btn upgrade-btn ${showFullWarning && canUpgradeTh ? 'th-upgrade-pulse' : ''}" ${thCost === undefined || p.gold < thCost ? 'disabled' : ''}>
           <span class="btn-kbd-left"><span class="kbd">F</span><span>Ратуша Lv${p.townHallLevel}${isFieldFull && thCost !== undefined ? ' (+1)' : ''}</span></span>
           <span style="color:var(--gold)">${thCost !== undefined ? `${thCost}g` : 'MAX'}</span>
         </button>
@@ -1207,8 +1258,9 @@ export class PlanningHUD {
                 const evo = needsEvolutionChoice(h);
                 return `
                   <button class="bench-cell occupied ${h.uid === selectedHeroUid ? 'selected' : ''} ${evo ? 'has-evo' : ''}"
-                    style="border-color:${h.uid === selectedHeroUid ? '#fff' : tierColor}"
+                    style="border-color:${h.uid === selectedHeroUid ? '#fde047' : tierColor}"
                     data-bench-uid="${h.uid}">
+                    ${h.uid === selectedHeroUid ? `<span class="bench-sel-badge">ВЫБРАН</span>` : ''}
                     ${def ? this.portraitHtml(def.id, def.faction, 'bench-portrait', 20) : ''}
                     <div class="bench-stars">${mergeStars(h.star)}</div>
                     ${h.artifactId ? `<span class="bench-item-dot"></span>` : ''}

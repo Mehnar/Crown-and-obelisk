@@ -9,6 +9,7 @@ export class MapMesh {
   private obstaclesGroup = new THREE.Group();
   private slotsGroup = new THREE.Group();
   private arrowsGroup = new THREE.Group();
+  private movePreviewGroup = new THREE.Group();
   private cloudsGroup = new THREE.Group();
   private slotMeshes: Array<{ slotIndex: number; mesh: THREE.Mesh; ring: THREE.Mesh }> = [];
   private selectedSlotIndex: number | null = null;
@@ -33,6 +34,7 @@ export class MapMesh {
     this.group.add(this.obstaclesGroup);
     this.group.add(this.slotsGroup);
     this.group.add(this.arrowsGroup);
+    this.group.add(this.movePreviewGroup);
     this.group.add(this.cloudsGroup);
 
     // Gradient sky dome (twilight cobalt zenith -> warm golden-violet horizon)
@@ -445,6 +447,8 @@ export class MapMesh {
   ): void {
     this.slotsGroup.visible = visible;
     this.arrowsGroup.visible = visible;
+    this.movePreviewGroup.visible = visible;
+    if (!visible) clearAndDisposeGroup(this.movePreviewGroup);
     this.selectedSlotIndex = selectedSlotIndex;
     this.fieldIsFull = fieldIsFull;
     this.occupiedSlots = occupiedSlots ?? new Set();
@@ -473,12 +477,12 @@ export class MapMesh {
           fMat.opacity = 0.42;
           rMat.color.setHex(0xf87171);
           rMat.opacity = 0.96;
-        } else if (this.benchPlacementActive && isOccupied) {
+        } else if (isOccupied) {
           // Swap with occupied hero!
           fMat.color.setHex(0x38bdf8);
-          fMat.opacity = 0.4;
+          fMat.opacity = 0.42;
           rMat.color.setHex(0x7dd3fc);
-          rMat.opacity = 0.96;
+          rMat.opacity = 0.98;
         } else {
           fMat.color.setHex(0x4ade80);
           fMat.opacity = 0.45;
@@ -486,10 +490,10 @@ export class MapMesh {
           rMat.opacity = 1.0;
         }
       } else if (isSelected) {
-        fMat.color.setHex(0xffffff);
-        fMat.opacity = 0.34;
-        rMat.color.setHex(0xe0f2fe);
-        rMat.opacity = 0.96;
+        fMat.color.setHex(0x38bdf8);
+        fMat.opacity = 0.42;
+        rMat.color.setHex(0xfde047);
+        rMat.opacity = 1.0;
       } else if (this.fieldIsFull) {
         if (this.benchPlacementActive && isOccupied) {
           fMat.color.setHex(0x38bdf8);
@@ -497,11 +501,11 @@ export class MapMesh {
           rMat.color.setHex(0x38bdf8);
           rMat.opacity = 0.72;
         } else if (!isOccupied) {
-          // Dimmed muted slate so players immediately see no free slots remain
-          fMat.color.setHex(0x64748b);
-          fMat.opacity = 0.04;
-          rMat.color.setHex(0x64748b);
-          rMat.opacity = 0.24;
+          // Calm slate so empty hexes don't scream before an attempt
+          fMat.color.setHex(0x94a3b8);
+          fMat.opacity = 0.05;
+          rMat.color.setHex(0x94a3b8);
+          rMat.opacity = 0.32;
         } else {
           fMat.color.setHex(0x94a3b8);
           fMat.opacity = 0.08;
@@ -524,6 +528,46 @@ export class MapMesh {
         rMat.color.setHex(0xfbbf24);
         rMat.opacity = 0.56;
       }
+    }
+    this.refreshMovePreview();
+  }
+
+  private refreshMovePreview(): void {
+    clearAndDisposeGroup(this.movePreviewGroup);
+    if (
+      !this.slotsGroup.visible ||
+      !this.placementReady ||
+      this.selectedSlotIndex === null ||
+      this.hoveredSlotIndex === null ||
+      this.hoveredSlotIndex === this.selectedSlotIndex
+    ) {
+      return;
+    }
+    const fromSlot = this.slotMeshes.find((s) => s.slotIndex === this.selectedSlotIndex);
+    const toSlot = this.slotMeshes.find((s) => s.slotIndex === this.hoveredSlotIndex);
+    if (!fromSlot || !toSlot) return;
+
+    const isOccupied = this.occupiedSlots.has(this.hoveredSlotIndex);
+    const color = isOccupied ? 0x38bdf8 : 0x4ade80;
+    const start = new THREE.Vector3(fromSlot.mesh.position.x, 0.45, fromSlot.mesh.position.z);
+    const end = new THREE.Vector3(toSlot.mesh.position.x, 0.45, toSlot.mesh.position.z);
+    const mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
+    mid.y = 0.92;
+    const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+    const len = curve.getLength();
+    const count = Math.max(4, Math.min(6, Math.round(len / 1.8)));
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+
+    for (let i = 1; i <= count; i++) {
+      const t = i / (count + 1);
+      const pt = curve.getPoint(t);
+      const tan = curve.getTangent(t);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.88, 3), mat);
+      cone.scale.set(1.0, 1.0, 0.34);
+      cone.rotation.x = Math.PI / 2;
+      cone.rotation.z = -Math.atan2(tan.x, tan.z);
+      cone.position.copy(pt);
+      this.movePreviewGroup.add(cone);
     }
   }
 
@@ -565,6 +609,11 @@ export class MapMesh {
       guard: 0x4ade80,
     };
 
+    const selectedCenterActive = snapshot.self.heroes.some(
+      (s) => s.slotIndex !== null && s.uid === selectedHeroUid && s.route === 'center',
+    );
+    let unselectedCenterRingDrawn = false;
+
     for (const sq of snapshot.self.heroes) {
       if (sq.slotIndex === null) continue;
       const slot = corner.slots[sq.slotIndex];
@@ -588,8 +637,8 @@ export class MapMesh {
       }
 
       const color = routeColors[sq.route];
-      const start = new THREE.Vector3(slot.x, 0.28, slot.z);
-      const end = new THREE.Vector3(tx, 0.28, tz);
+      const start = new THREE.Vector3(slot.x, isSelected ? 0.3 : 0.24, slot.z);
+      const end = new THREE.Vector3(tx, isSelected ? 0.3 : 0.24, tz);
 
       // Curved outer flank control point matching packages/core/src/combat.ts
       let mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
@@ -603,22 +652,38 @@ export class MapMesh {
           const dz = tz - own.z;
           const len = Math.hypot(dx, dz) || 1;
           const side = sq.route === 'left' ? 1 : -1;
-          mid.set((dz / len) * side * 26.5, 0.28, (-dx / len) * side * 26.5);
+          mid.set((dz / len) * side * 26.5, isSelected ? 0.3 : 0.24, (-dx / len) * side * 26.5);
         } else {
-          mid.set((mX / mLen) * 26.5, 0.28, (mZ / mLen) * 26.5);
+          mid.set((mX / mLen) * 26.5, isSelected ? 0.3 : 0.24, (mZ / mLen) * 26.5);
         }
       }
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+      const curveLen = curve.getLength();
+
+      if (sq.route === 'guard' && curveLen < 3.2) {
+        const shieldRing = new THREE.Mesh(
+          new THREE.RingGeometry(1.45, 1.78, 24),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: isSelected ? 0.85 : 0.55,
+            side: THREE.DoubleSide,
+          }),
+        );
+        shieldRing.rotation.x = -Math.PI / 2;
+        shieldRing.position.set(slot.x, 0.16, slot.z);
+        this.arrowsGroup.add(shieldRing);
+        continue;
+      }
 
       if (isSelected) {
-        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.94 });
-        const curveLen = curve.getLength();
-        const dashCount = Math.max(4, Math.min(16, Math.floor(curveLen / 2.8)));
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.96 });
+        const dashCount = Math.max(4, Math.min(16, Math.floor(curveLen / 2.6)));
         for (let i = 1; i < dashCount; i++) {
           const t = i / dashCount;
           const pt = curve.getPoint(t);
           const tan = curve.getTangent(t);
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 3), mat);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.02, 3), mat);
           cone.scale.set(1.0, 1.0, 0.3);
           cone.rotation.x = Math.PI / 2;
           cone.rotation.z = -Math.atan2(tan.x, tan.z);
@@ -629,25 +694,47 @@ export class MapMesh {
         // Destination beacon ring at target point
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(sq.route === 'center' ? 7.0 : 1.75, sq.route === 'center' ? 7.55 : 2.25, 24),
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
         );
         ring.rotation.x = -Math.PI / 2;
-        ring.position.set(tx, 0.14, tz);
+        ring.position.set(tx, 0.15, tz);
         this.arrowsGroup.add(ring);
       } else {
-        // Subtle 2-chevron indicator for unselected heroes so map stays clean
-        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42 });
-        const curveLen = Math.max(1, curve.getLength());
-        for (const d of [2.4, 4.4]) {
-          const t = Math.min(0.85, d / curveLen);
+        // Always-visible crisp full curved route for all deployed heroes during Planning
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.66 });
+        const dashCount = Math.max(3, Math.min(12, Math.floor(curveLen / 3.8)));
+        for (let i = 1; i < dashCount; i++) {
+          const t = i / dashCount;
           const pt = curve.getPoint(t);
           const tan = curve.getTangent(t);
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.72, 3), mat);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.78, 3), mat);
           cone.scale.set(1.0, 1.0, 0.28);
           cone.rotation.x = Math.PI / 2;
           cone.rotation.z = -Math.atan2(tan.x, tan.z);
           cone.position.copy(pt);
           this.arrowsGroup.add(cone);
+        }
+
+        // Subtle destination ring (avoid duplicate Obelisk rings)
+        if (sq.route === 'center') {
+          if (!selectedCenterActive && !unselectedCenterRingDrawn) {
+            unselectedCenterRingDrawn = true;
+            const ring = new THREE.Mesh(
+              new THREE.RingGeometry(7.0, 7.35, 24),
+              new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.34, side: THREE.DoubleSide }),
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.set(tx, 0.13, tz);
+            this.arrowsGroup.add(ring);
+          }
+        } else {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(1.35, 1.75, 20),
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.34, side: THREE.DoubleSide }),
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(tx, 0.13, tz);
+          this.arrowsGroup.add(ring);
         }
       }
     }
