@@ -426,6 +426,7 @@ export interface BattleState {
   elapsedSec: number;
   suddenDeathRadius: number;
   suddenDeathActive: boolean;
+  suddenDeathVfxTimer: number;
   siegeRushTimer: number | null;
   obeliskFinishingCapture: boolean;
   units: UnitEntity[];
