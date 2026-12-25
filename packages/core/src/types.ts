@@ -425,6 +425,7 @@ export interface BattleState {
   suddenDeathRadius: number;
   suddenDeathActive: boolean;
   siegeRushTimer: number | null;
+  obeliskFinishingCapture: boolean;
   units: UnitEntity[];
   towers: TowerEntity[];
   castles: CastleEntity[];
@@ -535,6 +536,9 @@ export interface BattleFrame {
   elapsedSec: number;
   suddenDeathRadius: number;
   suddenDeathActive: boolean;
+  siegeRushActive: boolean;
+  siegeRushSec: number | null;
+  obeliskFinishingCapture: boolean;
   obelisk: {
     ownerPlayerId: string | null;
     capturingPlayerId: string | null;
