@@ -19,7 +19,7 @@ export const BALANCE: BalanceConfig = {
   starDmgMult: { 1: 1.0, 2: 1.7, 3: 2.9 },
   doctrineDraftRounds: [1, 4, 7],
   itemDraftRounds: [2, 5, 8],
-  planningDurationSec: 45,
+  planningDurationSec: 75,
   battleDurationSec: 60,
   roundSummarySec: 5.0,
   suddenDeathStartSec: 32,

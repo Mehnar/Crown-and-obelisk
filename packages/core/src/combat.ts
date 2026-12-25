@@ -19,6 +19,7 @@ import type {
 } from './types.js';
 
 export const BATTLE_DT = 0.05; // 20 Hz
+export const SUDDEN_DEATH_START_RADIUS = 30;
 
 export function getRoundCastleDamageCap(round: number): number {
   if (round <= 2) return 10;
@@ -151,8 +152,9 @@ export function createBattleState(
   return {
     round,
     elapsedSec: 0,
-    suddenDeathRadius: 34,
+    suddenDeathRadius: SUDDEN_DEATH_START_RADIUS,
     suddenDeathActive: false,
+    suddenDeathVfxTimer: 0,
     siegeRushTimer: null,
     obeliskFinishingCapture: false,
     units,
@@ -693,7 +695,7 @@ export function stepBattle(
   battle.obeliskFinishingCapture = needsObeliskCapture;
 
   const sdActive = battle.elapsedSec >= BALANCE.suddenDeathStartSec;
-  const sdStartRadius = 34;
+  const sdStartRadius = SUDDEN_DEATH_START_RADIUS;
 
   // Reset per-frame aura bonuses & tick status timers
   for (const u of livingUnits) {
@@ -870,11 +872,27 @@ export function stepBattle(
     battle.suddenDeathRadius =
       sdStartRadius - progress * (sdStartRadius - BALANCE.suddenDeathMinRadius);
 
+    battle.suddenDeathVfxTimer -= dt;
+    const emitSdBurn = battle.suddenDeathVfxTimer <= 0;
+    if (emitSdBurn) battle.suddenDeathVfxTimer = 0.75;
+
     for (const u of livingUnits) {
       if (!u.alive) continue;
       if (Math.hypot(u.x, u.z) > battle.suddenDeathRadius) {
         const sdDps = Math.max(BALANCE.suddenDeathDps, u.maxHp * 0.1) * (1 + progress);
         u.hp -= sdDps * dt;
+        if (emitSdBurn) {
+          battle.vfxQueue.push({
+            type: 'damage_num',
+            playerId: u.playerId,
+            playerIndex: u.playerIndex,
+            x: u.x,
+            z: u.z,
+            amount: Math.max(1, Math.round(sdDps * 0.75)),
+            color: '#ff4d4f',
+            isCrit: false,
+          });
+        }
         if (u.hp <= 0) {
           handleUnitDeath(battle, u, players, playerMap, rng);
         }
@@ -938,6 +956,29 @@ export function stepBattle(
     const effSpeed = u.speed * u.frameMoveSpeedMult * (1 - Math.min(0.6, u.frameSlow));
     u.atkTimer = Math.max(0, u.atkTimer - dt * u.frameAtkSpeedMult);
 
+    const ownCastlePos = map.corners[u.playerIndex].castlePos;
+    const enemyNearOwnCastle =
+      u.route === 'guard' &&
+      livingUnits.some(
+        (e) => e.alive && e.playerId !== u.playerId && dist(e.x, e.z, ownCastlePos.x, ownCastlePos.z) <= 24.0,
+      );
+    const guardReleased =
+      u.route === 'guard' &&
+      !enemyNearOwnCastle &&
+      ((battle.obelisk.ownerPlayerId !== null && battle.obelisk.ownerPlayerId !== u.playerId) ||
+        battle.elapsedSec >= 14.0 ||
+        battle.suddenDeathActive);
+    const enemyNearObelisk =
+      u.route === 'center' &&
+      livingUnits.some(
+        (e) => e.alive && e.playerId !== u.playerId && dist(e.x, e.z, map.obeliskPos.x, map.obeliskPos.z) <= 16.0,
+      );
+    const centerPushOut =
+      u.route === 'center' &&
+      battle.obelisk.ownerPlayerId === u.playerId &&
+      alivePlayerSet.size >= 2 &&
+      !enemyNearObelisk;
+
     const target = selectTarget(
       u,
       livingUnits,
@@ -947,6 +988,8 @@ export function stepBattle(
       map,
       isSiegeRush && u.playerId === soleSurvivorId,
       needsObeliskCapture && u.playerId === soleSurvivorId,
+      guardReleased,
+      centerPushOut,
     );
     let desiredX = 0;
     let desiredZ = 0;
@@ -1007,13 +1050,22 @@ export function stepBattle(
       u.targetId = null;
       if (
         !unitSiegeRush &&
+        !centerPushOut &&
+        !battle.suddenDeathActive &&
         u.route === 'center' &&
         dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.0
       ) {
-        // Hold the Obelisk capture circle cleanly instead of running in circles
+        // Hold the Obelisk capture circle cleanly until captured (or while enemies contest it)
         shouldMove = false;
       } else {
-        const wp = getRouteWaypoint(u, map, battle.castles, battle.suddenDeathActive, unitSiegeRush);
+        const wp = getRouteWaypoint(
+          u,
+          map,
+          battle.castles,
+          battle.suddenDeathActive,
+          unitSiegeRush,
+          guardReleased,
+        );
         if (dist(u.x, u.z, wp.x, wp.z) > 2.2) {
           desiredX = wp.x;
           desiredZ = wp.z;
@@ -1465,6 +1517,8 @@ function selectTarget(
   map: ArenaMap,
   isSiegeRush = false,
   finishingCapture = false,
+  guardReleased = false,
+  centerPushOut = false,
 ): SelectedTarget | null {
   const isExplicitFlank = u.route === 'left' || u.route === 'right';
   const isFlankRoute = isExplicitFlank && !suddenDeathActive && !isSiegeRush;
@@ -1498,8 +1552,15 @@ function selectTarget(
     }
   }
 
-  // Focused flank aggro (12.0) prevents flankers from getting sucked into distant center brawls
-  const aggroRange = isFlankRoute ? 12.0 : u.route === 'guard' && !suddenDeathActive && !isSiegeRush ? 14.0 : 19.5;
+  // Map-wide aggro during Sudden Death, released guards, or owners pushing out from captured Obelisk
+  const aggroRange =
+    suddenDeathActive || guardReleased || centerPushOut
+      ? 999
+      : isFlankRoute
+        ? 12.0
+        : u.route === 'guard' && !isSiegeRush
+          ? 14.0
+          : 19.5;
   let bestBack: UnitEntity | null = null;
   let bestBackD = aggroRange;
   let bestUnit: UnitEntity | null = null;
@@ -1555,7 +1616,7 @@ function selectTarget(
     ? 95
     : finishingCapture && u.route === 'center'
       ? 0
-      : u.route === 'guard' && !suddenDeathActive
+      : u.route === 'guard' && !suddenDeathActive && !guardReleased
         ? 0
         : u.route === 'center' && !suddenDeathActive
           ? 10
@@ -1600,6 +1661,7 @@ function getRouteWaypoint(
   castles: CastleEntity[],
   suddenDeathActive: boolean,
   isSiegeRush = false,
+  guardReleased = false,
 ): Vec2 {
   if (isSiegeRush) {
     // Respect explicit left/right flank route during Siege Rush if that neighbor is still unshielded!
@@ -1621,7 +1683,7 @@ function getRouteWaypoint(
     }
     return nearest ? { x: nearest.x, z: nearest.z } : map.obeliskPos;
   }
-  if (suddenDeathActive || u.route === 'center') return map.obeliskPos;
+  if (suddenDeathActive || guardReleased || u.route === 'center') return map.obeliskPos;
   if (u.route === 'guard') {
     const own = map.corners[u.playerIndex];
     return { x: own.castlePos.x * 0.72, z: own.castlePos.z * 0.72 };

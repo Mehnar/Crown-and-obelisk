@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '@crown/data';
-import { castBattleHorn, createBattleState, getRoundCastleDamageCap, stepBattle } from '../combat.js';
+import {
+  castBattleHorn,
+  createBattleState,
+  getRoundCastleDamageCap,
+  stepBattle,
+  SUDDEN_DEATH_START_RADIUS,
+} from '../combat.js';
 import { MatchEngine } from '../match.js';
 import { SeededRng } from '../rng.js';
 
@@ -367,7 +373,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
   });
 
-  it('Sudden Death shrinks from 34, ignores armor outside ring, and boosts combat stats', () => {
+  it('Sudden Death shrinks from 30, ignores armor outside ring, emits burn VFX, and boosts combat stats', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'TankA', isBot: false },
@@ -385,21 +391,67 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     ];
     const rng = new SeededRng(333);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
-    expect(battle.suddenDeathRadius).toBe(34);
+    expect(battle.suddenDeathRadius).toBe(SUDDEN_DEATH_START_RADIUS);
     const u1 = battle.units.find((u) => u.heroUid === 't1')!;
     u1.armor = 500;
     u1.x = 0;
-    u1.z = 30;
+    u1.z = 29;
     const hpBefore = u1.hp;
     battle.elapsedSec = BALANCE.suddenDeathStartSec + 5;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.suddenDeathActive).toBe(true);
-    expect(battle.suddenDeathRadius).toBeLessThan(34);
+    expect(battle.suddenDeathRadius).toBeLessThan(SUDDEN_DEATH_START_RADIUS);
     expect(u1.frameDmgMult).toBeGreaterThanOrEqual(1.4 - 0.001);
     expect(u1.frameAtkSpeedMult).toBeGreaterThanOrEqual(1.5 - 0.001);
     expect(u1.frameAntiHeal).toBeGreaterThanOrEqual(0.6 - 0.001);
     // True damage ignores 500 armor (>= 55 DPS * 0.05 = 2.75 HP per tick)
     expect(hpBefore - u1.hp).toBeGreaterThan(2.5);
+    // Emits red burn damage_num VFX event for units outside the ring
+    expect(battle.vfxQueue.some((e) => e.type === 'damage_num' && e.color === '#ff4d4f')).toBe(true);
+  });
+
+  it('prevents stalemate between catapult holding captured Obelisk and guard unit at castle', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'ObeliskHolder', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+        { id: 'p3', name: 'Empty', isBot: false },
+      ],
+      612,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 'cat', defId: 'light_catapult', star: 2, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: 'branchA', tier3Branch: null, artifactId: null, investedGold: 9, purchasedThisRound: false },
+    ];
+    p2.heroes = [
+      { uid: 'grd', defId: 'light_paladin', star: 2, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: 'branchA', tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+    ];
+    engine.getPlayer('p3')!.heroes = [];
+
+    const rng = new SeededRng(612);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    battle.obelisk.ownerPlayerId = 'p1';
+    battle.obelisk.progress = 1;
+    const cat = battle.units.find((u) => u.heroUid === 'cat')!;
+    const grd = battle.units.find((u) => u.heroUid === 'grd')!;
+    cat.x = 2;
+    cat.z = 5;
+    const catStartX = cat.x;
+    const catStartZ = cat.z;
+    const grdStartX = grd.x;
+    const grdStartZ = grd.z;
+    const grdStartHp = grd.hp;
+    const catStartHp = cat.hp;
+
+    for (let i = 0; i < 300 && !battle.finished; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+
+    const catMoved = Math.hypot(cat.x - catStartX, cat.z - catStartZ) > 3;
+    const grdMoved = Math.hypot(grd.x - grdStartX, grd.z - grdStartZ) > 3;
+    expect(catMoved || grdMoved).toBe(true);
+    expect(grd.hp < grdStartHp || cat.hp < catStartHp || battle.damageByHero['cat'].damage > 0 || battle.damageByHero['grd'].damage > 0).toBe(true);
   });
 
   it('nerfs summons vs structures, resets inherited siegeBonus, and towers shred summons 2.5x', () => {

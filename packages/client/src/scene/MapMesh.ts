@@ -356,18 +356,18 @@ export class MapMesh {
     this.obeliskProgressMesh.scale.set(0.01, 0.01, 0.01);
     this.group.add(this.obeliskProgressMesh);
 
-    // Sudden Death shrinking red ring + translucent outer burning skirt
-    const sdGeo = new THREE.RingGeometry(0.92, 1.0, 64);
+    // Sudden Death shrinking crimson ring + full-arena outer danger skirt (covers up to r=60 even at min r=5)
+    const sdGeo = new THREE.RingGeometry(0.95, 1.0, 64);
     sdGeo.rotateX(-Math.PI / 2);
     this.suddenDeathRing = new THREE.Mesh(
       sdGeo,
-      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.94, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
     );
-    const sdSkirtGeo = new THREE.RingGeometry(1.0, 2.4, 64);
+    const sdSkirtGeo = new THREE.RingGeometry(1.0, 12.0, 64);
     sdSkirtGeo.rotateX(-Math.PI / 2);
     const sdSkirt = new THREE.Mesh(
       sdSkirtGeo,
-      new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
     );
     sdSkirt.position.y = -0.02;
     this.suddenDeathRing.add(sdSkirt);
@@ -1177,6 +1177,8 @@ export class MapMesh {
     this.suddenDeathRing.visible = active;
     if (active) {
       this.suddenDeathRing.scale.set(radius, 1, radius);
+      const pulse = 0.78 + 0.18 * Math.sin(performance.now() * 0.005);
+      (this.suddenDeathRing.material as THREE.MeshBasicMaterial).opacity = pulse;
     }
   }
 }

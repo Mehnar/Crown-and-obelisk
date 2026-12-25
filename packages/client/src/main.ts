@@ -8,6 +8,7 @@ import { generateHeroPortraits, refreshHeroPortraits } from './scene/PortraitRen
 import { SceneManager } from './scene/SceneManager.js';
 import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
+import { HeroHoverTag } from './ui/HeroHoverTag.js';
 import { LobbyUI } from './ui/LobbyUI.js';
 import { PlanningHUD } from './ui/PlanningHUD.js';
 import { HoverPopover } from './ui/Popover.js';
@@ -19,6 +20,7 @@ const sound = new SoundEngine();
 const net = new NetClient();
 const heroPortraits = generateHeroPortraits();
 const popover = new HoverPopover();
+const heroHoverTag = new HeroHoverTag(heroPortraits);
 
 let currentLobby: LobbyState | null = null;
 let currentSnapshot: ClientSnapshot | null = null;
@@ -60,6 +62,13 @@ const scene = new SceneManager(canvasRoot, {
     sound.click();
     scene.applySnapshot(currentSnapshot, selectedHeroUid);
     syncHud();
+  },
+  onHoverUnit(info, sx, sy) {
+    if (info && currentSnapshot && (currentSnapshot.phase === 'PLANNING' || currentSnapshot.phase === 'BATTLE')) {
+      heroHoverTag.show(info, currentSnapshot, sx, sy);
+    } else {
+      heroHoverTag.hide();
+    }
   },
   onInspectUnit(info) {
     inspectedUnit = info;
@@ -243,6 +252,7 @@ function setTargeting(mode: 'horn' | 'spell' | null): void {
 
 // Mount UI layers
 uiRoot.appendChild(scene.floatingText.getElement());
+uiRoot.appendChild(heroHoverTag.getElement());
 uiRoot.appendChild(lobbyUi.getElement());
 for (const el of planningHud.getElements()) {
   el.style.display = 'none';
@@ -417,6 +427,7 @@ net.onMessage((msg) => {
 
     if (prevPhase !== currentSnapshot.phase) {
       popover.hide();
+      heroHoverTag.hide();
       inspectedUnit = null;
       if (currentSnapshot.phase === 'BATTLE') {
         selectedHeroUid = null;
@@ -497,7 +508,7 @@ net.onMessage((msg) => {
         sound.heal();
         battleHud.pushLog(`✨ Герой воскрешён!`);
       } else if (ev.type === 'castle_shield') {
-        battleHud.pushLog(`🛡 Щит замка (лимит -25 HP)`);
+        battleHud.pushLog(`🛡 ${ev.text ?? 'Щит замка'}`);
       } else if (ev.type === 'player_eliminated') {
         sound.boom();
         battleHud.pushLog(`🔥 Замок разрушен!`);

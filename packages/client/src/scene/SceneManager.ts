@@ -14,6 +14,7 @@ export interface SceneCallbacks {
   onClickSlot: (slotIndex: number) => void;
   onClickGround: (x: number, z: number) => void;
   onRightClickGround?: (x: number, z: number) => void;
+  onHoverUnit?: (info: InspectedUnitInfo | null, screenX: number, screenY: number) => void;
 }
 
 export class SceneManager {
@@ -294,6 +295,7 @@ export class SceneManager {
     window.addEventListener('blur', () => {
       this.codes.clear();
       this.isPanDragging = false;
+      this.callbacks.onHoverUnit?.(null, 0, 0);
       if (this.dragHeroUid && this.lastSnapshot) {
         this.units.resetDraggedHeroPosition(this.dragHeroUid, this.lastSnapshot);
         this.dragHeroUid = null;
@@ -319,8 +321,12 @@ export class SceneManager {
     });
 
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
+    dom.addEventListener('mouseleave', () => {
+      this.callbacks.onHoverUnit?.(null, 0, 0);
+    });
 
     dom.addEventListener('mousedown', (e) => {
+      this.callbacks.onHoverUnit?.(null, 0, 0);
       this.downMouse = { x: e.clientX, y: e.clientY };
       this.lastMouse = { x: e.clientX, y: e.clientY };
       this.dragMoved = false;
@@ -422,6 +428,7 @@ export class SceneManager {
       if (distMoved > 5) this.dragMoved = true;
 
       if (this.dragHeroUid && this.dragMoved) {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
         const pt = this.raycastGround();
         if (pt) this.units.setDraggedHeroPosition(this.dragHeroUid, pt.x, pt.z);
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
@@ -433,6 +440,7 @@ export class SceneManager {
       }
 
       if (this.isPanDragging) {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
         const dx = e.clientX - this.lastMouse.x;
         const dy = e.clientY - this.lastMouse.y;
         this.lastMouse = { x: e.clientX, y: e.clientY };
@@ -451,27 +459,48 @@ export class SceneManager {
       }
 
       if (this.targetingMode) {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
         dom.style.cursor = 'crosshair';
         const pt = this.raycastGround();
         if (pt) this.effects.setReticle(true, pt.x, pt.z, this.targetingMode.radius, this.targetingMode.color);
         return;
       }
 
-      // Dynamic hover cursors & hex slot glow!
+      if (e.target !== dom) {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
+        return;
+      }
+
+      // Dynamic hover cursors, hex slot glow & floating unit nameplate!
       this.raycaster.setFromCamera(this.mouseNdc, this.camera);
       if (this.currentPhase === 'PLANNING') {
         const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
         if (ownHits.length > 0) {
           dom.style.cursor = 'grab';
           this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          const info = ownHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+          if (info) {
+            const p = this.projectObjectTop(ownHits[0].object);
+            this.callbacks.onHoverUnit?.(info, p.x, p.y);
+          } else {
+            this.callbacks.onHoverUnit?.(null, 0, 0);
+          }
           return;
         }
         const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
         if (allHits.length > 0) {
           dom.style.cursor = 'pointer';
           this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+          if (info) {
+            const p = this.projectObjectTop(allHits[0].object);
+            this.callbacks.onHoverUnit?.(info, p.x, p.y);
+          } else {
+            this.callbacks.onHoverUnit?.(null, 0, 0);
+          }
           return;
         }
+        this.callbacks.onHoverUnit?.(null, 0, 0);
         const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
         if (slotHits.length > 0) {
           const idx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
@@ -483,9 +512,22 @@ export class SceneManager {
         dom.style.cursor = 'default';
       } else if (this.currentPhase === 'BATTLE') {
         const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
-        dom.style.cursor = bHits.length > 0 ? 'pointer' : 'default';
+        if (bHits.length > 0) {
+          dom.style.cursor = 'pointer';
+          const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+          if (info) {
+            const p = this.projectObjectTop(bHits[0].object);
+            this.callbacks.onHoverUnit?.(info, p.x, p.y);
+          } else {
+            this.callbacks.onHoverUnit?.(null, 0, 0);
+          }
+        } else {
+          dom.style.cursor = 'default';
+          this.callbacks.onHoverUnit?.(null, 0, 0);
+        }
       } else {
         dom.style.cursor = 'default';
+        this.callbacks.onHoverUnit?.(null, 0, 0);
       }
     });
 
@@ -507,6 +549,17 @@ export class SceneManager {
   private clampTarget(): void {
     this.desiredTarget.x = Math.max(-36, Math.min(36, this.desiredTarget.x));
     this.desiredTarget.z = Math.max(-36, Math.min(36, this.desiredTarget.z));
+  }
+
+  private projectObjectTop(obj: THREE.Object3D): { x: number; y: number } {
+    const v = new THREE.Vector3();
+    obj.getWorldPosition(v);
+    v.y += 2.2;
+    v.project(this.camera);
+    return {
+      x: (v.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+    };
   }
 
   private raycastGround(): THREE.Vector3 | null {
