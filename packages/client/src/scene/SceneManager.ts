@@ -257,6 +257,19 @@ export class SceneManager {
     this.desiredDist = 44;
   }
 
+  public enterLobbyMode(): void {
+    this.currentPhase = 'LOBBY';
+    this.lastSnapshot = null;
+    this.hasSelectedHero = false;
+    this.dragHeroUid = null;
+    this.setTargetingMode(null);
+    this.effects.clearAll();
+    this.floatingText.clear();
+    this.mapMesh.setSlotsVisible(false, null);
+    this.mapMesh.updateSuddenDeath(false, 44);
+    this.callbacks.onHoverUnit?.(null, 0, 0);
+  }
+
   public getMemoryStats(): { geometries: number; textures: number; programs: number } {
     return {
       geometries: this.renderer.info.memory.geometries,

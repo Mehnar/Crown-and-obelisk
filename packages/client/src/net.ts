@@ -100,6 +100,12 @@ export class NetClient {
     localStorage.removeItem('co_room_code');
   }
 
+  public leaveRoom(): void {
+    this.send({ type: 'leave_room' });
+    this.playerId = null;
+    this.clearSavedRoom();
+  }
+
   public send(payload: Record<string, unknown>): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));

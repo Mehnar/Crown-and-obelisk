@@ -6,6 +6,7 @@ import { classIcon, factionIcon, mergeStars } from './icons.js';
 export interface BattleHudCallbacks {
   onSelectTargeting: (mode: 'horn' | 'spell' | null) => void;
   onRestart: () => void;
+  onLeaveMatch?: () => void;
 }
 
 export class BattleHUD {
@@ -75,6 +76,20 @@ export class BattleHUD {
   public clearLogs(): void {
     this.logs = [];
     this.renderLogs();
+  }
+
+  public hideAll(): void {
+    this.obeliskEl.style.display = 'none';
+    this.meterEl.style.display = 'none';
+    this.barEl.style.display = 'none';
+    this.logEl.style.display = 'none';
+    this.summaryEl.style.display = 'none';
+    this.gameoverEl.style.display = 'none';
+    this.activeMode = null;
+    this.lastControlsKey = '';
+    this.lastHudRefreshMs = 0;
+    this.suddenDeathAnnounced = false;
+    this.clearLogs();
   }
 
   private renderLogs(): void {
@@ -182,10 +197,14 @@ export class BattleHUD {
           </h1>
           <p style="font-size:16px;">Победитель матча: <strong style="color:${winner?.color ?? '#fff'}">${winner?.name ?? 'Ничья'}</strong></p>
           <p style="font-size:14px;color:var(--text-muted);">Сыграно раундов: ${snapshot.round}</p>
-          <button id="co-restart" class="btn btn-gold" style="padding:12px;font-size:16px;">Сыграть ещё раз</button>
+          <div style="display:flex;gap:8px;justify-content:center;">
+            <button id="co-restart" class="btn btn-gold" style="flex:1;padding:12px;font-size:15px;">Сыграть ещё раз</button>
+            <button id="co-gameover-leave" class="btn" style="flex:1;padding:12px;font-size:15px;">В главное меню</button>
+          </div>
         </div>
       `;
       this.gameoverEl.querySelector('#co-restart')?.addEventListener('click', () => this.cb.onRestart());
+      this.gameoverEl.querySelector('#co-gameover-leave')?.addEventListener('click', () => this.cb.onLeaveMatch?.());
     } else {
       this.gameoverEl.style.display = 'none';
     }
