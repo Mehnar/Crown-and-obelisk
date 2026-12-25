@@ -28,7 +28,10 @@ let inspectedUnit: InspectedUnitInfo | null = null;
 let activeBattleTargetMode: 'horn' | 'spell' | null = null;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
-let pendingQuickPlay = false;
+// Disable browser right-click context menu globally across the entire game window
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+let pendingQuickPlayCount: (2 | 3 | 4) | null = null;
 let lastSeenMergeSeq = 0;
 
 const toastContainer = document.createElement('div');
@@ -37,7 +40,7 @@ toastContainer.className = 'toast-container';
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
-  'Камера: WASD/ЛКМ • Q/E: Поворот • C: Замок • Space: Обелиск • 1–4/ПКМ: Маршрут • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция';
+  'WASD: Камера / Маршрут героя • ПКМ по герою: В резерв • ПКМ по карте: Маршрут • Q/E: Поворот • C: Замок • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция';
 
 function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
   const el = document.createElement('div');
@@ -134,6 +137,12 @@ const scene = new SceneManager(canvasRoot, {
     sound.click();
     net.sendPlanning({ type: 'set_route', heroUid: selectedHeroUid, route: chosen });
   },
+  onRightClickHero(heroUid) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    sound.click();
+    net.sendPlanning({ type: 'move_to_bench', heroUid });
+    if (selectedHeroUid === heroUid) selectedHeroUid = null;
+  },
 });
 
 (window as unknown as { __CROWN_STATS__?: () => ReturnType<SceneManager['getMemoryStats']> }).__CROWN_STATS__ = () =>
@@ -141,17 +150,17 @@ const scene = new SceneManager(canvasRoot, {
 
 const lobbyUi = new LobbyUI({
   onCreateRoom: (name, count) => {
-    pendingQuickPlay = false;
+    pendingQuickPlayCount = null;
     sound.click();
     net.createRoom(name, count);
   },
-  onQuickPlay: (name) => {
-    pendingQuickPlay = true;
+  onQuickPlay: (name, count) => {
+    pendingQuickPlayCount = count;
     sound.horn();
-    net.createRoom(name, 3);
+    net.createRoom(name, count);
   },
   onJoinRoom: (code, name) => {
-    pendingQuickPlay = false;
+    pendingQuickPlayCount = null;
     sound.click();
     net.joinRoom(code, name);
   },
@@ -284,12 +293,12 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (currentSnapshot.phase === 'PLANNING' && currentSnapshot.self.alive) {
-    if (selectedHeroUid && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) {
+    if (selectedHeroUid && (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyS')) {
       const routeByKey: Record<string, 'center' | 'left' | 'right' | 'guard'> = {
-        Digit1: 'center',
-        Digit2: 'left',
-        Digit3: 'right',
-        Digit4: 'guard',
+        KeyW: 'center',
+        KeyA: 'left',
+        KeyD: 'right',
+        KeyS: 'guard',
       };
       const route = routeByKey[e.code];
       if (route) {
@@ -369,11 +378,13 @@ net.onMessage((msg) => {
 
   if (msg.type === 'joined') {
     currentLobby = msg.lobby;
-    if (pendingQuickPlay && currentLobby.hostPlayerId === msg.playerId && !currentLobby.started) {
-      pendingQuickPlay = false;
-      net.toggleBot(1);
-      net.toggleBot(2);
-      setTimeout(() => net.startMatch(), 60);
+    if (pendingQuickPlayCount !== null && currentLobby.hostPlayerId === msg.playerId && !currentLobby.started) {
+      const count = pendingQuickPlayCount;
+      pendingQuickPlayCount = null;
+      for (let i = 1; i < count; i++) {
+        net.toggleBot(i);
+      }
+      setTimeout(() => net.startMatch(), 80);
       return;
     }
     if (!currentLobby.started) {
@@ -419,6 +430,7 @@ net.onMessage((msg) => {
         sound.horn();
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         sound.victory();
+        net.clearSavedRoom();
       }
       prevPhase = currentSnapshot.phase;
     }

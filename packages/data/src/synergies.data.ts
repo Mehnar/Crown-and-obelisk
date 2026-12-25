@@ -9,7 +9,7 @@ export const SYNERGIES: SynergyDef[] = [
     color: '#f5d061',
     tiers: [
       { count: 3, description: '+20 брони и +20% лечения героям Света', effects: { allArmor: 20, allHealMult: 0.2, factionOnly: true } },
-      { count: 5, description: '+35 брони, +35% лечения, реген 3% HP/с ВСЕМ', effects: { allArmor: 35, allHealMult: 0.35, allRegenPct: 0.03 } },
+      { count: 5, description: '+35 брони, +35% лечения и регенерация 3% макс. HP/с всей армии', effects: { allArmor: 35, allHealMult: 0.35, allRegenPct: 0.03 } },
     ],
   },
   {
@@ -19,7 +19,7 @@ export const SYNERGIES: SynergyDef[] = [
     color: '#ef5350',
     tiers: [
       { count: 3, description: '+24% урона героям Тьмы', effects: { allDamageMult: 0.24, factionOnly: true } },
-      { count: 5, description: '+45% урона и +22% скорости атаки ВСЕМ', effects: { allDamageMult: 0.45, allAtkSpeedMult: 0.22 } },
+      { count: 5, description: '+45% урона и +22% скорости атаки всей армии', effects: { allDamageMult: 0.45, allAtkSpeedMult: 0.22 } },
     ],
   },
   {
@@ -29,7 +29,7 @@ export const SYNERGIES: SynergyDef[] = [
     color: '#66bb6a',
     tiers: [
       { count: 3, description: '+22% вампиризма и +14% HP героям Нежити', effects: { allLifesteal: 0.22, allHpMult: 0.14, factionOnly: true } },
-      { count: 5, description: '+32% вампиризма, +22% HP и 60% скелет ВСЕМ', effects: { allLifesteal: 0.32, allHpMult: 0.22, skeletonOnDeathChance: 0.6 } },
+      { count: 5, description: '+32% вампиризма и +22% HP всей армии; павший герой с шансом 60% поднимает скелета', effects: { allLifesteal: 0.32, allHpMult: 0.22, skeletonOnDeathChance: 0.6 } },
     ],
   },
 
@@ -41,7 +41,7 @@ export const SYNERGIES: SynergyDef[] = [
     color: '#94a3b8',
     tiers: [
       { count: 3, description: '+24% HP и +18 брони Танкам', effects: { classHpMult: 0.24, classArmor: 18 } },
-      { count: 4, description: '+45% HP, +34 брони и 25% отражения', effects: { classHpMult: 0.45, classArmor: 34, classReflect: 0.25 } },
+      { count: 4, description: '+45% HP, +34 брони и возврат 25% получаемого урона (Танкам)', effects: { classHpMult: 0.45, classArmor: 34, classReflect: 0.25 } },
     ],
   },
   {
@@ -50,8 +50,8 @@ export const SYNERGIES: SynergyDef[] = [
     name: 'Стрелок',
     color: '#4fc3f7',
     tiers: [
-      { count: 3, description: '+22% скорости атаки и +1.5 дальности', effects: { classAtkSpeedMult: 0.22, classRangeBonus: 1.5 } },
-      { count: 4, description: '+42% скор., +3 дальн., 25% крит (×1.9)', effects: { classAtkSpeedMult: 0.42, classRangeBonus: 3.0, classCritChance: 0.25, classCritMult: 1.9 } },
+      { count: 3, description: '+22% скорости атаки и +1.5 дальности Стрелкам', effects: { classAtkSpeedMult: 0.22, classRangeBonus: 1.5 } },
+      { count: 4, description: '+42% скорости атаки, +3 дальности и 25% шанс крита ×1.9 Стрелкам', effects: { classAtkSpeedMult: 0.42, classRangeBonus: 3.0, classCritChance: 0.25, classCritMult: 1.9 } },
     ],
   },
   {
@@ -60,8 +60,8 @@ export const SYNERGIES: SynergyDef[] = [
     name: 'Маг',
     color: '#ba68c8',
     tiers: [
-      { count: 3, description: '+30% силы магии/лечения, -15% КД', effects: { spellPowerMult: 0.3, cooldownReduction: 0.15 } },
-      { count: 4, description: '+60% магии и +1 заряд Глобальной магии!', effects: { spellPowerMult: 0.6, cooldownReduction: 0.25, extraSpellCharges: 1 } },
+      { count: 3, description: '+30% силы заклинаний/лечения и -15% перезарядки лечения', effects: { spellPowerMult: 0.3, cooldownReduction: 0.15 } },
+      { count: 4, description: '+60% силы магии/лечения, -25% перезарядки и +1 заряд Глобальной магии [2]', effects: { spellPowerMult: 0.6, cooldownReduction: 0.25, extraSpellCharges: 1 } },
     ],
   },
   {
@@ -70,8 +70,8 @@ export const SYNERGIES: SynergyDef[] = [
     name: 'Убийца',
     color: '#ffb74d',
     tiers: [
-      { count: 2, description: '+22% скорости бега и +25% урона по тылу', effects: { classMoveSpeedMult: 0.22, classHeroBonus: 0.25 } },
-      { count: 3, description: '+36% скор., +45% по тылу и +30% осады', effects: { classMoveSpeedMult: 0.36, classHeroBonus: 0.45, classSiegeBonus: 0.3 } },
+      { count: 2, description: '+22% скорости бега и +25% урона по героям (Убийцам)', effects: { classMoveSpeedMult: 0.22, classHeroBonus: 0.25 } },
+      { count: 3, description: '+36% скорости бега, +45% урона по героям и +30% по Башням/Замкам', effects: { classMoveSpeedMult: 0.36, classHeroBonus: 0.45, classSiegeBonus: 0.3 } },
     ],
   },
   {
@@ -90,8 +90,8 @@ export const SYNERGIES: SynergyDef[] = [
     name: 'Осадник',
     color: '#f97316',
     tiers: [
-      { count: 2, description: '+35% урона по Башням/Замкам и +0.5 сплеш', effects: { classSiegeBonus: 0.35, siegeAoeBonus: 0.5 } },
-      { count: 4, description: '+95% урона по Башням/Замкам и +1.4 сплеш', effects: { classSiegeBonus: 0.95, siegeAoeBonus: 1.4 } },
+      { count: 2, description: '+35% урона по Башням/Замкам и +0.5 к радиусу взрыва (Осадникам)', effects: { classSiegeBonus: 0.35, siegeAoeBonus: 0.5 } },
+      { count: 4, description: '+95% урона по Башням/Замкам и +1.4 к радиусу взрыва (Осадникам)', effects: { classSiegeBonus: 0.95, siegeAoeBonus: 1.4 } },
     ],
   },
 ];

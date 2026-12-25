@@ -51,7 +51,7 @@ export class NetClient {
       this.pingTimer = window.setInterval(() => {
         this.send({ type: 'ping' });
       }, 25_000);
-      if (this.playerId && this.roomCode && this.sessionToken) {
+      if (this.roomCode && this.sessionToken) {
         this.send({
           type: 'reconnect',
           roomCode: this.roomCode,
@@ -65,6 +65,10 @@ export class NetClient {
       try {
         const msg = JSON.parse(ev.data) as S2CMessage;
         if (msg.type === 'pong') return;
+        if (msg.type === 'reconnect_expired') {
+          this.clearSavedRoom();
+          return;
+        }
         if (msg.type === 'joined') {
           this.roomCode = msg.roomCode;
           this.playerId = msg.playerId;
@@ -89,6 +93,11 @@ export class NetClient {
         }, 2000);
       }
     };
+  }
+
+  public clearSavedRoom(): void {
+    this.roomCode = null;
+    localStorage.removeItem('co_room_code');
   }
 
   public send(payload: Record<string, unknown>): void {
