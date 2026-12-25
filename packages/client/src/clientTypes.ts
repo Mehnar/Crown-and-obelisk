@@ -279,6 +279,9 @@ export interface BattleFrame {
   elapsedSec: number;
   suddenDeathRadius: number;
   suddenDeathActive: boolean;
+  siegeRushActive: boolean;
+  siegeRushSec: number | null;
+  obeliskFinishingCapture: boolean;
   obelisk: {
     ownerPlayerId: string | null;
     capturingPlayerId: string | null;

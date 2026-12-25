@@ -195,6 +195,18 @@ export class BattleHUD {
       <div class="obelisk-track">
         <div class="obelisk-fill" style="width:${pct}%;background:${barColor};"></div>
       </div>
+      ${
+        owner
+          ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;">⚡ Бафф: +20% урон • +30% осада • +20% скор.</div>`
+          : ''
+      }
+      ${
+        frame.obeliskFinishingCapture
+          ? `<div class="sd-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#e0f2fe;">⚡ ДОЗАХВАТ ОБЕЛИСКА...</div>`
+          : frame.siegeRushActive
+            ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ — ${frame.siegeRushSec ?? 0}с</div>`
+            : ''
+      }
       ${frame.suddenDeathActive ? `<div class="sd-badge">ВНЕЗАПНАЯ СМЕРТЬ</div>` : ''}
     `;
 

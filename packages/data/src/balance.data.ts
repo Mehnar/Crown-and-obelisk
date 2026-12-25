@@ -30,7 +30,7 @@ export const BALANCE: BalanceConfig = {
   obeliskCaptureRadius: 7.5,
   obeliskCaptureSec: 5.0,
   obeliskStrikeIntervalSec: 8.0,
-  obeliskStrikeDamage: 8,
+  obeliskStrikeDamage: 2,
   obeliskStrikeGold: 2,
   obeliskMaxGoldPerRound: 6,
   hornDurationSec: 6.0,
