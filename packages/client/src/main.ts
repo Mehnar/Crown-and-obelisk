@@ -1,5 +1,5 @@
 import './ui/styles.css';
-import { HEROES, SPELL_BY_FACTION } from '@crown/data';
+import { BALANCE, HEROES, SPELL_BY_FACTION } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
@@ -45,6 +45,17 @@ const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
   'WASD: Камера / Маршрут героя • ПКМ по герою: В резерв • ПКМ по карте: Маршрут • Q/E: Поворот • C: Замок • T: Танец • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция';
+
+function isBlockedBenchPlacement(heroUid: string, slotIndex: number): boolean {
+  if (!currentSnapshot) return false;
+  const hero = currentSnapshot.self.heroes.find((h) => h.uid === heroUid);
+  if (!hero || hero.slotIndex !== null) return false;
+  const occupied = currentSnapshot.self.heroes.some((h) => h.slotIndex === slotIndex);
+  if (occupied) return false;
+  const hardCap = BALANCE.townHall.maxUnits[currentSnapshot.self.townHallLevel] ?? 3;
+  const fieldCount = currentSnapshot.self.heroes.filter((h) => h.slotIndex !== null).length;
+  return fieldCount >= hardCap;
+}
 
 function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
   const el = document.createElement('div');
@@ -99,6 +110,11 @@ const scene = new SceneManager(canvasRoot, {
   onClickSlot(slotIndex) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     if (selectedHeroUid) {
+      if (isBlockedBenchPlacement(selectedHeroUid, slotIndex)) {
+        sound.click();
+        planningHud.triggerFieldFullWarning();
+        return;
+      }
       sound.click();
       net.sendPlanning({ type: 'place_hero', heroUid: selectedHeroUid, slotIndex });
     }
@@ -282,6 +298,11 @@ const planningHud = new PlanningHUD(
     },
     onBenchDragDrop(heroUid, slotIndex) {
       if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+      if (isBlockedBenchPlacement(heroUid, slotIndex)) {
+        sound.click();
+        planningHud.triggerFieldFullWarning();
+        return;
+      }
       selectedHeroUid = heroUid;
       inspectedUnit = null;
       sound.click();
@@ -473,6 +494,10 @@ net.onStatus((ok) => {
 
 net.onMessage((msg) => {
   if (msg.type === 'toast') {
+    if (msg.text.includes('Лимит героев:')) {
+      planningHud.triggerFieldFullWarning();
+      return;
+    }
     showToast(msg.text, msg.level);
     return;
   }
