@@ -124,4 +124,8 @@ export class NetClient {
   public sendBattle(cmd: BattleCommand): void {
     this.send({ type: 'battle_cmd', cmd });
   }
+
+  public sendEmoteDance(): void {
+    this.send({ type: 'emote_dance' });
+  }
 }

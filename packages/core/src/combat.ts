@@ -519,7 +519,7 @@ function spawnHeroUnit(
     frameHpMultBonus: 0,
     frameAntiHeal: 0,
     frameSlow: 0,
-    radius: h.star === 3 ? 0.92 : h.star === 2 ? 0.78 : 0.66,
+    radius: h.star === 3 ? 1.05 : h.star === 2 ? 0.9 : 0.78,
     critChance: (isRanged ? syn.rangedCritChance : 0) + acc.critChanceAdd,
     critMult: Math.max(isRanged ? syn.rangedCritMult : 1.5, 1.5 + acc.critMultAdd),
   };
@@ -749,7 +749,7 @@ export function stepBattle(
         const sHp = Math.round(src.summonHp * hpMult);
         const sDmg = Math.round(src.summonDamage * dmgMult);
         for (let i = 0; i < src.summonCount; i++) {
-          spawnSummon(battle, src, src.summonKindSpawn, sHp, sDmg, rng);
+          spawnSummon(battle, src, src.summonKindSpawn, sHp, sDmg, rng, map);
         }
         battle.vfxQueue.push({
           type: 'summon',
@@ -937,13 +937,54 @@ export function stepBattle(
         }
         dirX += sepX;
         dirZ += sepZ;
+
+        // Tangential obstacle-avoidance steering so units smoothly walk around towers, castles, pillars & Obelisk
+        const steerBlockers: Array<{ x: number; z: number; r: number }> = [
+          { x: map.obeliskPos.x, z: map.obeliskPos.z, r: 4.6 + u.radius },
+        ];
+        for (const c of battle.castles) {
+          if (c.alive) steerBlockers.push({ x: c.x, z: c.z, r: 5.4 + u.radius });
+        }
+        for (const t of battle.towers) {
+          if (t.alive) steerBlockers.push({ x: t.x, z: t.z, r: 2.55 + u.radius });
+        }
+        for (const obs of map.obstacles) {
+          steerBlockers.push({ x: obs.x, z: obs.z, r: obs.radius + u.radius + 0.85 });
+        }
+
+        const bLen = Math.hypot(dirX, dirZ) || 1;
+        const baseX = dirX / bLen;
+        const baseZ = dirZ / bLen;
+
+        for (const bl of steerBlockers) {
+          const ox = u.x - bl.x;
+          const oz = u.z - bl.z;
+          const od = Math.hypot(ox, oz) || 0.001;
+          const trigger = bl.r + 1.8;
+          if (od >= trigger) continue;
+          const nx = ox / od;
+          const nz = oz / od;
+          const toward = -(baseX * nx + baseZ * nz);
+          if (toward <= 0.05) continue;
+          const strength = Math.min(1.6, ((trigger - od) / 1.8) * (0.7 + toward * 1.1));
+          // Choose tangent side aligned with current desired direction
+          let tx = -nz;
+          let tz = nx;
+          if (tx * baseX + tz * baseZ < 0) {
+            tx = nz;
+            tz = -nx;
+          }
+          dirX += (nx * 0.85 + tx * 1.25) * strength;
+          dirZ += (nz * 0.85 + tz * 1.25) * strength;
+        }
+
         const norm = Math.hypot(dirX, dirZ) || 1;
         u.vx = (dirX / norm) * effSpeed;
         u.vz = (dirZ / norm) * effSpeed;
         u.x += u.vx * dt;
         u.z += u.vz * dt;
         u.facing = Math.atan2(u.vx, u.vz);
-        resolveObstaclesAndBounds(u, map);
+        resolveObstaclesAndBounds(u, map, battle.towers, battle.castles);
       }
     } else {
       u.vx = 0;
@@ -953,10 +994,37 @@ export function stepBattle(
     if (isAttacking && target && u.atkTimer <= 0) {
       u.atkTimer = u.atkCooldown;
       u.attackSeq += 1;
-      performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng);
+      performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng, map);
       if (u.doubleStrikeChance > 0 && rng.next() < u.doubleStrikeChance) {
-        performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng);
+        performUnitAttack(battle, u, target, livingUnits, players, playerMap, rng, map);
       }
+    }
+  }
+
+  // 2 passes of hard unit-vs-unit overlap separation so heroes never stack inside each other
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < livingUnits.length; i++) {
+      const a = livingUnits[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < livingUnits.length; j++) {
+        const b = livingUnits[j];
+        if (!b.alive) continue;
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const minDist = (a.radius + b.radius) * 0.98;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minDist * minDist) {
+          const d = Math.sqrt(d2) || 0.001;
+          const nx = d2 > 0.0001 ? dx / d : Math.cos(i * 1.7 + j);
+          const nz = d2 > 0.0001 ? dz / d : Math.sin(i * 1.7 + j);
+          const overlap = (minDist - d) * 0.5;
+          a.x += nx * overlap;
+          a.z += nz * overlap;
+          b.x -= nx * overlap;
+          b.z -= nz * overlap;
+        }
+      }
+      resolveObstaclesAndBounds(a, map, battle.towers, battle.castles);
     }
   }
 
@@ -1247,10 +1315,10 @@ function selectTarget(
   }
 
   if (bestTower && bestTowerD < bestCastleD + 5) {
-    return { kind: 'tower', id: bestTower.id, x: bestTower.x, z: bestTower.z, extraRadius: 1.8, tower: bestTower };
+    return { kind: 'tower', id: bestTower.id, x: bestTower.x, z: bestTower.z, extraRadius: 2.55, tower: bestTower };
   }
   if (bestCastle) {
-    return { kind: 'castle', id: bestCastle.id, x: bestCastle.x, z: bestCastle.z, extraRadius: 3.0, castle: bestCastle };
+    return { kind: 'castle', id: bestCastle.id, x: bestCastle.x, z: bestCastle.z, extraRadius: 5.45, castle: bestCastle };
   }
   if (u.route === 'center' && dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) < map.obeliskCaptureRadius) {
     return null;
@@ -1278,6 +1346,7 @@ function performUnitAttack(
   players: PlayerState[],
   playerMap: Map<string, PlayerState>,
   rng: SeededRng,
+  map?: ArenaMap,
 ): void {
   const isCrit = u.critChance > 0 && rng.next() < u.critChance;
   const dmg = u.damage * u.frameDmgMult * (isCrit ? u.critMult : 1);
@@ -1351,6 +1420,7 @@ function performUnitAttack(
       const d = Math.hypot(dx, dz) || 1;
       tu.x += (dx / d) * u.knockbackOnHit;
       tu.z += (dz / d) * u.knockbackOnHit;
+      if (map) resolveObstaclesAndBounds(tu, map, battle.towers, battle.castles);
     }
     if (u.poisonDps > 0 && tu.alive) {
       tu.poisonDotDps = Math.max(tu.poisonDotDps, u.poisonDps);
@@ -1641,6 +1711,7 @@ function spawnSummon(
   hp: number,
   damage: number,
   rng: SeededRng | null,
+  map?: ArenaMap,
 ): void {
   let livingSummons = 0;
   for (const u of battle.units) {
@@ -1695,10 +1766,11 @@ function spawnSummon(
     antiHealTimer: 0,
     armorBuffTimer: 0,
     alive: true,
-    radius: 0.44,
+    radius: 0.55,
     critChance: 0,
     critMult: 1,
   };
+  if (map) resolveObstaclesAndBounds(unit, map, battle.towers, battle.castles);
   battle.units.push(unit);
 }
 
@@ -1717,11 +1789,65 @@ function findLowestHpAlly(livingUnits: UnitEntity[], healer: UnitEntity, radius:
   return best;
 }
 
-function resolveObstaclesAndBounds(u: UnitEntity, map: ArenaMap): void {
+function resolveObstaclesAndBounds(
+  u: UnitEntity,
+  map: ArenaMap,
+  towers: TowerEntity[] = [],
+  castles: CastleEntity[] = [],
+): void {
+  // Keep units outside the central stone Obelisk altar (step1 radius 3.85 + stele corners)
+  {
+    const dx = u.x - map.obeliskPos.x;
+    const dz = u.z - map.obeliskPos.z;
+    const minDist = 4.35 + u.radius;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minDist * minDist) {
+      const d = Math.sqrt(d2) || 0.001;
+      const nx = d2 > 0.0001 ? dx / d : 1;
+      const nz = d2 > 0.0001 ? dz / d : 0;
+      u.x = map.obeliskPos.x + nx * minDist;
+      u.z = map.obeliskPos.z + nz * minDist;
+    }
+  }
+
+  // Keep units outside ALIVE Castles only
+  for (const c of castles) {
+    if (!c.alive) continue;
+    const cdx = u.x - c.x;
+    const cdz = u.z - c.z;
+    const cMin = 5.1 + u.radius;
+    const cd2 = cdx * cdx + cdz * cdz;
+    if (cd2 < cMin * cMin) {
+      const d = Math.sqrt(cd2) || 0.001;
+      const corner = map.corners[c.playerIndex];
+      const nx = cd2 > 0.0001 ? cdx / d : corner ? -Math.sin(corner.angle) : 0;
+      const nz = cd2 > 0.0001 ? cdz / d : corner ? -Math.cos(corner.angle) : -1;
+      u.x = c.x + nx * cMin;
+      u.z = c.z + nz * cMin;
+    }
+  }
+
+  // Keep units outside ALIVE Defensive Towers only (no ghost collision for destroyed/unbuilt towers!)
+  for (const t of towers) {
+    if (!t.alive) continue;
+    const tdx = u.x - t.x;
+    const tdz = u.z - t.z;
+    const tMin = 2.25 + u.radius;
+    const td2 = tdx * tdx + tdz * tdz;
+    if (td2 < tMin * tMin) {
+      const d = Math.sqrt(td2) || 0.001;
+      const nx = td2 > 0.0001 ? tdx / d : 1;
+      const nz = td2 > 0.0001 ? tdz / d : 0;
+      u.x = t.x + nx * tMin;
+      u.z = t.z + nz * tMin;
+    }
+  }
+
+  // Keep units cleanly outside rocks, pillars, and trees
   for (const obs of map.obstacles) {
     const dx = u.x - obs.x;
     const dz = u.z - obs.z;
-    const minDist = obs.radius + u.radius;
+    const minDist = obs.radius + u.radius + 0.5;
     const d2 = dx * dx + dz * dz;
     if (d2 > 0.0001 && d2 < minDist * minDist) {
       const d = Math.sqrt(d2);
@@ -1729,8 +1855,29 @@ function resolveObstaclesAndBounds(u: UnitEntity, map: ArenaMap): void {
       u.z = obs.z + (dz / d) * minDist;
     }
   }
+
+  // Clamp against triangular plateau flat edges for 3-player map (unless near a castle bastion)
+  if (map.playerCount === 3) {
+    const nearCastle = map.corners.some(
+      (c) => Math.hypot(u.x - c.castlePos.x, u.z - c.castlePos.z) <= 9.0,
+    );
+    if (!nearCastle) {
+      for (let k = 0; k < 3; k++) {
+        const a = Math.PI / 2 + Math.PI / 3 + (k * 2 * Math.PI) / 3;
+        const nx = Math.cos(a);
+        const nz = Math.sin(a);
+        const proj = u.x * nx + u.z * nz;
+        const maxProj = 27.0;
+        if (proj > maxProj) {
+          u.x -= (proj - maxProj) * nx;
+          u.z -= (proj - maxProj) * nz;
+        }
+      }
+    }
+  }
+
   const r = Math.hypot(u.x, u.z);
-  const maxR = map.arenaRadius - 1.5;
+  const maxR = map.arenaRadius - 2.2;
   if (r > maxR) {
     u.x = (u.x / r) * maxR;
     u.z = (u.z / r) * maxR;

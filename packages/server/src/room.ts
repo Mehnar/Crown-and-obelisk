@@ -21,6 +21,7 @@ interface RoomSlot {
 }
 
 const BOT_NAMES = ['Барон Железный', 'Магистр Рок', 'Граф Пепел', 'Владыка Буря'];
+const EMOTE_PHRASES = ['ИЗИ!', 'ФЛЕКС!', 'СЮДА!', 'КТО ТУТ БАТЯ?', 'GG WP!', 'НА ЧИЛЛЕ!', 'ТАНЦУЕМ!', 'БАЗА!'];
 
 export class GameRoom {
   public readonly roomCode: string;
@@ -29,6 +30,7 @@ export class GameRoom {
   public slots: RoomSlot[];
   public engine: MatchEngine | null = null;
   private clients = new Map<string, ConnectedClient>(); // playerId -> client
+  private emoteCooldowns = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   private snapshotAccum = 0;
 
@@ -203,6 +205,26 @@ export class GameRoom {
     if (!res.ok && res.error) {
       this.sendTo(playerId, { type: 'toast', level: 'warn', text: res.error });
     }
+  }
+
+  public handleEmoteDance(playerId: string): void {
+    if (!this.engine) return;
+    const now = Date.now();
+    const last = this.emoteCooldowns.get(playerId) ?? 0;
+    if (now - last < 5000) return;
+    const slot = this.slots.find((s) => s.playerId === playerId);
+    if (!slot) return;
+    this.emoteCooldowns.set(playerId, now);
+    const danceIndex = Math.floor(Math.random() * 4);
+    const phrase = EMOTE_PHRASES[Math.floor(Math.random() * EMOTE_PHRASES.length)];
+    this.broadcast({
+      type: 'emote_dance',
+      playerId,
+      playerIndex: slot.slotIndex,
+      playerName: slot.name,
+      danceIndex,
+      phrase,
+    });
   }
 
   public sendSnapshotTo(playerId: string): void {
