@@ -178,6 +178,9 @@ export class MapMesh {
   private selectedSlotIndex: number | null = null;
   private hoveredSlotIndex: number | null = null;
   private placementReady = false;
+  private fieldIsFull = false;
+  private occupiedSlots = new Set<number>();
+  private benchPlacementActive = false;
   private islandKey = '';
   private obstacleKey = '';
   private slotsKey = '';
@@ -492,10 +495,19 @@ export class MapMesh {
     this.refreshSlotVisuals();
   }
 
-  public setSlotsVisible(visible: boolean, selectedSlotIndex: number | null): void {
+  public setSlotsVisible(
+    visible: boolean,
+    selectedSlotIndex: number | null,
+    fieldIsFull = false,
+    occupiedSlots?: Set<number>,
+    benchPlacementActive = false,
+  ): void {
     this.slotsGroup.visible = visible;
     this.arrowsGroup.visible = visible;
     this.selectedSlotIndex = selectedSlotIndex;
+    this.fieldIsFull = fieldIsFull;
+    this.occupiedSlots = occupiedSlots ?? new Set();
+    this.benchPlacementActive = benchPlacementActive;
     this.refreshSlotVisuals();
   }
 
@@ -510,18 +522,51 @@ export class MapMesh {
     for (const s of this.slotMeshes) {
       const isSelected = s.slotIndex === this.selectedSlotIndex;
       const isHovered = s.slotIndex === this.hoveredSlotIndex;
+      const isOccupied = this.occupiedSlots.has(s.slotIndex);
       const fMat = s.mesh.material as THREE.MeshBasicMaterial;
       const rMat = s.ring.material as THREE.MeshBasicMaterial;
       if (isHovered && this.placementReady) {
-        fMat.color.setHex(0x4ade80);
-        fMat.opacity = 0.45;
-        rMat.color.setHex(0xfef9c3);
-        rMat.opacity = 1.0;
+        if (this.benchPlacementActive && this.fieldIsFull && !isOccupied) {
+          // Field full — cannot place into empty slot!
+          fMat.color.setHex(0xef4444);
+          fMat.opacity = 0.42;
+          rMat.color.setHex(0xf87171);
+          rMat.opacity = 0.96;
+        } else if (this.benchPlacementActive && isOccupied) {
+          // Swap with occupied hero!
+          fMat.color.setHex(0x38bdf8);
+          fMat.opacity = 0.4;
+          rMat.color.setHex(0x7dd3fc);
+          rMat.opacity = 0.96;
+        } else {
+          fMat.color.setHex(0x4ade80);
+          fMat.opacity = 0.45;
+          rMat.color.setHex(0xfef9c3);
+          rMat.opacity = 1.0;
+        }
       } else if (isSelected) {
         fMat.color.setHex(0xffffff);
         fMat.opacity = 0.34;
-        rMat.color.setHex(0xffffff);
+        rMat.color.setHex(0xe0f2fe);
         rMat.opacity = 0.96;
+      } else if (this.fieldIsFull) {
+        if (this.benchPlacementActive && isOccupied) {
+          fMat.color.setHex(0x38bdf8);
+          fMat.opacity = 0.14;
+          rMat.color.setHex(0x38bdf8);
+          rMat.opacity = 0.72;
+        } else if (!isOccupied) {
+          // Dimmed muted slate so players immediately see no free slots remain
+          fMat.color.setHex(0x64748b);
+          fMat.opacity = 0.04;
+          rMat.color.setHex(0x64748b);
+          rMat.opacity = 0.24;
+        } else {
+          fMat.color.setHex(0x94a3b8);
+          fMat.opacity = 0.08;
+          rMat.color.setHex(0x94a3b8);
+          rMat.opacity = 0.45;
+        }
       } else if (this.placementReady) {
         fMat.color.setHex(0xfbbf24);
         fMat.opacity = 0.24;

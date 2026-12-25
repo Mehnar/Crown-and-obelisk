@@ -147,6 +147,15 @@ const scene = new SceneManager(canvasRoot, {
     net.sendPlanning({ type: 'move_to_bench', heroUid });
     if (selectedHeroUid === heroUid) selectedHeroUid = null;
   },
+  onFieldDragState(heroUid, overBench) {
+    planningHud.setBenchDropState(Boolean(heroUid), overBench);
+  },
+  onDropHeroToBench(heroUid) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    sound.click();
+    net.sendPlanning({ type: 'move_to_bench', heroUid });
+    if (selectedHeroUid === heroUid) selectedHeroUid = null;
+  },
 });
 
 (window as unknown as { __CROWN_STATS__?: () => ReturnType<SceneManager['getMemoryStats']> }).__CROWN_STATS__ = () =>
@@ -263,6 +272,20 @@ const planningHud = new PlanningHUD(
     },
     onLeaveMatch() {
       leaveToMainMenu(false);
+    },
+    onBenchDragMove(heroUid, clientX, clientY) {
+      const res = scene.previewBenchDrag(clientX, clientY, Boolean(heroUid));
+      if (!heroUid && currentSnapshot) {
+        scene.applySnapshot(currentSnapshot, selectedHeroUid);
+      }
+      return res;
+    },
+    onBenchDragDrop(heroUid, slotIndex) {
+      if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+      selectedHeroUid = heroUid;
+      inspectedUnit = null;
+      sound.click();
+      net.sendPlanning({ type: 'place_hero', heroUid, slotIndex });
     },
     isMuted: () => sound.muted,
   },
