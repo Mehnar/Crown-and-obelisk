@@ -39,6 +39,10 @@ let onboardingOfferedForMatch = false;
 const toastContainer = document.createElement('div');
 toastContainer.className = 'toast-container';
 
+const targetPreviewEl = document.createElement('div');
+targetPreviewEl.className = 'horn-cursor-tip';
+targetPreviewEl.style.display = 'none';
+
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
@@ -117,16 +121,34 @@ const scene = new SceneManager(canvasRoot, {
       net.sendPlanning({ type: 'place_hero', heroUid: selectedHeroUid, slotIndex });
     }
   },
-  onClickGround(x, z) {
+  onClickGround(x, z, target) {
     if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !activeBattleTargetMode) return;
     if (activeBattleTargetMode === 'horn') {
       sound.horn();
-      net.sendBattle({ type: 'cast_horn', x, z });
+      net.sendBattle({
+        type: 'cast_horn',
+        x,
+        z,
+        ...(target ? { targetId: target.targetId, targetKind: target.targetKind } : {}),
+      });
     } else {
       sound.spell();
       net.sendBattle({ type: 'cast_spell', x, z });
     }
     setTargeting(null);
+  },
+  onTargetingPreview(preview) {
+    if (!preview || !activeBattleTargetMode) {
+      targetPreviewEl.style.display = 'none';
+      return;
+    }
+    targetPreviewEl.className = `horn-cursor-tip mode-${preview.mode}`;
+    targetPreviewEl.innerHTML = `<div class="hct-label">${preview.label}</div><div class="hct-sub">${preview.sub}</div>`;
+    targetPreviewEl.style.display = 'flex';
+    const left = Math.min(window.innerWidth - 250, Math.max(12, preview.x + 18));
+    const top = Math.min(window.innerHeight - 64, Math.max(12, preview.y - 54));
+    targetPreviewEl.style.left = `${Math.round(left)}px`;
+    targetPreviewEl.style.top = `${Math.round(top)}px`;
   },
   onRightClickGround(x, z) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !selectedHeroUid) return;
@@ -349,6 +371,7 @@ function setTargeting(mode: 'horn' | 'spell' | null): void {
   activeBattleTargetMode = mode;
   battleHud.setActiveMode(mode);
   if (!mode || !currentSnapshot) {
+    targetPreviewEl.style.display = 'none';
     scene.setTargetingMode(null);
     return;
   }
@@ -376,6 +399,7 @@ for (const el of battleHud.getElements()) uiRoot.appendChild(el);
 uiRoot.appendChild(artifactModal.getElement());
 uiRoot.appendChild(onboarding.getElement());
 uiRoot.appendChild(popover.getElement());
+uiRoot.appendChild(targetPreviewEl);
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
 
@@ -637,6 +661,13 @@ net.onMessage((msg) => {
       } else if (ev.type === 'gold_gain' && ev.playerId === currentSnapshot.self.id) {
         sound.coin();
         battleHud.pushLog(`🪙 Обелиск принёс ${ev.text}`);
+      } else if (ev.type === 'horn' && ev.playerId === currentSnapshot.self.id && ev.text) {
+        battleHud.pushLog(ev.text);
+        scene.floatingText.spawn(ev.text, ev.x, 3.8, ev.z, {
+          color: ev.color ?? '#fbbf24',
+          size: 'lg',
+          duration: 1.5,
+        });
       } else if (ev.type === 'heal_pulse' && ev.playerId === currentSnapshot.self.id) {
         sound.heal();
       }

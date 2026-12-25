@@ -1283,3 +1283,26 @@ html, body {
   60% { transform: translateX(-4px); }
   80% { transform: translateX(4px); }
 }
+
+/* ─── Context-Aware Battle Horn Cursor Tooltip ─── */
+.horn-cursor-tip {
+  position: fixed;
+  z-index: 102;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(11, 17, 29, 0.94);
+  border: 1px solid #fbbf24;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  max-width: 240px;
+}
+.horn-cursor-tip .hct-label { font-size: 12px; font-weight: 900; color: #fef3c7; }
+.horn-cursor-tip .hct-sub { font-size: 10.5px; color: #cbd5e1; line-height: 1.25; }
+.horn-cursor-tip.mode-rally { border-color: #fbbf24; box-shadow: 0 0 14px rgba(251, 191, 36, 0.35); }
+.horn-cursor-tip.mode-siege { border-color: #f97316; box-shadow: 0 0 16px rgba(249, 115, 22, 0.45); }
+.horn-cursor-tip.mode-siege .hct-label { color: #ffedd5; }
+.horn-cursor-tip.mode-focus { border-color: #ef4444; box-shadow: 0 0 16px rgba(239, 68, 68, 0.45); }
+.horn-cursor-tip.mode-focus .hct-label { color: #fee2e2; }

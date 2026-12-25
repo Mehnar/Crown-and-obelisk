@@ -305,6 +305,7 @@ export interface VfxEvent {
   color?: string;
   text?: string;
   isCrit?: boolean;
+  hornMode?: 'rally' | 'siege' | 'focus';
 }
 
 export interface BattleFrame {
@@ -400,7 +401,7 @@ export type PlanningCommand =
   | { type: 'set_ready'; ready: boolean };
 
 export type BattleCommand =
-  | { type: 'cast_horn'; x: number; z: number }
+  | { type: 'cast_horn'; x: number; z: number; targetId?: string; targetKind?: 'unit' | 'tower' | 'castle' }
   | { type: 'cast_spell'; x: number; z: number };
 
 export type S2CMessage =

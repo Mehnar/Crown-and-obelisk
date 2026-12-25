@@ -312,7 +312,7 @@ export class BattleHUD {
     this.barEl.innerHTML = `
       <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
         <strong style="display:flex;align-items:center;gap:6px;"><span class="kbd">1</span> Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
-        <span class="sub">Атака-марш до ${BALANCE.hornMaxHeroes} героев (+25% скор., ${BALANCE.hornDurationSec}с)</span>
+        <span class="sub">Земля: Сбор • Замок/Башня: Прорыв (+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}% ур.) • Враг: Фокус</span>
       </button>
       <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
         <strong style="color:${spell.color};display:flex;align-items:center;gap:6px;"><span class="kbd">2</span> ${factionIcon(spell.faction, 15)} ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
