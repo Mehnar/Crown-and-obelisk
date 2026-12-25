@@ -30,6 +30,8 @@ export interface PlanningCallbacks {
   onEmoteDance?: () => void;
   onOpenOnboarding?: () => void;
   onLeaveMatch?: () => void;
+  onBenchDragMove?: (heroUid: string | null, clientX: number, clientY: number) => { slotIndex: number | null; occupied: boolean; blocked: boolean };
+  onBenchDragDrop?: (heroUid: string, slotIndex: number) => void;
   isMuted: () => boolean;
 }
 
@@ -225,9 +227,13 @@ export class PlanningHUD {
   private leftEl: HTMLElement;
   private rightEl: HTMLElement;
   private bottomEl: HTMLElement;
+  private dragGhostEl: HTMLElement;
   private cb: PlanningCallbacks;
   private portraits: Record<string, string>;
   private popover: HoverPopover;
+  private lastSnapshot: ClientSnapshot | null = null;
+  private benchDrag: { heroUid: string; startX: number; startY: number; started: boolean; lastSlot: number | null } | null = null;
+  private suppressBenchClickUntil = 0;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -245,10 +251,108 @@ export class PlanningHUD {
     this.rightEl.className = 'panel right-inspector';
     this.bottomEl = document.createElement('div');
     this.bottomEl.className = 'bottom-dock';
+    this.dragGhostEl = document.createElement('div');
+    this.dragGhostEl.className = 'bench-drag-ghost';
+    this.dragGhostEl.style.display = 'none';
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.benchDrag) return;
+      if (!this.benchDrag.started) {
+        if (Math.hypot(e.clientX - this.benchDrag.startX, e.clientY - this.benchDrag.startY) <= 6) return;
+        this.benchDrag.started = true;
+        this.popover.hide();
+      }
+      const res = this.cb.onBenchDragMove?.(this.benchDrag.heroUid, e.clientX, e.clientY) ?? {
+        slotIndex: null,
+        occupied: false,
+        blocked: false,
+      };
+      this.benchDrag.lastSlot = res.slotIndex;
+      this.renderDragGhost(this.benchDrag.heroUid, e.clientX, e.clientY, res);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!this.benchDrag) return;
+      const { heroUid, started, lastSlot } = this.benchDrag;
+      this.benchDrag = null;
+      if (started) {
+        this.dragGhostEl.style.display = 'none';
+        this.cb.onBenchDragMove?.(null, 0, 0);
+        if (lastSlot !== null) {
+          this.cb.onBenchDragDrop?.(heroUid, lastSlot);
+        }
+        this.suppressBenchClickUntil = performance.now() + 180;
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      if (this.benchDrag) {
+        this.benchDrag = null;
+        this.dragGhostEl.style.display = 'none';
+        this.cb.onBenchDragMove?.(null, 0, 0);
+      }
+    });
   }
 
   public getElements(): HTMLElement[] {
-    return [this.topEl, this.leftEl, this.rightEl, this.bottomEl];
+    return [this.topEl, this.leftEl, this.rightEl, this.bottomEl, this.dragGhostEl];
+  }
+
+  public setBenchDropState(active: boolean, overBench: boolean): void {
+    const panel = this.bottomEl.querySelector<HTMLElement>('.bench-strip-panel');
+    if (!panel) return;
+    panel.classList.toggle('bench-drop-ready', active);
+    panel.classList.toggle('bench-drop-hover', active && overBench);
+    const hint = panel.querySelector<HTMLElement>('.bench-drop-hint');
+    if (hint) {
+      hint.textContent = overBench
+        ? '⬇ Отпустите — убрать в резерв!'
+        : '⬇ Перетащите сюда, чтобы убрать в резерв';
+    }
+  }
+
+  private renderDragGhost(
+    heroUid: string,
+    clientX: number,
+    clientY: number,
+    res: { slotIndex: number | null; occupied: boolean; blocked: boolean },
+  ): void {
+    const snap = this.lastSnapshot;
+    const h = snap?.self.heroes.find((it) => it.uid === heroUid);
+    const def = h ? HERO_MAP[h.defId] : null;
+    if (!snap || !h || !def) {
+      this.dragGhostEl.style.display = 'none';
+      return;
+    }
+    const hardCap = BALANCE.townHall.maxUnits[snap.self.townHallLevel] ?? 3;
+    const fieldCount = snap.self.heroes.filter((it) => it.slotIndex !== null).length;
+
+    let statusCls = '';
+    let statusText = 'Перетащите на гекс поля';
+    if (res.blocked) {
+      statusCls = 'blocked';
+      statusText = `🔒 Поле заполнено (${fieldCount}/${hardCap})! На героя — замена`;
+    } else if (res.occupied) {
+      statusCls = 'swap';
+      statusText = '⇄ Поменять местами';
+    } else if (res.slotIndex !== null) {
+      statusCls = 'ok';
+      statusText = '⬇ Поставить на гекс';
+    }
+
+    this.dragGhostEl.innerHTML = `
+      <div class="bench-ghost-top">
+        ${this.portraitHtml(def.id, def.faction, 'bench-ghost-portrait', 20)}
+        <div>
+          <strong style="color:${TIER_COLORS[def.tier]};font-size:12px;">${def.name}</strong>
+          <div>${mergeStars(h.star)}</div>
+        </div>
+      </div>
+      <div class="bench-ghost-status ${statusCls}">${statusText}</div>
+    `;
+    this.dragGhostEl.style.display = 'flex';
+    this.dragGhostEl.style.left = `${Math.round(Math.min(window.innerWidth - 220, clientX + 14))}px`;
+    this.dragGhostEl.style.top = `${Math.round(Math.max(10, clientY - 22))}px`;
   }
 
   public invalidate(): void {
@@ -263,6 +367,8 @@ export class PlanningHUD {
     this.leftEl.style.display = 'none';
     this.rightEl.style.display = 'none';
     this.bottomEl.style.display = 'none';
+    this.dragGhostEl.style.display = 'none';
+    this.benchDrag = null;
     this.invalidate();
   }
 
@@ -280,6 +386,7 @@ export class PlanningHUD {
     inspectedUnit: InspectedUnitInfo | null = null,
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
+    this.lastSnapshot = snapshot;
     this.renderTopBar(snapshot);
     this.renderLeftRail(snapshot);
 
@@ -1032,7 +1139,11 @@ export class PlanningHUD {
     const fortCost = BALANCE.fortifications.upgradeCosts[p.fortificationsLevel + 1];
     const guildCost = BALANCE.guild.upgradeCosts[p.guildLevel + 1];
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
+    const hardCap = BALANCE.townHall.maxUnits[p.townHallLevel] ?? 3;
     const fieldCount = p.heroes.filter((h) => h.slotIndex !== null).length;
+    const benchCount = p.heroes.filter((h) => h.benchIndex !== null).length;
+    const isFieldFull = fieldCount >= hardCap;
+    const canUpgradeTh = thCost !== undefined && p.gold >= thCost;
 
     const countByDefAndStar = new Map<string, { s1: number; s2: number }>();
     const fieldDefSet = new Set(p.heroes.filter((h) => h.slotIndex !== null).map((h) => h.defId));
@@ -1047,11 +1158,26 @@ export class PlanningHUD {
       p.freeRerollsLeft > 0 ? `Обновить (БЕСПЛ. ×${p.freeRerollsLeft})` : `Обновить (${BALANCE.rerollCost}g)`;
     const rerollDisabled = p.freeRerollsLeft <= 0 && p.gold < BALANCE.rerollCost;
 
+    const fieldCapBarHtml = isFieldFull
+      ? `<div class="panel field-cap-bar is-full">
+          <span>🔒 <strong>ПОЛЕ ЗАПОЛНЕНО: ${fieldCount}/${hardCap}</strong></span>
+          <span class="cap-sub">Ставить больше некуда${benchCount > 0 ? ' • перетащите на героя для замены' : ''}</span>
+          ${
+            thCost !== undefined
+              ? `<button id="co-cap-up-th" class="btn btn-sm ${canUpgradeTh ? 'btn-gold' : ''}" ${canUpgradeTh ? '' : 'disabled'}>⬆ Ратуша [F] (${thCost}g → +1)</button>`
+              : `<span class="cap-max">МАКС</span>`
+          }
+        </div>`
+      : `<div class="panel field-cap-bar has-room">
+          <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
+          <span class="cap-sub">• Можно поставить ещё ${hardCap - fieldCount}${maxUnits < hardCap ? ` (Элита ≤${maxUnits})` : ''}</span>
+        </div>`;
+
     this.bottomEl.innerHTML = `
       <div class="panel dock-panel castle-upgrades">
-        <div class="side-title">Замок • Поле: ${fieldCount}/${maxUnits}</div>
-        <button id="co-up-th" data-castle-pop="th" class="btn upgrade-btn" ${thCost === undefined || p.gold < thCost ? 'disabled' : ''}>
-          <span class="btn-kbd-left"><span class="kbd">F</span><span>Ратуша Lv${p.townHallLevel}</span></span>
+        <div class="side-title">Замок • Поле: ${fieldCount}/${hardCap}</div>
+        <button id="co-up-th" data-castle-pop="th" class="btn upgrade-btn ${isFieldFull && canUpgradeTh ? 'th-upgrade-pulse' : ''}" ${thCost === undefined || p.gold < thCost ? 'disabled' : ''}>
+          <span class="btn-kbd-left"><span class="kbd">F</span><span>Ратуша Lv${p.townHallLevel}${isFieldFull && thCost !== undefined ? ' (+1)' : ''}</span></span>
           <span style="color:var(--gold)">${thCost !== undefined ? `${thCost}g` : 'MAX'}</span>
         </button>
         <button id="co-up-fort" data-castle-pop="fort" class="btn upgrade-btn" ${fortCost === undefined || p.gold < fortCost ? 'disabled' : ''}>
@@ -1066,8 +1192,10 @@ export class PlanningHUD {
       </div>
 
       <div class="dock-center">
+        ${fieldCapBarHtml}
         <div class="panel bench-strip-panel">
           <div class="bench-strip-title">Резерв (${BALANCE.benchSlots})</div>
+          <div class="bench-drop-hint">⬇ Перетащите сюда, чтобы убрать в резерв</div>
           <div class="bench-strip">
             ${benchSlots
               .map((h, idx) => {
@@ -1179,6 +1307,7 @@ export class PlanningHUD {
     `;
 
     this.bottomEl.querySelector('#co-up-th')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_town_hall' }));
+    this.bottomEl.querySelector('#co-cap-up-th')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_town_hall' }));
     this.bottomEl.querySelector('#co-up-fort')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_fortifications' }));
     this.bottomEl.querySelector('#co-up-guild')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_guild' }));
     this.bottomEl.querySelector('#co-reroll')?.addEventListener('click', () => this.cb.onCommand({ type: 'reroll_shop' }));
@@ -1282,9 +1411,22 @@ export class PlanningHUD {
       btn.addEventListener('mouseleave', () => this.popover.hide());
     });
 
-    // Instant popovers on Bench Heroes
+    // Bench heroes: drag onto 3D field hexes + click to select + instant hover popovers
     this.bottomEl.querySelectorAll<HTMLElement>('[data-bench-uid]').forEach((el) => {
-      el.addEventListener('click', () => this.cb.onSelectHero(el.dataset.benchUid!));
+      el.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        this.benchDrag = {
+          heroUid: el.dataset.benchUid!,
+          startX: e.clientX,
+          startY: e.clientY,
+          started: false,
+          lastSlot: null,
+        };
+      });
+      el.addEventListener('click', () => {
+        if (performance.now() < this.suppressBenchClickUntil) return;
+        this.cb.onSelectHero(el.dataset.benchUid!);
+      });
       el.addEventListener('mouseenter', () => {
         const h = p.heroes.find((it) => it.uid === el.dataset.benchUid);
         const def = h ? HERO_MAP[h.defId] : null;
