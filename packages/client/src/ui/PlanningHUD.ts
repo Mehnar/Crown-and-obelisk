@@ -27,6 +27,7 @@ export interface PlanningCallbacks {
   onClearInspect: () => void;
   onToggleMute: () => void;
   onFocusCastle: () => void;
+  onEmoteDance: () => void;
   isMuted: () => boolean;
 }
 
@@ -80,6 +81,13 @@ export class PlanningHUD {
 
   public getElements(): HTMLElement[] {
     return [this.topEl, this.leftEl, this.rightEl, this.bottomEl];
+  }
+
+  public invalidate(): void {
+    this.topKey = '';
+    this.leftKey = '';
+    this.bottomKey = '';
+    this.inspectorKey = '';
   }
 
   private portraitHtml(defId: string, faction: FactionId, clsName = 'hero-portrait', fallbackSize = 30): string {
@@ -177,6 +185,9 @@ export class PlanningHUD {
         <button id="co-cam-home" class="btn btn-icon-kbd" title="К моему замку (C)">
           <span>🏰</span><span class="kbd">C</span>
         </button>
+        <button id="co-emote-dance" class="btn btn-icon-kbd" title="Порофлить / Танец (T)">
+          <span>🕺</span><span class="kbd">T</span>
+        </button>
         <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
       </div>
 
@@ -207,6 +218,7 @@ export class PlanningHUD {
     `;
 
     this.topEl.querySelector('#co-mute')?.addEventListener('click', () => this.cb.onToggleMute());
+    this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance());
     this.topEl.querySelector('#co-cam-home')?.addEventListener('click', () => this.cb.onFocusCastle());
     this.topEl.querySelector('#co-ready-btn')?.addEventListener('click', () => {
       this.cb.onCommand({ type: 'set_ready', ready: !snapshot.self.ready });

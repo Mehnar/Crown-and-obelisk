@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { BranchKey, ClassId, FactionId, StarLevel } from '@crown/data';
+import { getModelManifestEntry, hasLoadedModel, instantiateModel } from './ModelLoader.js';
+import type { ModelActionMap } from './ModelLoader.js';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -27,6 +29,11 @@ export interface CharacterRig {
   classId: ClassId;
   faction: FactionId;
   heroDefId: string;
+  isCustomModel?: boolean;
+  customWrapper?: THREE.Group;
+  mixer?: THREE.AnimationMixer | null;
+  actions?: ModelActionMap;
+  activeClip?: 'idle' | 'walk' | 'attack' | 'death';
 }
 
 export interface BuildCharacterOptions {
@@ -86,6 +93,133 @@ function addShadow(mesh: THREE.Mesh, isGhost: boolean): THREE.Mesh {
 export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
   const { heroDefId, classId, faction, playerColorHex, isSummon, summonKind, isGhost, tier2Branch, tier3Branch } = opts;
   const star: StarLevel = opts.star ?? 1;
+
+  const modelKey = isSummon ? (summonKind === 'imp' ? 'summon_imp' : 'summon_skeleton') : heroDefId;
+  if (hasLoadedModel(modelKey)) {
+    const isDragon = heroDefId.includes('dragon');
+    const isGriffin = heroDefId === 'light_griffin';
+    const isCatapult = heroDefId === 'light_catapult';
+    const isFlyingCreature = isDragon || isGriffin;
+    const isBig = isDragon || heroDefId === 'light_archangel' || isCatapult;
+    const targetHeight = isSummon ? 1.95 : isDragon ? 3.55 : isGriffin ? 2.85 : isCatapult ? 2.55 : isBig ? 3.85 : 3.15;
+    const inst = instantiateModel(modelKey, { targetHeight, isGhost, playerColorHex, classId });
+    if (inst) {
+      const root = new THREE.Group();
+      const starScale = isSummon ? 1.0 : star === 3 ? 1.32 : star === 2 ? 1.15 : 1.0;
+      root.scale.setScalar(starScale);
+
+      const hips = new THREE.Group();
+      if (isFlyingCreature) hips.position.y = isDragon ? 0.92 : 0.72;
+      hips.add(inst.wrapper);
+      root.add(hips);
+
+      // Vivid glowing faction/heroic aura disc beneath feet so heroes pop boldly on dark slate hexes
+      const auraColor = new THREE.Color(
+        star === 3 ? 0xfbbf24 : faction === 'light' ? 0xfde047 : faction === 'dark' ? 0xf97316 : 0x22d3ee,
+      );
+      const auraDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(isDragon ? 1.65 : isCatapult ? 1.48 : 1.24, 24),
+        new THREE.MeshBasicMaterial({
+          color: auraColor,
+          transparent: true,
+          opacity: isGhost ? 0.1 : star === 3 ? 0.34 : star === 2 ? 0.25 : 0.18,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        }),
+      );
+      auraDisc.rotation.x = -Math.PI / 2;
+      auraDisc.position.y = 0.06;
+      root.add(auraDisc);
+
+      const playerBaseRing = new THREE.Mesh(
+        new THREE.RingGeometry(isDragon ? 1.35 : 1.0, isDragon ? 1.56 : 1.18, 6),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(playerColorHex),
+          transparent: true,
+          opacity: isGhost ? 0.14 : 0.42,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      playerBaseRing.rotation.x = -Math.PI / 2;
+      playerBaseRing.rotation.z = Math.PI / 6;
+      playerBaseRing.position.y = 0.08;
+      root.add(playerBaseRing);
+
+      const entry = getModelManifestEntry(modelKey);
+      let leftWing: THREE.Group | undefined;
+      let rightWing: THREE.Group | undefined;
+      const wingKind = entry?.wings ?? (heroDefId === 'light_archangel' ? 'angel' : undefined);
+      if (wingKind) {
+        const featherMat = makeMat(wingKind === 'angel' ? 0xfffbeb : 0x3b0764, {
+          roughness: 0.35,
+          emissive: wingKind === 'angel' ? 0xfbbf24 : 0xe11d48,
+          emissiveIntensity: wingKind === 'angel' ? 0.55 : 0.32,
+          isGhost,
+        });
+        const trimMat = makeMat(wingKind === 'angel' ? 0xf59e0b : 0x991b1b, {
+          roughness: 0.25,
+          metalness: 0.72,
+          emissive: wingKind === 'angel' ? 0xd97706 : 0x7f1d1d,
+          emissiveIntensity: wingKind === 'angel' ? 0.35 : 0.18,
+          isGhost,
+        });
+        leftWing = buildFeatheredWing(featherMat, trimMat, -1, isGhost);
+        rightWing = buildFeatheredWing(featherMat, trimMat, 1, isGhost);
+        leftWing.position.set(-0.22, targetHeight * 0.66, -0.26);
+        rightWing.position.set(0.22, targetHeight * 0.66, -0.26);
+        leftWing.scale.setScalar(1.62);
+        rightWing.scale.setScalar(1.62);
+        leftWing.rotation.y = 0.24;
+        rightWing.rotation.y = -0.24;
+        hips.add(leftWing);
+        hips.add(rightWing);
+      }
+
+      const stunStars = new THREE.Group();
+      stunStars.visible = false;
+      stunStars.position.y = targetHeight + (isFlyingCreature ? 1.15 : 0.35);
+      const starMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+      const starGeo = new THREE.OctahedronGeometry(0.14, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const s = new THREE.Mesh(starGeo, starMat);
+        s.position.set(Math.cos(a) * 0.45, 0, Math.sin(a) * 0.45);
+        stunStars.add(s);
+      }
+      root.add(stunStars);
+
+      return {
+        root,
+        hips,
+        torso: new THREE.Group(),
+        head: new THREE.Group(),
+        leftArm: new THREE.Group(),
+        rightArm: new THREE.Group(),
+        leftLeg: new THREE.Group(),
+        rightLeg: new THREE.Group(),
+        weapon: new THREE.Group(),
+        leftWing,
+        rightWing,
+        stunStars,
+        hitFlashMaterials: inst.hitFlashMaterials,
+        baseEmissiveColors: inst.baseEmissiveColors,
+        baseEmissiveIntensities: inst.baseEmissiveIntensities,
+        isFloating: isFlyingCreature,
+        isMounted: false,
+        isWinged: Boolean(wingKind) || isFlyingCreature,
+        classId,
+        faction,
+        heroDefId,
+        isCustomModel: true,
+        customWrapper: inst.wrapper,
+        mixer: inst.mixer,
+        actions: inst.actions,
+        activeClip: inst.actions.idle ? 'idle' : undefined,
+      };
+    }
+  }
 
   const root = new THREE.Group();
   const scale = isSummon ? 0.78 : star === 3 ? 1.72 : star === 2 ? 1.44 : 1.18;
@@ -971,13 +1105,36 @@ function buildFeatheredWing(
   isGhost: boolean,
 ): THREE.Group {
   const wg = new THREE.Group();
-  const base = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 0.34), trimMat), isGhost);
-  base.position.set(dir * 0.28, 0.08, 0);
-  wg.add(base);
-  for (let i = 0; i < 3; i++) {
-    const f = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.62 - i * 0.12), featherMat), isGhost);
-    f.position.set(dir * (0.28 + i * 0.2), -0.02 + i * 0.05, -0.22);
-    f.rotation.y = dir * (0.18 + i * 0.15);
+  // Swept golden upper wing bone arch
+  const arch1 = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.18), trimMat), isGhost);
+  arch1.position.set(dir * 0.28, 0.22, 0);
+  arch1.rotation.z = dir * 0.42;
+  wg.add(arch1);
+
+  const arch2 = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.11, 0.14), trimMat), isGhost);
+  arch2.position.set(dir * 0.82, 0.42, -0.14);
+  arch2.rotation.z = dir * 0.08;
+  arch2.rotation.y = dir * 0.28;
+  wg.add(arch2);
+
+  // Layered primary & secondary sculpted tapered feathers
+  const featherShape = new THREE.Shape();
+  featherShape.moveTo(0, 0);
+  featherShape.quadraticCurveTo(0.09, -0.35, 0.04, -0.95);
+  featherShape.lineTo(0, -1.08);
+  featherShape.lineTo(-0.04, -0.95);
+  featherShape.quadraticCurveTo(-0.09, -0.35, 0, 0);
+  const fGeo = new THREE.ExtrudeGeometry(featherShape, { depth: 0.03, bevelEnabled: false });
+
+  for (let i = 0; i < 6; i++) {
+    const f = addShadow(new THREE.Mesh(fGeo, featherMat), isGhost);
+    const t = i / 5;
+    const len = 0.72 + Math.sin(t * Math.PI) * 0.42 + (i > 3 ? 0.18 : 0);
+    f.scale.set(1.05 - t * 0.18, len, 1);
+    f.position.set(dir * (0.2 + i * 0.18), 0.28 + Math.sin(t * Math.PI * 0.65) * 0.22, -0.05 - i * 0.05);
+    f.rotation.z = dir * (0.2 + i * 0.14);
+    f.rotation.y = dir * (0.14 + i * 0.08);
+    f.rotation.x = 0.18;
     wg.add(f);
   }
   return wg;

@@ -3,7 +3,8 @@ import { SPELL_BY_FACTION } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
-import { generateHeroPortraits } from './scene/PortraitRenderer.js';
+import { preloadManifestModels } from './scene/ModelLoader.js';
+import { generateHeroPortraits, refreshHeroPortraits } from './scene/PortraitRenderer.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
@@ -35,7 +36,7 @@ toastContainer.className = 'toast-container';
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
-  'Камера: WASD/ЛКМ • Поворот: Q/E • C: Замок • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция • 1/2: Бой';
+  'Камера: WASD/ЛКМ • Поворот: Q/E • C: Замок • T: Танец • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция • 1/2: Бой';
 
 function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
   const el = document.createElement('div');
@@ -166,6 +167,10 @@ const planningHud = new PlanningHUD(
     onFocusCastle() {
       if (currentSnapshot) scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
     },
+    onEmoteDance() {
+      sound.click();
+      net.sendEmoteDance();
+    },
     isMuted: () => sound.muted,
   },
   heroPortraits,
@@ -230,6 +235,11 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyC') {
     scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+    return;
+  }
+  if (e.code === 'KeyT') {
+    sound.click();
+    net.sendEmoteDance();
     return;
   }
   if (e.code === 'Escape') {
@@ -345,6 +355,12 @@ net.onMessage((msg) => {
     return;
   }
 
+  if (msg.type === 'emote_dance') {
+    sound.click();
+    scene.triggerEmoteDance(msg.playerIndex, msg.danceIndex, msg.phrase);
+    return;
+  }
+
   if (msg.type === 'snapshot') {
     currentSnapshot = msg.snapshot;
     lobbyUi.hide();
@@ -455,3 +471,11 @@ net.onMessage((msg) => {
 });
 
 net.connect();
+
+preloadManifestModels().then((loadedIds) => {
+  if (loadedIds.length === 0) return;
+  refreshHeroPortraits(heroPortraits, loadedIds);
+  scene.refreshCustomModels(selectedHeroUid);
+  planningHud.invalidate();
+  syncHud();
+});

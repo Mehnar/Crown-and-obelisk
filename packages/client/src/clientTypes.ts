@@ -16,6 +16,16 @@ export interface Obstacle {
   kind: 'rock' | 'pillar' | 'tree';
 }
 
+export interface ArenaHexTile {
+  q: number;
+  r: number;
+  x: number;
+  z: number;
+  elevation: number;
+  kind: 'arena' | 'obelisk' | 'castle' | 'slot';
+  playerIndex?: number;
+}
+
 export interface DeploymentSlot {
   slotIndex: number;
   playerIndex: number;
@@ -23,6 +33,8 @@ export interface DeploymentSlot {
   col: number;
   x: number;
   z: number;
+  q?: number;
+  r?: number;
 }
 
 export interface PlayerCorner {
@@ -38,6 +50,8 @@ export interface ArenaMap {
   round: number;
   obstacleLayoutIndex: number;
   arenaRadius: number;
+  hexRadius: number;
+  hexTiles: ArenaHexTile[];
   obeliskPos: Vec2;
   obeliskCaptureRadius: number;
   corners: PlayerCorner[];
@@ -359,5 +373,6 @@ export type S2CMessage =
   | { type: 'lobby_update'; lobby: LobbyState }
   | { type: 'snapshot'; snapshot: ClientSnapshot }
   | { type: 'battle_frame'; frame: BattleFrame }
+  | { type: 'emote_dance'; playerId: string; playerIndex: number; playerName: string; danceIndex: number; phrase: string }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'pong' };

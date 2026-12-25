@@ -14,19 +14,29 @@ export function disposeObject3D(
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    if (anyChild.geometry && (!skipGeometries || !skipGeometries.has(anyChild.geometry))) {
+    if (
+      anyChild.geometry &&
+      (!skipGeometries || !skipGeometries.has(anyChild.geometry)) &&
+      !(anyChild.geometry.userData as { sharedAsset?: boolean } | undefined)?.sharedAsset
+    ) {
       anyChild.geometry.dispose();
     }
     if (anyChild.material) {
       if (Array.isArray(anyChild.material)) {
         for (const m of anyChild.material) {
-          if (!skipMaterials || !skipMaterials.has(m)) {
+          if (
+            (!skipMaterials || !skipMaterials.has(m)) &&
+            !(m.userData as { sharedAsset?: boolean } | undefined)?.sharedAsset
+          ) {
             const tex = (m as { userData?: { ownedTexture?: THREE.Texture } }).userData?.ownedTexture;
             if (tex) tex.dispose();
             m.dispose();
           }
         }
-      } else if (!skipMaterials || !skipMaterials.has(anyChild.material)) {
+      } else if (
+        (!skipMaterials || !skipMaterials.has(anyChild.material)) &&
+        !(anyChild.material.userData as { sharedAsset?: boolean } | undefined)?.sharedAsset
+      ) {
         const tex = (anyChild.material as { userData?: { ownedTexture?: THREE.Texture } }).userData?.ownedTexture;
         if (tex) tex.dispose();
         anyChild.material.dispose();

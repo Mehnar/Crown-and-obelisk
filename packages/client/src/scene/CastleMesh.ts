@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { PLAYER_COLORS } from '@crown/data';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
+import { clearAndDisposeGroup } from './dispose.js';
+import { hasLoadedModel, instantiateModel } from './ModelLoader.js';
+import { applyDarkFantasyStyle } from './ProceduralTextures.js';
 
 interface CastleVisual {
   group: THREE.Group;
@@ -12,7 +15,14 @@ interface CastleVisual {
   hpBarBg: THREE.Mesh;
   hpBarFill: THREE.Mesh;
   shieldDome: THREE.Mesh;
-  towers: Array<{ group: THREE.Group; hpFill: THREE.Mesh; crystal: THREE.Mesh; flame: THREE.Mesh }>;
+  hasCustomKeep: boolean;
+  towers: Array<{
+    group: THREE.Group;
+    hpBg: THREE.Mesh;
+    hpFill: THREE.Mesh;
+    crystal: THREE.Mesh;
+    flame: THREE.Mesh;
+  }>;
   shakeTimer: number;
   baseX: number;
   baseZ: number;
@@ -24,6 +34,12 @@ export class CastleManager {
   private castles = new Map<number, CastleVisual>();
   public onLowHpSmoke?: (x: number, z: number) => void;
   private smokeAccum = 0;
+
+  public rebuildIfModelsLoaded(map: ArenaMap): void {
+    clearAndDisposeGroup(this.group);
+    this.castles.clear();
+    this.ensureBuilt(map);
+  }
 
   public triggerCastleShake(playerIndex: number): void {
     const vis = this.castles.get(playerIndex);
@@ -42,11 +58,16 @@ export class CastleManager {
       vis.shieldDome.visible = false;
       vis.lowHp = p.alive && ratio < 0.5;
 
-      // Evolving Town Hall central keep height
+      // Evolving Town Hall central keep height (or subtle scale bump for custom GLB)
       const thScaleY = 1 + (p.townHallLevel - 1) * 0.16;
-      vis.spireMesh.scale.y = p.alive ? thScaleY : 0.25;
-      vis.spireMesh.position.y = p.alive ? 3.4 * thScaleY : 0.6;
-      vis.spireRoof.position.y = p.alive ? 6.8 * thScaleY + 1.55 : 1.8;
+      if (!vis.hasCustomKeep) {
+        vis.spireMesh.scale.y = p.alive ? thScaleY : 0.25;
+        vis.spireMesh.position.y = p.alive ? 3.4 * thScaleY : 0.6;
+        vis.spireRoof.position.y = p.alive ? 6.8 * thScaleY + 1.55 : 1.8;
+      } else {
+        const s = 1 + (p.townHallLevel - 1) * 0.06;
+        vis.keepGroup.scale.set(s, p.alive ? s : 0.3, s);
+      }
 
       // Evolving Guild mage spire with hovering orb
       vis.guildSpire.visible = p.alive && p.guildLevel >= 2;
@@ -107,74 +128,165 @@ export class CastleManager {
 
       const keepGroup = new THREE.Group();
       keepGroup.position.set(corner.castlePos.x, 0, corner.castlePos.z);
-
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.8, metalness: 0.16, flatShading: true });
-      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.88, metalness: 0.18, flatShading: true });
-      const roofMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.14, roughness: 0.42, flatShading: true });
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.3, metalness: 0.65, flatShading: true });
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 5.8), wallMat);
-      base.position.y = 1.9;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      keepGroup.add(base);
-
-      // Gothic battlements / merlons along castle walls
-      for (let m = -2.2; m <= 2.21; m += 1.46) {
-        for (const edge of [-2.75, 2.75]) {
-          const mx = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.45), darkStoneMat);
-          mx.position.set(m, 4.16, edge);
-          keepGroup.add(mx);
-          const mz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, 0.62), darkStoneMat);
-          mz.position.set(edge, 4.16, m);
-          keepGroup.add(mz);
-        }
-      }
-
-      // Glowing faction arrow-slit windows on central spire
-      const winMat = new THREE.MeshBasicMaterial({ color });
-      for (const wy of [4.2, 5.6]) {
-        const w1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 2.82), winMat);
-        w1.position.y = wy;
-        keepGroup.add(w1);
-        const w2 = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.72, 0.28), winMat);
-        w2.position.y = wy;
-        keepGroup.add(w2);
-      }
-
-      // Gate arch facing center
-      const gate = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.2, 0.5), darkStoneMat);
       const facing = Math.atan2(-corner.castlePos.x, -corner.castlePos.z);
-      gate.position.set(Math.sin(facing) * 2.85, 1.1, Math.cos(facing) * 2.85);
-      gate.rotation.y = facing;
-      keepGroup.add(gate);
 
-      // 4 corner turrets with golden finials
-      for (const ox of [-2.45, 2.45]) {
-        for (const oz of [-2.45, 2.45]) {
-          const tur = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.15, 5.3, 6), wallMat);
-          tur.position.set(ox, 2.65, oz);
-          tur.castShadow = true;
-          keepGroup.add(tur);
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0x5c6b82, roughness: 0.72, metalness: 0.16, flatShading: true });
+      const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82, metalness: 0.2, flatShading: true });
+      const roofMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, roughness: 0.38, flatShading: true });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.28, metalness: 0.65, flatShading: true });
 
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(1.32, 2.3, 6), roofMat);
-          roof.position.set(ox, 6.3, oz);
-          roof.castShadow = true;
-          keepGroup.add(roof);
-        }
+      // Atmospheric faction-colored castle beacon light bathing ramparts & hexes
+      const beaconColor = corner.playerIndex === 0 ? 0x60a5fa : corner.playerIndex === 1 ? 0xff5722 : 0x10b981;
+      const castleLight = new THREE.PointLight(beaconColor, corner.playerIndex === 0 ? 6.8 : 9.0, 34, 1.35);
+      castleLight.position.set(0, 6.8, 0);
+      keepGroup.add(castleLight);
+      if (corner.playerIndex === 0) {
+        const warmAccent = new THREE.PointLight(0xfbbf24, 3.8, 22, 1.5);
+        warmAccent.position.set(Math.sin(facing) * 3.8, 3.8, Math.cos(facing) * 3.8);
+        keepGroup.add(warmAccent);
       }
 
-      // Central spire (scales with Town Hall level!)
+      // Carved stone bastion plinth grounding the gothic castle cleanly on elevated hexes
+      const bastion = new THREE.Mesh(
+        new THREE.CylinderGeometry(5.6, 6.4, 0.52, 8),
+        darkStoneMat,
+      );
+      bastion.position.y = 0.08;
+      bastion.receiveShadow = true;
+      keepGroup.add(bastion);
+
+      const castleModelId =
+        corner.playerIndex === 0 ? 'castle_light' : corner.playerIndex === 1 ? 'castle_dark' : 'castle_undead';
+      const customKeep = hasLoadedModel(castleModelId)
+        ? instantiateModel(castleModelId, { targetHeight: 9.2, playerColorHex: PLAYER_COLORS[corner.playerIndex] })
+        : null;
+
       const spireMesh = new THREE.Mesh(new THREE.BoxGeometry(2.7, 6.8, 2.7), wallMat);
       spireMesh.position.y = 3.4;
       spireMesh.castShadow = true;
-      keepGroup.add(spireMesh);
 
       const spireRoof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 3.2, 4), roofMat);
       spireRoof.rotation.y = Math.PI / 4;
       spireRoof.position.y = 8.4;
       spireRoof.castShadow = true;
-      keepGroup.add(spireRoof);
+
+      if (customKeep) {
+        const preset =
+          castleModelId === 'castle_dark'
+            ? 'dark_castle'
+            : castleModelId === 'castle_undead'
+              ? 'undead_castle'
+              : 'light_castle';
+        applyDarkFantasyStyle(customKeep.wrapper, preset);
+        customKeep.wrapper.rotation.y = facing;
+        customKeep.wrapper.updateMatrixWorld(true);
+        const keepBox = new THREE.Box3().setFromObject(customKeep.wrapper);
+        const keepSize = new THREE.Vector3();
+        keepBox.getSize(keepSize);
+        const maxKeepXZ = Math.max(keepSize.x, keepSize.z);
+        if (maxKeepXZ > 9.4) {
+          const clampScale = 9.4 / maxKeepXZ;
+          customKeep.wrapper.scale.multiplyScalar(clampScale);
+          customKeep.wrapper.updateMatrixWorld(true);
+          keepBox.setFromObject(customKeep.wrapper);
+        }
+        customKeep.wrapper.position.y += 0.28 - keepBox.min.y;
+        keepGroup.add(customKeep.wrapper);
+
+        // Glowing Gothic arched windows & faction spire beacons matching reference screenshot
+        const glowHex = corner.playerIndex === 0 ? 0x60a5fa : corner.playerIndex === 1 ? 0xff6b2b : 0x34d399;
+        const winGlowMat = new THREE.MeshBasicMaterial({ color: glowHex });
+        for (const [wx, wy, wz] of [
+          [-1.6, 5.2, 1.8],
+          [1.6, 5.2, 1.8],
+          [0, 6.6, 1.2],
+          [-2.2, 3.2, 2.2],
+          [2.2, 3.2, 2.2],
+        ]) {
+          const rx = wx * Math.cos(facing) + wz * Math.sin(facing);
+          const rz = -wx * Math.sin(facing) + wz * Math.cos(facing);
+          const w = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.15, 0.28), winGlowMat);
+          w.position.set(rx, wy, rz);
+          w.rotation.y = facing;
+          keepGroup.add(w);
+        }
+
+        // Dramatic fiery gate arch (Dark), sapphire archway (Light), or emerald crypt gate (Undead)
+        const gateGlow = new THREE.Mesh(
+          new THREE.CircleGeometry(1.18, 12, 0, Math.PI),
+          new THREE.MeshBasicMaterial({ color: glowHex, side: THREE.DoubleSide }),
+        );
+        gateGlow.position.set(Math.sin(facing) * 2.85, 0.45, Math.cos(facing) * 2.85);
+        gateGlow.rotation.y = facing;
+        keepGroup.add(gateGlow);
+
+        // Extra blazing rampart fire braziers on Dark (6) & Undead (4) castles
+        const brazierCount = corner.playerIndex === 1 ? 6 : corner.playerIndex === 2 ? 4 : 2;
+        const bFlameMat = new THREE.MeshBasicMaterial({
+          color: corner.playerIndex === 1 ? 0xff7b29 : corner.playerIndex === 2 ? 0x34d399 : 0xfde047,
+        });
+        for (let b = 0; b < brazierCount; b++) {
+          const ba = facing + ((b / brazierCount) - 0.42) * Math.PI * 1.15;
+          const br = b % 2 === 0 ? 4.2 : 3.2;
+          const by = b % 2 === 0 ? 3.8 : 5.4;
+          const bMesh = new THREE.Mesh(new THREE.ConeGeometry(0.38, 1.25, 6), bFlameMat);
+          bMesh.position.set(Math.sin(ba) * br, by, Math.cos(ba) * br);
+          keepGroup.add(bMesh);
+        }
+      } else {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 5.8), wallMat);
+        base.position.y = 1.9;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        keepGroup.add(base);
+
+        // Gothic battlements / merlons along castle walls
+        for (let m = -2.2; m <= 2.21; m += 1.46) {
+          for (const edge of [-2.75, 2.75]) {
+            const mx = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.45), darkStoneMat);
+            mx.position.set(m, 4.16, edge);
+            keepGroup.add(mx);
+            const mz = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, 0.62), darkStoneMat);
+            mz.position.set(edge, 4.16, m);
+            keepGroup.add(mz);
+          }
+        }
+
+        // Glowing faction arrow-slit windows on central spire
+        const winMat = new THREE.MeshBasicMaterial({ color });
+        for (const wy of [4.2, 5.6]) {
+          const w1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 2.82), winMat);
+          w1.position.y = wy;
+          keepGroup.add(w1);
+          const w2 = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.72, 0.28), winMat);
+          w2.position.y = wy;
+          keepGroup.add(w2);
+        }
+
+        // Gate arch facing center
+        const gate = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.2, 0.5), darkStoneMat);
+        gate.position.set(Math.sin(facing) * 2.85, 1.1, Math.cos(facing) * 2.85);
+        gate.rotation.y = facing;
+        keepGroup.add(gate);
+
+        // 4 corner turrets with golden finials
+        for (const ox of [-2.45, 2.45]) {
+          for (const oz of [-2.45, 2.45]) {
+            const tur = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.15, 5.3, 6), wallMat);
+            tur.position.set(ox, 2.65, oz);
+            tur.castShadow = true;
+            keepGroup.add(tur);
+
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(1.32, 2.3, 6), roofMat);
+            roof.position.set(ox, 6.3, oz);
+            roof.castShadow = true;
+            keepGroup.add(roof);
+          }
+        }
+
+        keepGroup.add(spireMesh);
+        keepGroup.add(spireRoof);
+      }
 
       // Guild Arcane Spire (appears at Guild Lv 2+)
       const guildSpire = new THREE.Group();
@@ -198,10 +310,10 @@ export class CastleManager {
 
       // Banner poles & glowing torch braziers flanking gate
       const flameMat = new THREE.MeshStandardMaterial({
-        color: 0xfbbf24,
-        emissive: 0xf97316,
-        emissiveIntensity: 1.8,
-        roughness: 0.3,
+        color: corner.playerIndex === 2 ? 0x6ee7b7 : corner.playerIndex === 0 ? 0x93c5fd : 0xfde047,
+        emissive: corner.playerIndex === 2 ? 0x10b981 : corner.playerIndex === 0 ? 0x3b82f6 : 0xf97316,
+        emissiveIntensity: 2.8,
+        roughness: 0.2,
         flatShading: true,
       });
       for (const sx of [-1.85, 1.85]) {
@@ -255,35 +367,73 @@ export class CastleManager {
 
       root.add(keepGroup);
 
-      // Defensive Towers with glowing braziers & Lv3 turret crystal
-      const towers: Array<{ group: THREE.Group; hpFill: THREE.Mesh; crystal: THREE.Mesh; flame: THREE.Mesh }> = [];
+      // Defensive Towers with glowing braziers & Lv3 turret crystal (or custom GLB)
+      const towers: Array<{
+        group: THREE.Group;
+        hpBg: THREE.Mesh;
+        hpFill: THREE.Mesh;
+        crystal: THREE.Mesh;
+        flame: THREE.Mesh;
+      }> = [];
       for (const tp of corner.towerPositions) {
         const tg = new THREE.Group();
         tg.position.set(tp.x, 0, tp.z);
 
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.38, 4.4, 6), wallMat);
-        body.position.y = 2.2;
-        body.castShadow = true;
-        body.receiveShadow = true;
-        tg.add(body);
+        const customTower = hasLoadedModel('tower')
+          ? instantiateModel('tower', { targetHeight: 4.8, playerColorHex: PLAYER_COLORS[corner.playerIndex] })
+          : null;
 
-        const top = new THREE.Mesh(new THREE.ConeGeometry(1.48, 2.0, 6), roofMat);
-        top.position.y = 5.3;
-        top.castShadow = true;
-        tg.add(top);
+        if (customTower) {
+          applyDarkFantasyStyle(customTower.wrapper, 'tower');
+          customTower.wrapper.rotation.y = facing;
+          customTower.wrapper.updateMatrixWorld(true);
+          const tBox = new THREE.Box3().setFromObject(customTower.wrapper);
+          const tSize = new THREE.Vector3();
+          tBox.getSize(tSize);
+          const maxTowerXZ = Math.max(tSize.x, tSize.z);
+          if (maxTowerXZ > 3.6) {
+            const clampScale = 3.6 / maxTowerXZ;
+            customTower.wrapper.scale.multiplyScalar(clampScale);
+            customTower.wrapper.updateMatrixWorld(true);
+            tBox.setFromObject(customTower.wrapper);
+          }
+          customTower.wrapper.position.y += 0.2 - tBox.min.y;
+          tg.add(customTower.wrapper);
+
+          // Warm carved stone bastion base plinth so towers don't look like black pipes
+          const plinth = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.65, 1.85, 0.35, 8),
+            wallMat,
+          );
+          plinth.position.y = 0.175;
+          plinth.receiveShadow = true;
+          plinth.castShadow = true;
+          tg.add(plinth);
+        } else {
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.38, 4.4, 6), wallMat);
+          body.position.y = 2.2;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          tg.add(body);
+
+          const top = new THREE.Mesh(new THREE.ConeGeometry(1.48, 2.0, 6), roofMat);
+          top.position.y = 5.3;
+          top.castShadow = true;
+          tg.add(top);
+        }
 
         const flame = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.32, 0),
           new THREE.MeshBasicMaterial({ color: 0xfb923c }),
         );
-        flame.position.y = 6.55;
+        flame.position.y = customTower ? 5.25 : 6.55;
         tg.add(flame);
 
         const crystal = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.55, 0),
           new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.9, flatShading: true }),
         );
-        crystal.position.y = 6.8;
+        crystal.position.y = customTower ? 5.55 : 6.8;
         crystal.visible = false;
         tg.add(crystal);
 
@@ -291,18 +441,18 @@ export class CastleManager {
           new THREE.PlaneGeometry(2.4, 0.32),
           new THREE.MeshBasicMaterial({ color: 0x0b1120, side: THREE.DoubleSide }),
         );
-        tHpBg.position.set(0, 7.6, 0);
+        tHpBg.position.set(0, customTower ? 6.5 : 7.6, 0);
         tg.add(tHpBg);
 
         const tHpFill = new THREE.Mesh(
           new THREE.PlaneGeometry(2.2, 0.2),
           new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
         );
-        tHpFill.position.set(0, 7.6, 0.02);
+        tHpFill.position.set(0, customTower ? 6.5 : 7.6, 0.02);
         tg.add(tHpFill);
 
         root.add(tg);
-        towers.push({ group: tg, hpFill: tHpFill, crystal, flame });
+        towers.push({ group: tg, hpBg: tHpBg, hpFill: tHpFill, crystal, flame });
       }
 
       this.group.add(root);
@@ -316,6 +466,7 @@ export class CastleManager {
         hpBarBg: hpBg,
         hpBarFill: hpFill,
         shieldDome,
+        hasCustomKeep: Boolean(customKeep),
         towers,
         shakeTimer: 0,
         baseX: corner.castlePos.x,
@@ -354,8 +505,8 @@ export class CastleManager {
         if (!t.group.visible) continue;
         t.flame.scale.setScalar(0.85 + Math.sin(timeSec * 9 + t.group.position.x) * 0.2);
         t.crystal.rotation.y = timeSec * 2.4;
-        t.group.children[4].quaternion.copy(cameraQuat);
-        t.group.children[5].quaternion.copy(cameraQuat);
+        t.hpBg.quaternion.copy(cameraQuat);
+        t.hpFill.quaternion.copy(cameraQuat);
       }
     }
   }

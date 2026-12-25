@@ -12,6 +12,7 @@ interface UnitVisual {
   hpBar: HpBarSprite;
   collider: THREE.Mesh | null;
   auraRing: THREE.Mesh | null;
+  playerIndex: number;
   targetPos: THREE.Vector3;
   targetFacing: number;
   currentFacing: number;
@@ -24,10 +25,22 @@ interface UnitVisual {
   lastAttackSeq: number;
   attackTimer: number;
   attackDur: number;
+  attackComboIdx: number;
+  activeAttack: THREE.AnimationAction | null;
+  danceTimer: number;
+  activeDance: THREE.AnimationAction | null;
   hitFlashTimer: number;
   animSeed: number;
   stunned: boolean;
   moveAmount: number;
+}
+
+interface PlanningRigMeta {
+  rig: CharacterRig;
+  playerIndex: number;
+  heroUid: string;
+  danceTimer: number;
+  activeDance: THREE.AnimationAction | null;
 }
 
 interface DyingUnit {
@@ -35,6 +48,7 @@ interface DyingUnit {
   age: number;
   duration: number;
   fallDir: number;
+  baseScale: number;
 }
 
 interface SlashArcFx {
@@ -56,6 +70,7 @@ export class UnitManager {
   public readonly group = new THREE.Group();
   private planningGroup = new THREE.Group();
   private planningRigs: CharacterRig[] = [];
+  private planningRigMeta: PlanningRigMeta[] = [];
   private planningHeroGroups = new Map<string, THREE.Group>();
   private battleUnits = new Map<string, UnitVisual>();
   private dyingUnits: DyingUnit[] = [];
@@ -80,6 +95,36 @@ export class UnitManager {
     if (phase === 'PLANNING') return this.pickablePlanningAll;
     if (phase === 'BATTLE') return this.pickableBattleAll;
     return [];
+  }
+
+  public invalidatePlanningCache(): void {
+    this.lastPlanningKey = '';
+  }
+
+  public triggerDanceForPlayer(playerIndex: number, danceIndex: number, durationSec = 3.8): void {
+    for (const meta of this.planningRigMeta) {
+      if (meta.playerIndex !== playerIndex) continue;
+      startDance(meta, danceIndex, durationSec);
+    }
+    for (const vis of this.battleUnits.values()) {
+      if (vis.playerIndex !== playerIndex) continue;
+      startDance(vis, danceIndex, durationSec);
+    }
+  }
+
+  public triggerDanceForHero(heroUid: string, danceIndex: number, durationSec = 3.6): void {
+    for (const meta of this.planningRigMeta) {
+      if (meta.heroUid !== heroUid) continue;
+      startDance(meta, danceIndex, durationSec);
+    }
+  }
+
+  public triggerVictoryDance(winnerPlayerIndex: number | null): void {
+    for (const vis of this.battleUnits.values()) {
+      if (winnerPlayerIndex === null || vis.playerIndex === winnerPlayerIndex) {
+        startDance(vis, Math.floor(Math.random() * 8), 8.0);
+      }
+    }
   }
 
   public setDraggedHeroPosition(heroUid: string | null, x: number, z: number): void {
@@ -120,6 +165,7 @@ export class UnitManager {
     this.clearBattleUnits();
     clearAndDisposeGroup(this.planningGroup, SHARED_GEOS);
     this.planningRigs = [];
+    this.planningRigMeta = [];
     this.planningHeroGroups.clear();
     this.pickableHeroes = [];
     this.pickablePlanningAll = [];
@@ -150,26 +196,35 @@ export class UnitManager {
         });
         hg.add(rig.root);
         this.planningRigs.push(rig);
+        this.planningRigMeta.push({
+          rig,
+          playerIndex: snapshot.self.playerIndex,
+          heroUid: h.uid,
+          danceTimer: 0,
+          activeDance: null,
+        });
 
         const hpBar = new HpBarSprite(false);
         const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
-        hpBar.sprite.position.y = def.id.includes('dragon') ? 3.2 : h.star === 3 ? 2.9 : 2.55;
+        const customBump = rig.isCustomModel ? (def.id.includes('dragon') ? 1.55 : def.id === 'light_griffin' ? 1.2 : 1.05) : 0;
+        hpBar.sprite.position.y = (def.id.includes('dragon') ? 3.2 : h.star === 3 ? 2.9 : 2.55) + customBump;
         hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
         hg.add(hpBar.sprite);
 
-        // Hex pedestal ring (silver 2★ / gold 3★ / subtle faction ring 1★)
+        // Hex pedestal ring (silver 2★ / gold 3★ / subtle faction ring 1★) — pointy-top aligned!
         const pedColor = isSelected ? 0xffffff : h.star === 3 ? 0xfbbf24 : h.star === 2 ? 0xe2e8f0 : FACTION_ACCENT[def.faction];
         const pedRing = new THREE.Mesh(
           new THREE.RingGeometry(1.22, 1.46, 6),
           new THREE.MeshBasicMaterial({
             color: pedColor,
             transparent: true,
-            opacity: isSelected ? 0.95 : h.star >= 2 ? 0.78 : 0.42,
+            opacity: isSelected ? 0.95 : h.star >= 2 ? 0.82 : 0.48,
             side: THREE.DoubleSide,
           }),
         );
         pedRing.rotation.x = -Math.PI / 2;
-        pedRing.position.y = 0.13;
+        pedRing.rotation.z = Math.PI / 6;
+        pedRing.position.y = 0.09;
         hg.add(pedRing);
 
         // Pulsing alert ring if hero has an unchosen 2★ or 3★ evolution!
@@ -180,7 +235,8 @@ export class UnitManager {
             new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
           );
           evoRing.rotation.x = -Math.PI / 2;
-          evoRing.position.y = 0.16;
+          evoRing.rotation.z = Math.PI / 6;
+          evoRing.position.y = 0.11;
           hg.add(evoRing);
         }
 
@@ -239,10 +295,19 @@ export class UnitManager {
           isGhost: true,
         });
         ghost.add(rig.root);
+        this.planningRigs.push(rig);
+        this.planningRigMeta.push({
+          rig,
+          playerIndex: enemy.playerIndex,
+          heroUid: gh.uid,
+          danceTimer: 0,
+          activeDance: null,
+        });
 
         const hpBar = new HpBarSprite(false);
         const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[gh.star]);
-        hpBar.sprite.position.y = def.id.includes('dragon') ? 3.2 : gh.star === 3 ? 2.9 : 2.55;
+        const customBump = rig.isCustomModel ? 1.15 : 0;
+        hpBar.sprite.position.y = (def.id.includes('dragon') ? 3.2 : gh.star === 3 ? 2.9 : 2.55) + customBump;
         hpBar.update(estMaxHp, estMaxHp, enemy.color, gh.star, Boolean(gh.artifactId), false, false);
         ghost.add(hpBar.sprite);
 
@@ -318,7 +383,8 @@ export class UnitManager {
 
         const colorHex = PLAYER_COLORS[u.playerIndex] ?? '#3b82f6';
         const hasItem = Boolean(u.artifactId);
-        const barY = isSum ? 1.75 : u.heroDefId.includes('dragon') ? 3.25 : u.star === 3 ? 2.95 : 2.6;
+        const customBump = rig.isCustomModel ? (u.heroDefId.includes('dragon') ? 1.55 : u.heroDefId === 'light_griffin' ? 1.2 : 1.05) : 0;
+        const barY = (isSum ? 1.75 : u.heroDefId.includes('dragon') ? 3.25 : u.star === 3 ? 2.95 : 2.6) + customBump;
         const hpBar = new HpBarSprite(isSum);
         hpBar.sprite.position.y = barY;
         hpBar.update(u.hp, u.maxHp, colorHex, u.star, hasItem, isSum);
@@ -343,6 +409,7 @@ export class UnitManager {
           hpBar,
           collider,
           auraRing,
+          playerIndex: u.playerIndex,
           targetPos: new THREE.Vector3(u.x, 0, u.z),
           targetFacing: u.facing,
           currentFacing: u.facing,
@@ -355,6 +422,10 @@ export class UnitManager {
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
           attackDur: 0.34,
+          attackComboIdx: 0,
+          activeAttack: null,
+          danceTimer: 0,
+          activeDance: null,
           hitFlashTimer: 0,
           animSeed: (u.x * 1.3 + u.z * 0.7) % 6.28,
           stunned: u.stunned,
@@ -394,7 +465,17 @@ export class UnitManager {
 
       if (u.attackSeq > vis.lastAttackSeq) {
         vis.lastAttackSeq = u.attackSeq;
-        vis.attackTimer = vis.attackDur;
+        if (vis.rig.isCustomModel && vis.rig.mixer && vis.rig.actions?.attacks && vis.rig.actions.attacks.length > 0) {
+          const attacks = vis.rig.actions.attacks;
+          const act = attacks[vis.attackComboIdx % attacks.length];
+          vis.attackComboIdx = (vis.attackComboIdx + 1) % attacks.length;
+          const clipDur = Math.max(0.4, act.getClip().duration);
+          vis.attackDur = Math.max(0.52, Math.min(0.88, clipDur / 1.45));
+          vis.attackTimer = vis.attackDur;
+          playCustomAttackAction(vis, act, vis.attackDur);
+        } else {
+          vis.attackTimer = vis.attackDur;
+        }
         if (vis.rig.classId === 'tank' || vis.rig.classId === 'assassin') {
           this.spawnSlashArc(vis.rig.root.position.x, vis.rig.root.position.z, vis.currentFacing, vis.rig.faction);
         }
@@ -426,6 +507,7 @@ export class UnitManager {
       age: 0,
       duration: vis.star >= 2 ? 1.25 : 0.9,
       fallDir: Math.random() > 0.5 ? 1 : -1,
+      baseScale: vis.rig.root.scale.x,
     });
   }
 
@@ -446,8 +528,23 @@ export class UnitManager {
 
   public interpolate(dt: number, timeSec: number, _cameraQuat: THREE.Quaternion): void {
     if (this.planningGroup.visible) {
-      for (let i = 0; i < this.planningRigs.length; i++) {
-        animateRigIdle(this.planningRigs[i], timeSec, i * 0.7);
+      for (let i = 0; i < this.planningRigMeta.length; i++) {
+        const meta = this.planningRigMeta[i];
+        const rig = meta.rig;
+        if (meta.danceTimer > 0) {
+          meta.danceTimer = Math.max(0, meta.danceTimer - dt);
+          if (meta.danceTimer <= 0) stopDance(meta);
+        }
+        if (rig.isCustomModel && rig.mixer) {
+          rig.mixer.update(dt);
+          if (rig.leftWing && rig.rightWing) {
+            const flap = Math.sin(timeSec * 3.4 + i * 0.7) * 0.15;
+            rig.leftWing.rotation.z = flap;
+            rig.rightWing.rotation.z = -flap;
+          }
+        } else {
+          animateRigIdle(rig, timeSec, i * 0.7);
+        }
       }
     }
 
@@ -461,11 +558,47 @@ export class UnitManager {
 
       const movingTarget = dist > 0.04 ? 1 : 0;
       vis.moveAmount += (movingTarget - vis.moveAmount) * Math.min(1, dt * 10);
-      animateRigLocomotion(vis.rig, timeSec, vis.animSeed, vis.moveAmount);
+
+      if (vis.danceTimer > 0) {
+        vis.danceTimer = Math.max(0, vis.danceTimer - dt);
+        if (vis.danceTimer <= 0 || vis.attackTimer > 0 || vis.moveAmount > 0.35) {
+          stopDance(vis);
+        }
+      }
+
+      if (vis.rig.isCustomModel && vis.rig.mixer) {
+        if (!vis.activeDance) {
+          const nextClip: 'idle' | 'walk' | 'attack' =
+            vis.attackTimer > 0 && vis.rig.actions?.attack
+              ? 'attack'
+              : vis.moveAmount > 0.15 && vis.rig.actions?.walk
+                ? 'walk'
+                : 'idle';
+          switchCustomClip(vis.rig, nextClip);
+        }
+        vis.rig.mixer.update(dt);
+        if (vis.rig.leftWing && vis.rig.rightWing) {
+          const flap = Math.sin(timeSec * (vis.moveAmount > 0.2 ? 8.5 : 3.8) + vis.animSeed) * (vis.moveAmount > 0.2 ? 0.35 : 0.16);
+          vis.rig.leftWing.rotation.z = flap;
+          vis.rig.rightWing.rotation.z = -flap;
+        }
+      } else {
+        animateRigLocomotion(vis.rig, timeSec, vis.animSeed, vis.moveAmount);
+      }
 
       if (vis.attackTimer > 0) {
         vis.attackTimer = Math.max(0, vis.attackTimer - dt);
-        animateRigAttack(vis.rig, 1 - vis.attackTimer / vis.attackDur);
+        if (!(vis.rig.isCustomModel && vis.rig.mixer && vis.rig.actions?.attacks && vis.rig.actions.attacks.length > 0)) {
+          animateRigAttack(vis.rig, 1 - vis.attackTimer / vis.attackDur);
+        }
+      } else if (vis.activeAttack) {
+        vis.activeAttack.fadeOut(0.14);
+        vis.activeAttack = null;
+        if (vis.rig.activeClip === 'attack') {
+          vis.rig.activeClip = undefined;
+        }
+      } else if (vis.rig.isCustomModel && !vis.rig.mixer) {
+        vis.rig.hips.position.z = 0;
       }
 
       if (vis.hitFlashTimer > 0) {
@@ -498,10 +631,19 @@ export class UnitManager {
       const du = this.dyingUnits[i];
       du.age += dt;
       const t = Math.min(1, du.age / du.duration);
-      const eased = 1 - Math.pow(1 - Math.min(1, t * 2.1), 3);
-      du.rig.hips.rotation.x = -eased * (Math.PI * 0.48);
-      du.rig.hips.rotation.z = eased * 0.25 * du.fallDir;
-      if (t > 0.5) du.rig.root.position.y = -((t - 0.5) / 0.5) * 1.1;
+      if (du.rig.isCustomModel && du.rig.mixer && du.rig.actions?.death) {
+        switchCustomClip(du.rig, 'death');
+        du.rig.mixer.update(dt);
+        if (t > 0.85) {
+          const s = Math.max(0.01, (1 - (t - 0.85) / 0.15) * du.baseScale);
+          du.rig.root.scale.setScalar(s);
+        }
+      } else {
+        const eased = 1 - Math.pow(1 - Math.min(1, t * 2.1), 3);
+        du.rig.hips.rotation.x = -eased * (Math.PI * 0.48);
+        du.rig.hips.rotation.z = eased * 0.25 * du.fallDir;
+        if (t > 0.5) du.rig.root.position.y = -((t - 0.5) / 0.5) * 1.1;
+      }
       if (t >= 1) {
         this.group.remove(du.rig.root);
         disposeObject3D(du.rig.root, SHARED_GEOS);
@@ -544,8 +686,85 @@ export class UnitManager {
   }
 }
 
+function startDance(
+  holder: { rig: CharacterRig; danceTimer: number; activeDance: THREE.AnimationAction | null },
+  danceIndex: number,
+  durationSec: number,
+): void {
+  const dances = holder.rig.actions?.dances;
+  if (!holder.rig.mixer || !dances || dances.length === 0) return;
+  const target = dances[Math.abs(danceIndex) % dances.length];
+  if (holder.activeDance && holder.activeDance !== target) {
+    holder.activeDance.fadeOut(0.15);
+  }
+  const idle = holder.rig.actions?.idle;
+  if (idle && idle !== target) idle.fadeOut(0.15);
+  const walk = holder.rig.actions?.walk;
+  if (walk && walk !== target) walk.fadeOut(0.15);
+  const atk = holder.rig.actions?.attack;
+  if (atk && atk !== target) atk.fadeOut(0.15);
+  target.reset().fadeIn(0.15).play();
+  holder.activeDance = target;
+  holder.danceTimer = durationSec;
+}
+
+function stopDance(holder: { rig: CharacterRig; danceTimer: number; activeDance: THREE.AnimationAction | null }): void {
+  if (!holder.activeDance) return;
+  holder.activeDance.fadeOut(0.18);
+  holder.activeDance = null;
+  holder.danceTimer = 0;
+  const idle = holder.rig.actions?.idle;
+  if (idle) {
+    idle.reset().fadeIn(0.18).play();
+    holder.rig.activeClip = 'idle';
+  }
+}
+
+function playCustomAttackAction(vis: UnitVisual, act: THREE.AnimationAction, targetDur: number): void {
+  const prev = vis.activeAttack;
+  if (prev && prev !== act) prev.fadeOut(0.1);
+  const idle = vis.rig.actions?.idle;
+  if (idle && idle !== act) idle.fadeOut(0.1);
+  const walk = vis.rig.actions?.walk;
+  if (walk && walk !== act) walk.fadeOut(0.1);
+  act.timeScale = Math.max(0.95, Math.min(2.2, act.getClip().duration / targetDur));
+  act.reset().fadeIn(0.1).play();
+  vis.activeAttack = act;
+  vis.rig.activeClip = 'attack';
+}
+
+function switchCustomClip(rig: CharacterRig, next: 'idle' | 'walk' | 'attack' | 'death'): void {
+  if (!rig.actions || rig.activeClip === next) return;
+  const target = rig.actions[next];
+  if (!target) return;
+  const prev = rig.activeClip ? rig.actions[rig.activeClip] : undefined;
+  if (next === 'attack' || next === 'death') {
+    target.reset();
+    target.fadeIn(0.08).play();
+    if (prev && prev !== target) prev.fadeOut(0.08);
+  } else {
+    target.reset().fadeIn(0.15).play();
+    if (prev && prev !== target) prev.fadeOut(0.15);
+  }
+  rig.activeClip = next;
+}
+
 function animateRigIdle(rig: CharacterRig, timeSec: number, seed: number): void {
   const breath = Math.sin(timeSec * 2.4 + seed);
+  if (rig.isCustomModel) {
+    if (rig.isFloating) {
+      const hoverBase = rig.heroDefId.includes('dragon') ? 0.92 : 0.72;
+      rig.hips.position.y = hoverBase + Math.sin(timeSec * 2.6 + seed) * 0.16;
+      rig.hips.rotation.x = Math.sin(timeSec * 1.4 + seed) * 0.04;
+      rig.hips.rotation.z = Math.sin(timeSec * 1.9 + seed) * 0.05;
+    } else {
+      rig.hips.position.y = breath * 0.03;
+      rig.hips.rotation.x = 0;
+      rig.hips.rotation.z = 0;
+    }
+    rig.hips.position.z = 0;
+    return;
+  }
   if (rig.isFloating) {
     rig.hips.position.y = (rig.heroDefId.includes('dragon') ? 0.95 : rig.heroDefId === 'undead_lich' ? 0.8 : 0.68) + breath * 0.12;
   } else {
@@ -567,6 +786,21 @@ function animateRigIdle(rig: CharacterRig, timeSec: number, seed: number): void 
 function animateRigLocomotion(rig: CharacterRig, timeSec: number, seed: number, move: number): void {
   const strideFreq = rig.isMounted ? 15 : 12;
   const phase = timeSec * strideFreq + seed;
+
+  if (rig.isCustomModel) {
+    if (rig.isFloating) {
+      const hoverBase = rig.heroDefId.includes('dragon') ? 0.96 : 0.76;
+      rig.hips.position.y = hoverBase + Math.sin(timeSec * 4.2 + seed) * 0.18;
+      rig.hips.rotation.x = move * 0.18;
+      rig.hips.rotation.z = Math.sin(timeSec * 3.1 + seed) * 0.09 * move;
+    } else {
+      const bob = Math.abs(Math.sin(phase)) * 0.11 * move + Math.sin(timeSec * 2.4 + seed) * 0.03 * (1 - move);
+      rig.hips.position.y = bob;
+      rig.hips.rotation.x = move * 0.14;
+      rig.hips.rotation.z = Math.sin(phase) * 0.07 * move;
+    }
+    return;
+  }
 
   if (rig.isFloating) {
     const baseY = rig.heroDefId.includes('dragon') ? 0.98 : rig.heroDefId === 'undead_lich' ? 0.82 : 0.68;
@@ -605,6 +839,22 @@ function animateRigLocomotion(rig: CharacterRig, timeSec: number, seed: number, 
 }
 
 function animateRigAttack(rig: CharacterRig, t: number): void {
+  if (rig.isCustomModel) {
+    if (t < 0.28) {
+      const p = t / 0.28;
+      rig.hips.position.z = -p * 0.18;
+      rig.hips.rotation.x = -p * 0.16;
+    } else if (t < 0.58) {
+      const p = (t - 0.28) / 0.3;
+      rig.hips.position.z = -0.18 + p * 0.62;
+      rig.hips.rotation.x = -0.16 + p * 0.38;
+    } else {
+      const p = (t - 0.58) / 0.42;
+      rig.hips.position.z = 0.44 * (1 - p);
+      rig.hips.rotation.x = 0.22 * (1 - p);
+    }
+    return;
+  }
   if (rig.heroDefId === 'light_catapult') {
     // Catapult arm snap forward!
     rig.rightArm.rotation.x = t < 0.4 ? (t / 0.4) * 1.3 : 1.3 * (1 - (t - 0.4) / 0.6);

@@ -16,6 +16,16 @@ export interface Obstacle {
   kind: 'rock' | 'pillar' | 'tree';
 }
 
+export interface ArenaHexTile {
+  q: number;
+  r: number;
+  x: number;
+  z: number;
+  elevation: number;
+  kind: 'arena' | 'obelisk' | 'castle' | 'slot';
+  playerIndex?: number;
+}
+
 export interface DeploymentSlot {
   slotIndex: number; // 0..11 (4x3 grid)
   playerIndex: number;
@@ -23,6 +33,8 @@ export interface DeploymentSlot {
   col: number; // 0..3
   x: number;
   z: number;
+  q?: number;
+  r?: number;
 }
 
 export interface PlayerCorner {
@@ -38,6 +50,8 @@ export interface ArenaMap {
   round: number;
   obstacleLayoutIndex: number;
   arenaRadius: number;
+  hexRadius: number;
+  hexTiles: ArenaHexTile[];
   obeliskPos: Vec2;
   obeliskCaptureRadius: number;
   corners: PlayerCorner[];

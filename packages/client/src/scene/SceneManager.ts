@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { BattleFrame, ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
@@ -29,9 +30,9 @@ export class SceneManager {
   private currentTarget = new THREE.Vector3(0, 0, 10);
   private desiredYaw = 0;
   private currentYaw = 0;
-  private desiredDist = 54;
-  private currentDist = 54;
-  private camPitch = 0.84;
+  private desiredDist = 74;
+  private currentDist = 74;
+  private camPitch = 0.76;
   private shakeIntensity = 0;
 
   // Uses physical KeyboardEvent.code (KeyW, KeyA, KeyS, KeyD, KeyQ, KeyE...) so Russian layout works!
@@ -69,35 +70,40 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.24;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0a0f1c);
-    this.scene.fog = new THREE.FogExp2(0x0d1424, 0.0052);
+    this.scene.background = new THREE.Color(0x0f1f28);
+    this.scene.fog = new THREE.FogExp2(0x162d38, 0.0046);
 
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 280);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.92;
+    pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e1b2e, 0.72);
+    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 320);
+
+    const hemi = new THREE.HemisphereLight(0xaad0ee, 0x203136, 1.18);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffd9a0, 1.85);
-    sun.position.set(36, 58, 28);
+    const sun = new THREE.DirectionalLight(0xf3f9ff, 1.9);
+    sun.position.set(34, 54, 24);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 170;
-    const d = 52;
+    sun.shadow.camera.far = 175;
+    const d = 54;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.95);
-    rim.position.set(-42, 26, -38);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 0.58);
+    rim.position.set(-38, 28, -30);
     this.scene.add(rim);
-    const obeliskGlow = new THREE.PointLight(0x38bdf8, 4.5, 28, 1.4);
-    obeliskGlow.position.set(0, 5.2, 0);
+    const obeliskGlow = new THREE.PointLight(0x38bdf8, 8.8, 32, 1.32);
+    obeliskGlow.position.set(0, 4.8, 0);
     this.scene.add(obeliskGlow);
 
     this.mapMesh = new MapMesh();
@@ -132,6 +138,28 @@ export class SceneManager {
   public setTargetingMode(mode: { kind: 'horn' | 'spell'; radius: number; color: number } | null): void {
     this.targetingMode = mode;
     if (!mode) this.effects.setReticle(false);
+  }
+
+  public refreshCustomModels(selectedHeroUid: string | null): void {
+    this.units.invalidatePlanningCache();
+    this.mapMesh.refreshEnvironmentModels(this.lastSnapshot?.map ?? null);
+    if (this.lastSnapshot) {
+      this.castles.rebuildIfModelsLoaded(this.lastSnapshot.map);
+      this.applySnapshot(this.lastSnapshot, selectedHeroUid);
+    }
+  }
+
+  public triggerEmoteDance(playerIndex: number, danceIndex: number, phrase: string): void {
+    this.units.triggerDanceForPlayer(playerIndex, danceIndex, 3.8);
+    if (!this.lastSnapshot) return;
+    const corner = this.lastSnapshot.map.corners[playerIndex];
+    if (!corner) return;
+    const pos = corner.slots[1] ?? corner.castlePos;
+    this.floatingText.spawn(`🕺 ${phrase}`, pos.x, 4.4, pos.z, {
+      color: '#fde047',
+      size: 'lg',
+      duration: 2.2,
+    });
   }
 
   public applySnapshot(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
@@ -172,6 +200,7 @@ export class SceneManager {
             size: 'lg',
             duration: 1.5,
           });
+          this.units.triggerDanceForHero(merged.uid, Math.floor(Math.random() * 8), 3.6);
         }
       }
     } else if (snapshot.phase === 'ROUND_SUMMARY' || snapshot.phase === 'GAME_OVER') {
@@ -179,6 +208,9 @@ export class SceneManager {
       if (prevPhase !== snapshot.phase) {
         this.effects.clearAll();
         this.setTargetingMode(null);
+        const winnerId = snapshot.lastSummary?.survivorPlayerId ?? snapshot.winnerId ?? null;
+        const winnerIdx = winnerId ? (this.playerIndexById.get(winnerId) ?? null) : null;
+        this.units.triggerVictoryDance(winnerIdx);
       }
     } else {
       this.mapMesh.setSlotsVisible(false, null);
@@ -230,9 +262,10 @@ export class SceneManager {
   public focusCastle(playerIndex: number, snapshot: ClientSnapshot): void {
     const c = snapshot.map.corners[playerIndex];
     if (!c) return;
-    this.desiredTarget.set(c.castlePos.x * 0.42, 0, c.castlePos.z * 0.42);
+    // Frame entire triangular plateau with all 3 castles visible above the bottom HUD
+    this.desiredTarget.set(c.castlePos.x * 0.34, 0, c.castlePos.z * 0.34);
     this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 60;
+    this.desiredDist = 74;
   }
 
   public focusObelisk(): void {

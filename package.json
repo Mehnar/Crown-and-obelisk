@@ -13,6 +13,7 @@
     "build:client": "npm -w @crown/client run build",
     "build": "npm run build:data && npm run build:core && npm run build:server && npm run build:client",
     "test": "npm -w @crown/core test",
+    "sync-models": "node scripts/sync-models.mjs",
     "dev:server": "npm -w @crown/server run dev",
     "dev:client": "npm -w @crown/client run dev",
     "dev": "concurrently -n server,client -c cyan,yellow \"npm run dev:server\" \"npm run dev:client\"",

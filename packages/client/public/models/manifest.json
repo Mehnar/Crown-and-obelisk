@@ -1,0 +1,264 @@
+{
+  "models": {
+    "castle_dark": {
+      "file": "castle_dark.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "castle_light": {
+      "file": "castle_light.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "castle_undead": {
+      "file": "castle_undead.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "dark_bomber": {
+      "file": "dark_orc.fbx",
+      "scale": 0.94,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fdba74",
+      "emissiveTint": "#c2410c",
+      "emissiveIntensity": 0.34,
+      "animStyle": "heavy"
+    },
+    "dark_dragon": {
+      "file": "dark_dragon.glb",
+      "scale": 0.62,
+      "rotationY": 0,
+      "yOffset": 0.15,
+      "tint": "#ef4444",
+      "emissiveTint": "#ea580c",
+      "emissiveIntensity": 0.34
+    },
+    "dark_imp_master": {
+      "file": "dark_imp_master.fbx",
+      "scale": 1.02,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#ff9b85",
+      "emissiveTint": "#b91c1c",
+      "emissiveIntensity": 0.28,
+      "animStyle": "claw"
+    },
+    "dark_orc": {
+      "file": "dark_orc.fbx",
+      "scale": 1.08,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#9be06c",
+      "emissiveTint": "#7f1d1d",
+      "emissiveIntensity": 0.2,
+      "animStyle": "heavy"
+    },
+    "dark_rider": {
+      "file": "light_paladin.fbx",
+      "scale": 1.08,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#f87171",
+      "emissiveTint": "#7f1d1d",
+      "emissiveIntensity": 0.32,
+      "animStyle": "shield"
+    },
+    "dark_warlock": {
+      "file": "dark_warlock.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#e9a8f2",
+      "emissiveTint": "#86198f",
+      "emissiveIntensity": 0.28,
+      "animStyle": "cast"
+    },
+    "light_archangel": {
+      "file": "light_archangel.fbx",
+      "scale": 1.06,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fffbeb",
+      "emissiveTint": "#fbbf24",
+      "emissiveIntensity": 0.34,
+      "wings": "angel",
+      "animStyle": "shield"
+    },
+    "light_archer": {
+      "file": "light_archer.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fef9c3",
+      "emissiveTint": "#ca8a04",
+      "emissiveIntensity": 0.22,
+      "animStyle": "ranged"
+    },
+    "light_catapult": {
+      "file": "light_catapult.glb",
+      "scale": 0.92,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#d6b892",
+      "emissiveTint": "#78350f",
+      "emissiveIntensity": 0.14
+    },
+    "light_cleric": {
+      "file": "undead_necro.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fff6cc",
+      "emissiveTint": "#d97706",
+      "emissiveIntensity": 0.28,
+      "animStyle": "cast"
+    },
+    "light_griffin": {
+      "file": "light_griffin.glb",
+      "scale": 0.85,
+      "rotationY": 3.1416,
+      "yOffset": 0.25,
+      "tint": "#fef08a",
+      "emissiveTint": "#d97706",
+      "emissiveIntensity": 0.24
+    },
+    "light_paladin": {
+      "file": "light_paladin.fbx",
+      "scale": 1.02,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fff4cc",
+      "emissiveTint": "#f59e0b",
+      "emissiveIntensity": 0.24,
+      "animStyle": "shield"
+    },
+    "obs_pillar": {
+      "file": "obs_pillar.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "obs_rock": {
+      "file": "obs_rock.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "obs_tree": {
+      "file": "obs_tree.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "summon_imp": {
+      "file": "dark_imp_master.fbx",
+      "scale": 0.85,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fb923c",
+      "emissiveTint": "#c2410c",
+      "emissiveIntensity": 0.34,
+      "animStyle": "claw"
+    },
+    "summon_skeleton": {
+      "file": "summon_skeleton.fbx",
+      "scale": 0.96,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#d1fae5",
+      "emissiveTint": "#047857",
+      "emissiveIntensity": 0.24,
+      "animStyle": "claw"
+    },
+    "tower": {
+      "file": "tower.glb",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0
+    },
+    "undead_crossbow": {
+      "file": "undead_crossbow.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#a7f3d0",
+      "emissiveTint": "#047857",
+      "emissiveIntensity": 0.25,
+      "animStyle": "ranged"
+    },
+    "undead_dragon": {
+      "file": "undead_dragon.glb",
+      "scale": 0.65,
+      "rotationY": 0,
+      "yOffset": 0.25,
+      "tint": "#d9f99d",
+      "emissiveTint": "#10b981",
+      "emissiveIntensity": 0.42
+    },
+    "undead_golem": {
+      "file": "undead_golem.fbx",
+      "scale": 1.12,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#99d6bd",
+      "emissiveTint": "#065f46",
+      "emissiveIntensity": 0.26,
+      "animStyle": "heavy"
+    },
+    "undead_lich": {
+      "file": "dark_warlock.fbx",
+      "scale": 1.04,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#a5f3fc",
+      "emissiveTint": "#22d3ee",
+      "emissiveIntensity": 0.36,
+      "animStyle": "cast"
+    },
+    "undead_necro": {
+      "file": "undead_necro.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#99f6e4",
+      "emissiveTint": "#10b981",
+      "emissiveIntensity": 0.34,
+      "animStyle": "cast"
+    },
+    "undead_vampire": {
+      "file": "undead_vampire.fbx",
+      "scale": 1,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#e2e8f0",
+      "emissiveTint": "#4c1d95",
+      "emissiveIntensity": 0.26,
+      "animStyle": "claw"
+    }
+  },
+  "anims": {
+    "attack_cast": "anims/attack_cast.fbx",
+    "attack_cast_2": "anims/attack_cast_2.fbx",
+    "attack_claw_1": "anims/attack_claw_1.fbx",
+    "attack_claw_2": "anims/attack_claw_2.fbx",
+    "attack_heavy_1": "anims/attack_heavy_1.fbx",
+    "attack_heavy_2": "anims/attack_heavy_2.fbx",
+    "attack_melee": "anims/attack_melee.fbx",
+    "attack_melee_2": "anims/attack_melee_2.fbx",
+    "attack_ranged": "anims/attack_ranged.fbx",
+    "attack_ranged_2": "anims/attack_ranged_2.fbx",
+    "dance_break": "anims/dance_break.fbx",
+    "dance_hiphop": "anims/dance_hiphop.fbx",
+    "dance_macarena": "anims/dance_macarena.fbx",
+    "dance_silly": "anims/dance_silly.fbx",
+    "death": "anims/death.fbx",
+    "idle": "anims/idle.fbx",
+    "idle_neutral": "anims/idle_neutral.fbx",
+    "walk": "anims/walk.fbx",
+    "walk_neutral": "anims/walk_neutral.fbx"
+  }
+}

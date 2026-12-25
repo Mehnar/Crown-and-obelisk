@@ -26,6 +26,7 @@ export type C2SMessage =
   | { type: 'restart_match' }
   | { type: 'planning_cmd'; cmd: PlanningCommand }
   | { type: 'battle_cmd'; cmd: BattleCommand }
+  | { type: 'emote_dance' }
   | { type: 'ping' };
 
 export type S2CMessage =
@@ -33,5 +34,6 @@ export type S2CMessage =
   | { type: 'lobby_update'; lobby: LobbyState }
   | { type: 'snapshot'; snapshot: ClientSnapshot }
   | { type: 'battle_frame'; frame: BattleFrame }
+  | { type: 'emote_dance'; playerId: string; playerIndex: number; playerName: string; danceIndex: number; phrase: string }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'pong' };

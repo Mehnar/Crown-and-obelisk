@@ -30,7 +30,7 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 function getCacheControl(relPath: string, ext: string): string {
-  if (ext === '.html') return 'no-cache';
+  if (ext === '.html' || relPath.endsWith('manifest.json')) return 'no-store';
   if (relPath.startsWith('assets/')) return 'public, max-age=31536000, immutable';
   if (relPath.startsWith('sprites/') || relPath.startsWith('models/')) {
     return 'public, max-age=604800';
@@ -137,6 +137,8 @@ wss.on('connection', (ws) => {
       room.handlePlanningCmd(playerId, msg.cmd);
     } else if (msg.type === 'battle_cmd') {
       room.handleBattleCmd(playerId, msg.cmd);
+    } else if (msg.type === 'emote_dance') {
+      room.handleEmoteDance(playerId);
     }
   });
 
