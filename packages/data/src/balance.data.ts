@@ -34,6 +34,10 @@ export const BALANCE: BalanceConfig = {
   obeliskStrikeGold: 2,
   obeliskMaxGoldPerRound: 6,
   hornDurationSec: 6.0,
+  hornSiegeDurationSec: 7.5,
+  hornFocusDurationSec: 6.5,
+  hornSiegeDmgBonus: 0.15,
+  hornFocusDmgBonus: 0.1,
   hornMaxHeroes: 4,
   maxSummonsPerPlayer: 7,
   poolCountsByTier: {

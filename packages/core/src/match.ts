@@ -175,7 +175,7 @@ export class MatchEngine {
       return { ok: false, error: 'Игрок не найден или выбыл.' };
     }
     if (cmd.type === 'cast_horn') {
-      return castBattleHorn(this.state.battle, playerId, cmd.x, cmd.z);
+      return castBattleHorn(this.state.battle, playerId, cmd.x, cmd.z, cmd.targetId, cmd.targetKind);
     }
     return castGuildSpell(this.state.battle, player, cmd.x, cmd.z);
   }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { BALANCE } from '@crown/data';
+import { BALANCE, HERO_MAP } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
@@ -13,7 +13,14 @@ export interface SceneCallbacks {
   onInspectUnit: (info: InspectedUnitInfo | null) => void;
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
-  onClickGround: (x: number, z: number) => void;
+  onClickGround: (
+    x: number,
+    z: number,
+    target?: { targetId: string; targetKind: 'unit' | 'tower' | 'castle' },
+  ) => void;
+  onTargetingPreview?: (
+    preview: { mode: 'rally' | 'siege' | 'focus' | 'spell'; label: string; sub: string; x: number; y: number } | null,
+  ) => void;
   onRightClickGround?: (x: number, z: number) => void;
   onRightClickHero?: (heroUid: string) => void;
   onFieldDragState?: (heroUid: string | null, overBench: boolean) => void;
@@ -53,6 +60,7 @@ export class SceneManager {
   private mouseNdc = new THREE.Vector2();
   private targetingMode: { kind: 'horn' | 'spell'; radius: number; color: number } | null = null;
   private lastSnapshot: ClientSnapshot | null = null;
+  private lastBattleFrame: BattleFrame | null = null;
   private timeSec = 0;
   private lastFrameTime = performance.now();
   private rafId = 0;
@@ -143,7 +151,136 @@ export class SceneManager {
 
   public setTargetingMode(mode: { kind: 'horn' | 'spell'; radius: number; color: number } | null): void {
     this.targetingMode = mode;
-    if (!mode) this.effects.setReticle(false);
+    if (!mode) {
+      this.effects.setReticle(false);
+      this.callbacks.onTargetingPreview?.(null);
+    }
+  }
+
+  private resolveHornHover(clientX: number, clientY: number): {
+    mode: 'rally' | 'siege' | 'focus';
+    color: number;
+    radius: number;
+    x: number;
+    z: number;
+    targetId?: string;
+    targetKind?: 'unit' | 'tower' | 'castle';
+    label: string;
+    sub: string;
+  } | null {
+    this.updateMouseNdc(clientX, clientY);
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const selfIdx = this.lastSnapshot?.self.playerIndex ?? -1;
+
+    // 1) Raycast alive enemy unit first
+    const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
+    if (bHits.length > 0) {
+      const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+      if (info && info.isEnemy && info.unitId) {
+        const liveU = this.lastBattleFrame?.units.find((u) => u.id === info.unitId && u.alive);
+        if (liveU) {
+          const heroName = HERO_MAP[liveU.heroDefId]?.name ?? 'враг';
+          return {
+            mode: 'focus',
+            color: 0xef4444,
+            radius: 2.4,
+            x: liveU.x,
+            z: liveU.z,
+            targetId: liveU.id,
+            targetKind: 'unit',
+            label: `🎯 ФОКУС: ${heroName}`,
+            sub: '+30% скор., +10% урон, игнор др. врагов',
+          };
+        }
+      }
+    }
+
+    const pt = this.raycastGround();
+    if (!pt) return null;
+
+    if (this.lastBattleFrame && this.lastSnapshot) {
+      // 2) Enemy tower within snap radius
+      const nearTower = this.lastBattleFrame.towers
+        .filter((t) => t.alive && t.playerIndex !== selfIdx && Math.hypot(t.x - pt.x, t.z - pt.z) <= 4.5)
+        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+      if (nearTower) {
+        return {
+          mode: 'siege',
+          color: 0xf97316,
+          radius: 3.6,
+          x: nearTower.x,
+          z: nearTower.z,
+          targetId: nearTower.id,
+          targetKind: 'tower',
+          label: '🏰 ПРОРЫВ: Осада башни',
+          sub: '+30% скор., +15% урон, игнор боя',
+        };
+      }
+
+      // 3) Enemy castle within snap radius
+      const nearCastle = this.lastBattleFrame.castles
+        .filter((c) => c.alive && c.playerIndex !== selfIdx && Math.hypot(c.x - pt.x, c.z - pt.z) <= 7.5)
+        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+      if (nearCastle) {
+        if (!nearCastle.shieldActive) {
+          return {
+            mode: 'siege',
+            color: 0xf97316,
+            radius: 6.2,
+            x: nearCastle.x,
+            z: nearCastle.z,
+            targetId: nearCastle.id,
+            targetKind: 'castle',
+            label: '🏰 ПРОРЫВ: Осада замка',
+            sub: '+30% скор., +15% урон, игнор боя',
+          };
+        }
+        return {
+          mode: 'rally',
+          color: 0xfbbf24,
+          radius: 6.0,
+          x: pt.x,
+          z: pt.z,
+          label: '🛡 Замок под щитом → 🚩 СБОР',
+          sub: 'Атака-марш (+25% скор., бой по пути)',
+        };
+      }
+
+      // 4) Nearby enemy hero near ground click
+      const nearHero = this.lastBattleFrame.units
+        .filter(
+          (u) =>
+            u.alive &&
+            u.playerIndex !== selfIdx &&
+            u.role === 'hero' &&
+            Math.hypot(u.x - pt.x, u.z - pt.z) <= 3.0,
+        )
+        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+      if (nearHero) {
+        const heroName = HERO_MAP[nearHero.heroDefId]?.name ?? 'враг';
+        return {
+          mode: 'focus',
+          color: 0xef4444,
+          radius: 2.4,
+          x: nearHero.x,
+          z: nearHero.z,
+          targetId: nearHero.id,
+          targetKind: 'unit',
+          label: `🎯 ФОКУС: ${heroName}`,
+          sub: '+30% скор., +10% урон, игнор др. врагов',
+        };
+      }
+    }
+
+    return {
+      mode: 'rally',
+      color: 0xfbbf24,
+      radius: 6.0,
+      x: pt.x,
+      z: pt.z,
+      label: '🚩 СБОР: Атака-марш',
+      sub: '+25% скор., дерутся с врагами по пути',
+    };
   }
 
   public refreshCustomModels(selectedHeroUid: string | null): void {
@@ -210,6 +347,7 @@ export class SceneManager {
         }
       }
     } else if (snapshot.phase === 'ROUND_SUMMARY' || snapshot.phase === 'GAME_OVER') {
+      this.lastBattleFrame = null;
       this.mapMesh.setSlotsVisible(false, null);
       if (prevPhase !== snapshot.phase) {
         this.effects.clearAll();
@@ -219,11 +357,13 @@ export class SceneManager {
         this.units.triggerVictoryDance(winnerIdx);
       }
     } else {
+      if (snapshot.phase !== 'BATTLE') this.lastBattleFrame = null;
       this.mapMesh.setSlotsVisible(false, null);
     }
   }
 
   public applyBattleFrame(frame: BattleFrame): void {
+    this.lastBattleFrame = frame;
     this.castles.syncFromBattleFrame(frame);
     this.units.syncBattleFrame(frame);
     this.effects.syncBattleFrame(frame);
@@ -336,6 +476,7 @@ export class SceneManager {
   public enterLobbyMode(): void {
     this.currentPhase = 'LOBBY';
     this.lastSnapshot = null;
+    this.lastBattleFrame = null;
     this.hasSelectedHero = false;
     this.dragHeroUid = null;
     this.setTargetingMode(null);
@@ -395,6 +536,7 @@ export class SceneManager {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
     dom.addEventListener('mouseleave', () => {
       this.callbacks.onHoverUnit?.(null, 0, 0);
+      this.callbacks.onTargetingPreview?.(null);
     });
 
     dom.addEventListener('mousedown', (e) => {
@@ -411,6 +553,19 @@ export class SceneManager {
 
       if (e.button === 0) {
         if (this.targetingMode) {
+          if (this.targetingMode.kind === 'horn') {
+            const res = this.resolveHornHover(e.clientX, e.clientY);
+            if (res) {
+              this.callbacks.onClickGround(
+                res.x,
+                res.z,
+                res.targetId && res.targetKind
+                  ? { targetId: res.targetId, targetKind: res.targetKind }
+                  : undefined,
+              );
+            }
+            return;
+          }
           const pt = this.raycastGround();
           if (pt) this.callbacks.onClickGround(pt.x, pt.z);
           return;
@@ -556,6 +711,24 @@ export class SceneManager {
       if (this.targetingMode) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
         dom.style.cursor = 'crosshair';
+        if (this.targetingMode.kind === 'horn') {
+          const res = this.resolveHornHover(e.clientX, e.clientY);
+          if (res) {
+            this.effects.setReticle(true, res.x, res.z, res.radius, res.color);
+            this.callbacks.onTargetingPreview?.({
+              mode: res.mode,
+              label: res.label,
+              sub: res.sub,
+              x: e.clientX,
+              y: e.clientY,
+            });
+          } else {
+            this.effects.setReticle(false);
+            this.callbacks.onTargetingPreview?.(null);
+          }
+          return;
+        }
+        this.callbacks.onTargetingPreview?.(null);
         const pt = this.raycastGround();
         if (pt) this.effects.setReticle(true, pt.x, pt.z, this.targetingMode.radius, this.targetingMode.color);
         return;
