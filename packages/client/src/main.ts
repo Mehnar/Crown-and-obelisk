@@ -37,7 +37,7 @@ toastContainer.className = 'toast-container';
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
-  'Камера: WASD/ЛКМ • Поворот: Q/E • C: Замок • T: Танец • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция • 1/2: Бой';
+  'Камера: WASD/ЛКМ • Q/E: Поворот • C: Замок • T: Танец • Space: Обелиск • 1–4/ПКМ: Маршрут • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция';
 
 function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
   const el = document.createElement('div');
@@ -99,6 +99,33 @@ const scene = new SceneManager(canvasRoot, {
       net.sendBattle({ type: 'cast_spell', x, z });
     }
     setTargeting(null);
+  },
+  onRightClickGround(x, z) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !selectedHeroUid) return;
+    const corner = currentSnapshot.map.corners[currentSnapshot.self.playerIndex];
+    if (!corner) return;
+    const n = currentSnapshot.map.playerCount;
+    const leftIdx = (currentSnapshot.self.playerIndex + 1) % n;
+    const rightIdx = n === 2 ? leftIdx : (currentSnapshot.self.playerIndex - 1 + n) % n;
+    const distObelisk = Math.hypot(x, z);
+    const candidates: Array<{ route: 'center' | 'left' | 'right' | 'guard'; d: number }> = [
+      { route: 'center', d: distObelisk <= 11 ? distObelisk * 0.55 : distObelisk },
+      { route: 'guard', d: Math.hypot(x - corner.castlePos.x, z - corner.castlePos.z) },
+      {
+        route: 'left',
+        d: Math.hypot(x - currentSnapshot.map.corners[leftIdx].castlePos.x, z - currentSnapshot.map.corners[leftIdx].castlePos.z),
+      },
+    ];
+    if (n >= 3) {
+      candidates.push({
+        route: 'right',
+        d: Math.hypot(x - currentSnapshot.map.corners[rightIdx].castlePos.x, z - currentSnapshot.map.corners[rightIdx].castlePos.z),
+      });
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    const chosen = candidates[0].route;
+    sound.click();
+    net.sendPlanning({ type: 'set_route', heroUid: selectedHeroUid, route: chosen });
   },
 });
 
@@ -258,6 +285,20 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (currentSnapshot.phase === 'PLANNING' && currentSnapshot.self.alive) {
+    if (selectedHeroUid && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) {
+      const routeByKey: Record<string, 'center' | 'left' | 'right' | 'guard'> = {
+        Digit1: 'center',
+        Digit2: 'left',
+        Digit3: 'right',
+        Digit4: 'guard',
+      };
+      const route = routeByKey[e.code];
+      if (route) {
+        sound.click();
+        net.sendPlanning({ type: 'set_route', heroUid: selectedHeroUid, route });
+      }
+      return;
+    }
     if (e.code === 'KeyR') {
       sound.click();
       net.sendPlanning({ type: 'reroll_shop' });

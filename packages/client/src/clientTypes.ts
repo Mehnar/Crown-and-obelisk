@@ -97,12 +97,41 @@ export interface ActiveSynergyInfo {
   description: string;
 }
 
+export interface FactionSynergyBonus {
+  armor: number;
+  healMult: number;
+  regenPct: number;
+  damageMult: number;
+  atkSpeedMult: number;
+  lifesteal: number;
+  hpMult: number;
+  skeletonOnDeathChance: number;
+}
+
 export interface ComputedPlayerSynergies {
   uniqueHeroCount: number;
   factionCounts: Record<FactionId, number>;
   classCounts: Record<ClassId, number>;
   activeList: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  factionBonuses?: Record<FactionId, FactionSynergyBonus>;
+  allArmor?: number;
+  allHealMult?: number;
+  allRegenPct?: number;
+  allDamageMult?: number;
+  allAtkSpeedMult?: number;
+  allLifesteal?: number;
+  allHpMult?: number;
+  tankHpMult?: number;
+  tankArmor?: number;
+  tankReflect?: number;
+  rangedAtkSpeedMult?: number;
+  rangedRangeBonus?: number;
+  rangedCritChance?: number;
+  rangedCritMult?: number;
+  assassinMoveSpeedMult?: number;
+  siegeBonus?: number;
+  siegeAoeBonus?: number;
   extraSpellCharges: number;
 }
 

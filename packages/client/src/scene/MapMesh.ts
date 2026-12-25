@@ -537,7 +537,7 @@ export class MapMesh {
     return this.slotMeshes.map((s) => s.mesh);
   }
 
-  public updateRouteArrows(snapshot: ClientSnapshot): void {
+  public updateRouteArrows(snapshot: ClientSnapshot, selectedHeroUid: string | null = null): void {
     if (snapshot.phase !== 'PLANNING') {
       if (this.routesKey !== '') {
         this.routesKey = '';
@@ -547,7 +547,7 @@ export class MapMesh {
     }
 
     const newKey =
-      `${snapshot.round}|${snapshot.self.playerIndex}|` +
+      `${snapshot.round}|${snapshot.self.playerIndex}|${selectedHeroUid ?? ''}|` +
       snapshot.self.heroes
         .filter((s) => s.slotIndex !== null)
         .map((s) => `${s.uid}:${s.slotIndex}:${s.route}`)
@@ -576,6 +576,7 @@ export class MapMesh {
       const slot = corner.slots[sq.slotIndex];
       if (!slot) continue;
 
+      const isSelected = sq.uid === selectedHeroUid;
       let tx = 0;
       let tz = 0;
       if (sq.route === 'center') {
@@ -592,22 +593,60 @@ export class MapMesh {
         tz = snapshot.map.corners[rightIdx].castlePos.z;
       }
 
-      const dx = tx - slot.x;
-      const dz = tz - slot.z;
-      const fullDist = Math.hypot(dx, dz) || 1;
-      const nx = dx / fullDist;
-      const nz = dz / fullDist;
       const color = routeColors[sq.route];
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
+      const start = new THREE.Vector3(slot.x, 0.28, slot.z);
+      const end = new THREE.Vector3(tx, 0.28, tz);
 
-      const chevronCount = Math.min(4, Math.max(2, Math.floor(fullDist / 6)));
-      for (let i = 1; i <= chevronCount; i++) {
-        const d = 1.9 + i * 1.95;
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.96, 4), mat);
-        cone.rotation.x = Math.PI / 2;
-        cone.rotation.z = -Math.atan2(nx, nz);
-        cone.position.set(slot.x + nx * d, 0.28, slot.z + nz * d);
-        this.arrowsGroup.add(cone);
+      // Curved outer flank control point matching packages/core/src/combat.ts
+      let mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
+      if (sq.route === 'left' || sq.route === 'right') {
+        const own = corner.castlePos;
+        const mX = (own.x + tx) * 0.5;
+        const mZ = (own.z + tz) * 0.5;
+        const mLen = Math.hypot(mX, mZ) || 1;
+        mid.set((mX / mLen) * 26.5, 0.28, (mZ / mLen) * 26.5);
+      }
+      const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+
+      if (isSelected) {
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.94 });
+        const curveLen = curve.getLength();
+        const dashCount = Math.max(4, Math.min(16, Math.floor(curveLen / 2.8)));
+        for (let i = 1; i < dashCount; i++) {
+          const t = i / dashCount;
+          const pt = curve.getPoint(t);
+          const tan = curve.getTangent(t);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 3), mat);
+          cone.scale.set(1.0, 1.0, 0.3);
+          cone.rotation.x = Math.PI / 2;
+          cone.rotation.z = -Math.atan2(tan.x, tan.z);
+          cone.position.copy(pt);
+          this.arrowsGroup.add(cone);
+        }
+
+        // Destination beacon ring at target point
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(sq.route === 'center' ? 7.0 : 1.75, sq.route === 'center' ? 7.55 : 2.25, 24),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(tx, 0.14, tz);
+        this.arrowsGroup.add(ring);
+      } else {
+        // Subtle 2-chevron indicator for unselected heroes so map stays clean
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42 });
+        const curveLen = Math.max(1, curve.getLength());
+        for (const d of [2.4, 4.4]) {
+          const t = Math.min(0.85, d / curveLen);
+          const pt = curve.getPoint(t);
+          const tan = curve.getTangent(t);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.72, 3), mat);
+          cone.scale.set(1.0, 1.0, 0.28);
+          cone.rotation.x = Math.PI / 2;
+          cone.rotation.z = -Math.atan2(tan.x, tan.z);
+          cone.position.copy(pt);
+          this.arrowsGroup.add(cone);
+        }
       }
     }
   }

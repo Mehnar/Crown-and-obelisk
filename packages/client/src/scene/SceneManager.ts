@@ -12,6 +12,7 @@ export interface SceneCallbacks {
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
   onClickGround: (x: number, z: number) => void;
+  onRightClickGround?: (x: number, z: number) => void;
 }
 
 export class SceneManager {
@@ -163,7 +164,7 @@ export class SceneManager {
       }
       this.mapMesh.setSlotsVisible(true, findSelectedSlot(snapshot, selectedHeroUid));
       this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
-      this.mapMesh.updateRouteArrows(snapshot);
+      this.mapMesh.updateRouteArrows(snapshot, selectedHeroUid);
       this.units.showPlanningPreview(snapshot, selectedHeroUid);
       this.obeliskState = { ownerPlayerIndex: null, capturingPlayerIndex: null, progress: 0, contested: false };
 
@@ -352,6 +353,13 @@ export class SceneManager {
         } else {
           this.callbacks.onSelectHero(uid);
         }
+        this.isPanDragging = false;
+        return;
+      }
+
+      if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'PLANNING' && this.hasSelectedHero) {
+        const pt = this.raycastGround();
+        if (pt) this.callbacks.onRightClickGround?.(pt.x, pt.z);
         this.isPanDragging = false;
         return;
       }
