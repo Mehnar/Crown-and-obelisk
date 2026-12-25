@@ -274,7 +274,7 @@ html, body {
   position: fixed;
   top: 68px;
   right: 12px;
-  width: clamp(276px, 22vw, 326px);
+  width: clamp(294px, 24vw, 344px);
   max-height: calc(100vh - 290px);
   overflow-y: auto;
   padding: 12px;
@@ -708,10 +708,39 @@ html, body {
   padding: 5px 6px !important;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
-.route-btn small { opacity: 0.78; font-weight: 700; }
-.route-left, .route-right { border-left: 3px solid var(--neighbor-color, var(--border-subtle)); }
+.route-btn.route-neighbor {
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 6px !important;
+  white-space: normal;
+  min-width: 0;
+}
+.route-neighbor-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.15;
+}
+.route-neighbor-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.route-neighbor-hp {
+  font-size: 10px;
+  opacity: 0.85;
+  font-weight: 700;
+  color: #fca5a5;
+  line-height: 1;
+}
+.route-left { border-left: 3px solid var(--neighbor-color, var(--border-subtle)); }
+.route-right { border-right: 3px solid var(--neighbor-color, var(--border-subtle)); }
 .route-left.btn-active, .route-right.btn-active {
   border-color: var(--neighbor-color, var(--gold));
   box-shadow: 0 0 10px color-mix(in srgb, var(--neighbor-color, #f5c542) 45%, transparent);
