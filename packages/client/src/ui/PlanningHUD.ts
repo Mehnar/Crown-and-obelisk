@@ -614,8 +614,8 @@ export class PlanningHUD {
             ${this.portraitHtml(def.id, def.faction, 'inspector-portrait', 32)}
           </div>
           <div style="min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <strong style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${def.name}</strong>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:14px;line-height:1.15;">${def.name}</strong>
               ${mergeStars(info.star)}
             </div>
             <div style="font-size:11px;font-weight:800;color:${info.isEnemy ? '#fca5a5' : '#93c5fd'};margin-top:2px;">
@@ -800,8 +800,8 @@ export class PlanningHUD {
             ${this.portraitHtml(def.id, def.faction, 'inspector-portrait', 32)}
           </div>
           <div style="min-width:0;">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <strong style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${def.name}</strong>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:14px;line-height:1.15;">${def.name}</strong>
               ${mergeStars(hero.star)}
             </div>
             <div style="font-size:11px;color:${tierColor};font-weight:800;margin-top:1px;">
@@ -841,15 +841,17 @@ export class PlanningHUD {
             <span class="kbd">1</span> 🔷 Обелиск
           </button>
           <div class="route-mid-row" ${n === 2 ? 'style="grid-template-columns:1fr;"' : ''}>
-            <button class="btn btn-sm route-btn route-left ${hero.route === 'left' ? 'btn-active' : ''}"
+            <button class="btn btn-sm route-btn route-neighbor route-left ${hero.route === 'left' ? 'btn-active' : ''}"
               data-route="left" style="--neighbor-color:${leftNeighbor?.color ?? '#f97316'}">
-              <span class="kbd">2</span> ← ${leftNeighbor?.name ?? 'Лево'}${leftNeighbor ? ` <small>❤${leftNeighbor.hp}</small>` : ''}
+              <span class="route-neighbor-top"><span class="kbd">2</span> ← <span class="route-neighbor-name">${leftNeighbor?.name ?? 'Лево'}</span></span>
+              ${leftNeighbor ? `<small class="route-neighbor-hp">❤ ${leftNeighbor.hp}</small>` : ''}
             </button>
             ${
               n >= 3
-                ? `<button class="btn btn-sm route-btn route-right ${hero.route === 'right' ? 'btn-active' : ''}"
+                ? `<button class="btn btn-sm route-btn route-neighbor route-right ${hero.route === 'right' ? 'btn-active' : ''}"
                     data-route="right" style="--neighbor-color:${rightNeighbor?.color ?? '#e879f9'}">
-                    <span class="kbd">3</span> ${rightNeighbor?.name ?? 'Право'}${rightNeighbor ? ` <small>❤${rightNeighbor.hp}</small>` : ''} →
+                    <span class="route-neighbor-top"><span class="kbd">3</span> <span class="route-neighbor-name">${rightNeighbor?.name ?? 'Право'}</span> →</span>
+                    ${rightNeighbor ? `<small class="route-neighbor-hp">❤ ${rightNeighbor.hp}</small>` : ''}
                   </button>`
                 : ''
             }
