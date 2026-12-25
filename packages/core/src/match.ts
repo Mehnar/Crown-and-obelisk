@@ -284,6 +284,10 @@ export class MatchEngine {
       p.gold += income;
       p.lastRoundGoldEarned = income;
 
+      const activeSynergies = computePlayerSynergies(p).activeList.filter(
+        (s) => s.activeTierCount !== null,
+      );
+
       let eliminated = false;
       if (p.hp <= 0) {
         p.alive = false;
@@ -299,6 +303,8 @@ export class MatchEngine {
 
       summary.playerDeltas.push({
         playerId: p.id,
+        playerIndex: p.playerIndex,
+        color: p.color,
         name: p.name,
         hpBefore,
         hpAfter,
@@ -306,6 +312,7 @@ export class MatchEngine {
         goldEarned: income,
         obeliskGold,
         eliminated,
+        activeSynergies,
       });
     }
 

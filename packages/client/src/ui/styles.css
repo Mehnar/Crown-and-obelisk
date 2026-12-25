@@ -766,3 +766,182 @@ html, body {
 .evo-accordion summary::before { content: '▸ '; color: var(--gold); }
 .evo-accordion[open] summary::before { content: '▾ '; }
 .evo-accordion-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+
+/* ─── Underlords-style Synergies Rail & Shop Combo Highlights ─── */
+.syn-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.syn-active-count {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--text-muted);
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.syn-active-count.has-active {
+  color: #fde68a;
+  border-color: rgba(245, 197, 66, 0.55);
+  background: rgba(245, 197, 66, 0.16);
+}
+.syn-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.syn-item.active {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--syn-color, #f5c542) 20%, rgba(22, 32, 52, 0.92)), rgba(18, 26, 42, 0.92));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--syn-color, #f5c542) 24%, transparent);
+}
+.syn-item.syn-tier-2 {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--syn-color, #f5c542) 30%, rgba(26, 36, 58, 0.95)), rgba(18, 26, 42, 0.94));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--syn-color, #f5c542) 42%, transparent);
+}
+.syn-item.syn-almost {
+  border-style: solid;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.10), rgba(16, 22, 36, 0.85));
+}
+.syn-tier-pill {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  border: 1px solid;
+  border-radius: 4px;
+  padding: 1px 4px;
+  line-height: 1.1;
+}
+.syn-almost-pill {
+  font-size: 9px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  border-radius: 4px;
+  padding: 1px 5px;
+  line-height: 1.1;
+  animation: synPulse 1.5s ease-in-out infinite;
+}
+.syn-pips {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 4px 0 3px;
+}
+.syn-pip {
+  height: 5px;
+  flex: 1;
+  max-width: 18px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.22);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.syn-pip.filled {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.syn-pip-sep {
+  width: 2px;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.32);
+  margin: 0 2px;
+  border-radius: 1px;
+}
+
+.shop-card.syn-activate {
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55), inset 0 0 10px rgba(56, 189, 248, 0.2);
+}
+.syn-shop-badge {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #e0f2fe;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.92), rgba(37, 99, 235, 0.92));
+  border: 1px solid #7dd3fc;
+  border-radius: 5px;
+  padding: 1px 5px;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+  z-index: 2;
+}
+.shop-syn-ico {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.62;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.shop-syn-ico.syn-icon-lit {
+  opacity: 1;
+  filter: drop-shadow(0 0 4px rgba(253, 224, 71, 0.65));
+  transform: scale(1.08);
+}
+
+/* ─── Round Summary Active Synergies & Sudden Death Pulse ─── */
+.summary-row-rich {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 18, 30, 0.72);
+}
+.summary-row-rich.summary-winner {
+  border-color: rgba(245, 197, 66, 0.65);
+  background: linear-gradient(90deg, rgba(245, 197, 66, 0.14), rgba(12, 18, 30, 0.78));
+}
+.summary-top-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.summary-tag {
+  font-size: 10px;
+  font-weight: 800;
+  border-radius: 999px;
+  padding: 1px 6px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.summary-tag.tag-win { color: #fde68a; border-color: #f59e0b; background: rgba(245, 158, 11, 0.2); }
+.summary-tag.tag-ob { color: #bae6fd; border-color: #38bdf8; background: rgba(56, 189, 248, 0.18); }
+.summary-syn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.summary-syn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid;
+  border-radius: 999px;
+  padding: 2px 7px;
+  line-height: 1.2;
+}
+.summary-syn-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+.sd-badge-pulse {
+  animation: sdPulse 1.1s ease-in-out infinite;
+}
+@keyframes synPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+@keyframes sdPulse {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  50% { filter: brightness(1.25); transform: scale(1.02); }
+}
