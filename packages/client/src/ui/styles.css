@@ -1050,3 +1050,17 @@ html, body {
   font-weight: 800;
   white-space: nowrap;
 }
+
+.btn-leave:hover {
+  border-color: rgba(248, 113, 113, 0.72) !important;
+  background: rgba(127, 29, 29, 0.52) !important;
+}
+
+.players-strip.players-4 { gap: 5px; }
+.players-strip.players-4 .player-pill {
+  min-width: 116px;
+  padding: 5px 8px;
+  gap: 6px;
+}
+.players-strip.players-4 .pill-name { font-size: 12px; }
+.players-strip.players-4 .pill-stats { font-size: 10.5px; }

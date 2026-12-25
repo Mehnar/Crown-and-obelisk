@@ -7,6 +7,7 @@ export interface LobbyCallbacks {
   onJoinRoom: (code: string, name: string) => void;
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
+  onLeaveRoom?: () => void;
 }
 
 export class LobbyUI {
@@ -158,6 +159,7 @@ export class LobbyUI {
             ? `<button id="co-start" class="btn btn-gold" style="padding:11px;font-size:15px;">Начать матч (${lobby.playerCount} игроков)</button>`
             : `<div style="text-align:center;color:var(--text-muted);font-size:13px;">Ожидаем, пока хост начнёт матч...</div>`
         }
+        <button id="co-leave-room" class="btn" style="padding:9px;font-size:13px;">← Выйти в главное меню</button>
       </div>
     `;
 
@@ -174,6 +176,10 @@ export class LobbyUI {
 
     this.el.querySelector('#co-start')?.addEventListener('click', () => {
       this.cb.onStartMatch();
+    });
+
+    this.el.querySelector('#co-leave-room')?.addEventListener('click', () => {
+      this.cb.onLeaveRoom?.();
     });
   }
 }

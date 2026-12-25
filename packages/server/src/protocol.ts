@@ -27,6 +27,7 @@ export type C2SMessage =
   | { type: 'planning_cmd'; cmd: PlanningCommand }
   | { type: 'battle_cmd'; cmd: BattleCommand }
   | { type: 'emote_dance' }
+  | { type: 'leave_room' }
   | { type: 'ping' };
 
 export type S2CMessage =

@@ -149,6 +149,42 @@ const scene = new SceneManager(canvasRoot, {
 (window as unknown as { __CROWN_STATS__?: () => ReturnType<SceneManager['getMemoryStats']> }).__CROWN_STATS__ = () =>
   scene.getMemoryStats();
 
+function leaveToMainMenu(skipConfirm = false): void {
+  const hasOtherHumans = Boolean(
+    currentSnapshot &&
+      currentSnapshot.phase !== 'GAME_OVER' &&
+      currentSnapshot.players.some((p) => !p.isBot && p.id !== currentSnapshot!.self.id && p.alive),
+  );
+  if (!skipConfirm && hasOtherHumans) {
+    if (!window.confirm('Покинуть матч с друзьями? Вашим замком продолжит управлять бот.')) return;
+  }
+
+  sound.click();
+  net.leaveRoom();
+  currentLobby = null;
+  currentSnapshot = null;
+  selectedHeroUid = null;
+  inspectedUnit = null;
+  activeBattleTargetMode = null;
+  cameraCenteredForPlayer = false;
+  prevPhase = 'LOBBY';
+  pendingQuickPlayCount = null;
+  lastSeenMergeSeq = 0;
+
+  popover.hide();
+  heroHoverTag.hide();
+  planningHud.hideAll();
+  battleHud.hideAll();
+  artifactModal.update(null, false);
+  scene.enterLobbyMode();
+
+  if (window.location.search.includes('room=')) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+  lobbyUi.renderJoin();
+  lobbyUi.show();
+}
+
 const lobbyUi = new LobbyUI({
   onCreateRoom: (name, count) => {
     pendingQuickPlayCount = null;
@@ -173,6 +209,7 @@ const lobbyUi = new LobbyUI({
     sound.horn();
     net.startMatch();
   },
+  onLeaveRoom: () => leaveToMainMenu(true),
 });
 
 const planningHud = new PlanningHUD(
@@ -216,6 +253,9 @@ const planningHud = new PlanningHUD(
       sound.click();
       net.sendEmoteDance();
     },
+    onLeaveMatch() {
+      leaveToMainMenu(false);
+    },
     isMuted: () => sound.muted,
   },
   heroPortraits,
@@ -235,6 +275,9 @@ const battleHud = new BattleHUD(
     onRestart() {
       sound.horn();
       net.restartMatch();
+    },
+    onLeaveMatch() {
+      leaveToMainMenu(true);
     },
   },
   heroPortraits,
