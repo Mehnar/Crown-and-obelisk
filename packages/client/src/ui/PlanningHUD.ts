@@ -10,7 +10,7 @@ import {
   SYNERGY_MAP,
   TIER_COLORS,
 } from '@crown/data';
-import type { BranchKey, ClassId, FactionId, RouteId } from '@crown/data';
+import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, RouteId, StarLevel } from '@crown/data';
 import type {
   BattleFrame,
   ClientSnapshot,
@@ -50,6 +50,172 @@ function heroesForSynergy(id: FactionId | ClassId, kind: 'faction' | 'class'): s
   return HEROES.filter((h) =>
     kind === 'faction' ? h.faction === id : h.classes.includes(id as ClassId),
   ).map((h) => h.name);
+}
+
+interface HeroLiveStats {
+  hp: number;
+  baseHp: number;
+  dmg: number;
+  baseDmg: number;
+  dps: number;
+  armor: number;
+  baseArmor: number;
+  range: number;
+  baseRange: number;
+  speed: number;
+  baseSpeed: number;
+  traits: string[];
+}
+
+function isSquishyRangedDef(def: HeroDef): boolean {
+  return def.stats.range > 3.5 && !def.classes.includes('siege') && !def.classes.includes('tank');
+}
+
+function applyBranchPreview(acc: {
+  hpMult: number;
+  dmgMult: number;
+  armorAdd: number;
+  rangeAdd: number;
+  atkSpeedMult: number;
+  speedMult: number;
+  lifestealAdd: number;
+  siegeBonusAdd: number;
+  critChanceAdd: number;
+  aoeRadius: number;
+  stunSec: number;
+  prioritizeBackline: boolean;
+}, mod?: BranchModifiers): void {
+  if (!mod) return;
+  if (mod.hpMult) acc.hpMult *= mod.hpMult;
+  if (mod.damageMult) acc.dmgMult *= mod.damageMult;
+  if (mod.armorBonus) acc.armorAdd += mod.armorBonus;
+  if (mod.rangeBonus) acc.rangeAdd += mod.rangeBonus;
+  if (mod.atkSpeedMult) acc.atkSpeedMult *= mod.atkSpeedMult;
+  if (mod.speedMult) acc.speedMult *= mod.speedMult;
+  if (mod.lifestealBonus) acc.lifestealAdd += mod.lifestealBonus;
+  if (mod.siegeBonusAdd) acc.siegeBonusAdd += mod.siegeBonusAdd;
+  if (mod.critChanceAdd) acc.critChanceAdd += mod.critChanceAdd;
+  if (mod.aoeRadiusMult) acc.aoeRadius *= mod.aoeRadiusMult;
+  if (mod.aoeRadiusMin) acc.aoeRadius = Math.max(acc.aoeRadius, mod.aoeRadiusMin);
+  if (mod.stunDuration) acc.stunSec = Math.max(acc.stunSec, mod.stunDuration);
+  if (mod.prioritizeBackline) acc.prioritizeBackline = true;
+}
+
+function computeHeroLiveStats(
+  def: HeroDef,
+  star: StarLevel,
+  tier2Branch: BranchKey | null,
+  tier3Branch: BranchKey | null,
+  artifactId: string | null,
+  snapshot: ClientSnapshot,
+  isOwn: boolean,
+): HeroLiveStats {
+  const baseHp = Math.round(def.stats.hp * BALANCE.starHpMult[star]);
+  const baseDmg = Math.round(def.stats.damage * BALANCE.starDmgMult[star]);
+  const baseArmor = def.stats.armor;
+  const baseRange = def.stats.range;
+  const baseSpeed = def.stats.speed;
+
+  const acc = {
+    hpMult: 1,
+    dmgMult: 1,
+    armorAdd: 0,
+    rangeAdd: 0,
+    atkSpeedMult: 1,
+    speedMult: 1,
+    lifestealAdd: def.stats.lifesteal ?? 0,
+    siegeBonusAdd: def.stats.siegeBonus ?? 0,
+    critChanceAdd: 0,
+    aoeRadius: def.stats.aoeRadius ?? 0,
+    stunSec: def.stats.stunDuration ?? 0,
+    prioritizeBackline: Boolean(def.stats.prioritizeBackline),
+  };
+
+  if (tier2Branch === 'branchA') applyBranchPreview(acc, def.tier2A.modifiers);
+  else if (tier2Branch === 'branchB') applyBranchPreview(acc, def.tier2B.modifiers);
+  if (tier3Branch === 'branchA') applyBranchPreview(acc, def.tier3A.modifiers);
+  else if (tier3Branch === 'branchB') applyBranchPreview(acc, def.tier3B.modifiers);
+
+  let hpBonus = 0;
+  let dmgMult = 1;
+  let atkSpeedMult = acc.atkSpeedMult;
+
+  if (artifactId) {
+    const item = ARTIFACT_MAP[artifactId]?.effects;
+    if (item) {
+      if (item.heroHpMult) acc.hpMult *= 1 + item.heroHpMult;
+      if (item.siegeBonus) acc.siegeBonusAdd += item.siegeBonus;
+      if (item.auraArmor) acc.armorAdd += item.auraArmor;
+      if (item.auraAtkSpeedMult) atkSpeedMult *= 1 + item.auraAtkSpeedMult;
+      if (item.auraMoveSpeedMult) acc.speedMult *= 1 + item.auraMoveSpeedMult;
+      if (item.auraLifesteal) acc.lifestealAdd += item.auraLifesteal;
+    }
+  }
+
+  if (isOwn) {
+    const syn = snapshot.self.synergies;
+    const isTank = def.classes.includes('tank');
+    const isRanged = def.classes.includes('ranged');
+    const isAssassin = def.classes.includes('assassin');
+    const isSiege = def.classes.includes('siege');
+
+    hpBonus += (syn.allHpMult ?? 0) + (isTank ? (syn.tankHpMult ?? 0) : 0);
+    acc.armorAdd += (syn.allArmor ?? 0) + (isTank ? (syn.tankArmor ?? 0) : 0);
+    dmgMult *= 1 + (syn.allDamageMult ?? 0);
+    atkSpeedMult *= (syn.allAtkSpeedMult ?? 1) * (isRanged ? (syn.rangedAtkSpeedMult ?? 1) : 1);
+    acc.lifestealAdd += syn.allLifesteal ?? 0;
+    if (isRanged) {
+      acc.rangeAdd += syn.rangedRangeBonus ?? 0;
+      acc.critChanceAdd += syn.rangedCritChance ?? 0;
+    }
+    if (isAssassin) acc.speedMult *= syn.assassinMoveSpeedMult ?? 1;
+    if (isSiege) {
+      acc.siegeBonusAdd += syn.siegeBonus ?? 0;
+      acc.aoeRadius += syn.siegeAoeBonus ?? 0;
+    }
+
+    const fb = syn.factionBonuses?.[def.faction];
+    if (fb) {
+      hpBonus += fb.hpMult;
+      acc.armorAdd += fb.armor;
+      dmgMult *= 1 + fb.damageMult;
+      atkSpeedMult *= 1 + fb.atkSpeedMult;
+      acc.lifestealAdd += fb.lifesteal;
+    }
+
+    const deployedCount = snapshot.self.heroes.filter((h) => h.slotIndex !== null).length;
+    for (const dId of snapshot.self.doctrines) {
+      const fx = ARTIFACT_MAP[dId]?.effects;
+      if (!fx) continue;
+      if (fx.allLifesteal) acc.lifestealAdd += fx.allLifesteal;
+      if (fx.eliteMaxBoardSize && deployedCount <= fx.eliteMaxBoardSize) {
+        if (fx.eliteHpMult) hpBonus += fx.eliteHpMult;
+        if (fx.eliteDmgMult) dmgMult *= 1 + fx.eliteDmgMult;
+      }
+    }
+  }
+
+  const hp = Math.round(baseHp * acc.hpMult * (1 + hpBonus));
+  const dmg = Math.round(baseDmg * acc.dmgMult * dmgMult);
+  const effCd = Math.max(0.28, def.stats.atkCooldown / Math.max(0.5, atkSpeedMult));
+  const dps = Math.round(dmg / effCd);
+  const armor = Math.round(baseArmor + acc.armorAdd);
+  const range = Math.round((baseRange + acc.rangeAdd) * 10) / 10;
+  const speed = Math.round(baseSpeed * acc.speedMult * 10) / 10;
+
+  const traits: string[] = [];
+  if (acc.lifestealAdd >= 0.05) traits.push(`Вампиризм ${Math.round(acc.lifestealAdd * 100)}%`);
+  if (acc.siegeBonusAdd >= 0.1) traits.push(`Осада +${Math.round(acc.siegeBonusAdd * 100)}%`);
+  if (acc.critChanceAdd >= 0.05) traits.push(`Крит ${Math.round(acc.critChanceAdd * 100)}%`);
+  if (acc.aoeRadius >= 0.5) traits.push(`Сплеш ${acc.aoeRadius.toFixed(1)}`);
+  if (acc.stunSec > 0) traits.push(`Оглуш. ${acc.stunSec.toFixed(1)}с`);
+  if (acc.prioritizeBackline) traits.push('Бьёт тыл');
+
+  return { hp, baseHp, dmg, baseDmg, dps, armor, baseArmor, range, baseRange, speed, baseSpeed, traits };
+}
+
+function statCell(icon: string, label: string, val: string | number, buffed: boolean, title: string): string {
+  return `<span title="${title}" class="${buffed ? 'stat-buffed' : ''}">${icon} <strong>${val}</strong>${label}</span>`;
 }
 
 export class PlanningHUD {
@@ -421,9 +587,17 @@ export class PlanningHUD {
 
     const owner = snapshot.players.find((pl) => pl.id === info.playerId);
     const tierColor = TIER_COLORS[def.tier];
-    const hpMax = info.maxHp ?? Math.round(def.stats.hp * BALANCE.starHpMult[info.star]);
+    const live = computeHeroLiveStats(
+      def,
+      info.star,
+      info.tier2Branch ?? null,
+      info.tier3Branch ?? null,
+      info.artifactId ?? null,
+      snapshot,
+      !info.isEnemy,
+    );
+    const hpMax = info.maxHp ?? live.hp;
     const hpCur = info.hp ?? hpMax;
-    const dmg = Math.round(def.stats.damage * BALANCE.starDmgMult[info.star]);
     const newKey = `ro|${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpCur}|${hpMax}|${info.tier2Branch ?? ''}|${info.tier3Branch ?? ''}|${info.artifactId ?? ''}`;
     this.rightEl.style.display = 'flex';
     if (newKey === this.inspectorKey) return;
@@ -456,12 +630,18 @@ export class PlanningHUD {
         <button id="co-close-insp" class="btn btn-sm" title="Закрыть (Esc)">✕</button>
       </div>
 
-      <div class="inspector-stats">
-        <span>❤ <strong>${hpCur}/${hpMax}</strong></span>
-        <span>⚔ <strong>${dmg}</strong></span>
-        <span>🛡 <strong>${def.stats.armor}</strong></span>
-        <span>📏 <strong>${def.stats.range}</strong></span>
+      <div class="inspector-stats inspector-stats-5">
+        ${statCell('❤', '', `${hpCur}/${hpMax}`, live.hp > live.baseHp, 'Здоровье')}
+        ${statCell('⚔', ` <small>(${live.dps})</small>`, live.dmg, live.dmg > live.baseDmg, 'Урон за удар (DPS в скобках)')}
+        ${statCell('🛡', '', live.armor, live.armor > live.baseArmor, 'Броня')}
+        ${statCell('📏', '', live.range, live.range > live.baseRange, 'Дальность атаки')}
+        ${statCell('💨', '', live.speed, live.speed > live.baseSpeed, 'Скорость бега')}
       </div>
+      ${
+        live.traits.length > 0
+          ? `<div class="trait-chips">${live.traits.map((t) => `<span class="trait-chip">${t}</span>`).join('')}</div>`
+          : ''
+      }
 
       ${
         def.aura
@@ -525,24 +705,95 @@ export class PlanningHUD {
       return;
     }
 
+    const fieldHeroes = snapshot.self.heroes
+      .filter((h) => h.slotIndex !== null)
+      .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
+    const n = snapshot.map.playerCount;
+    const leftIdx = (snapshot.self.playerIndex + 1) % n;
+    const rightIdx = n === 2 ? leftIdx : (snapshot.self.playerIndex - 1 + n) % n;
+    const leftNeighbor = snapshot.players.find((pl) => pl.playerIndex === leftIdx);
+    const rightNeighbor = snapshot.players.find((pl) => pl.playerIndex === rightIdx);
+
+    const routeSigs = fieldHeroes.map((h) => `${h.uid}:${h.route}`).join(',');
+    const neighborSig = `${leftNeighbor?.hp ?? 0}|${leftNeighbor?.alive ? 1 : 0}|${rightNeighbor?.hp ?? 0}|${rightNeighbor?.alive ? 1 : 0}`;
+    const synSig = `${snapshot.self.doctrines.join(',')}|${snapshot.self.synergies.activeList.map((a) => `${a.id}:${a.activeTierCount ?? 0}`).join(',')}`;
+
     const newKey =
       `own|${hero.uid}|${hero.star}|${hero.slotIndex ?? 'b'}|${hero.route}|` +
       `${hero.tier2Branch ?? ''}|${hero.tier3Branch ?? ''}|${hero.artifactId ?? ''}|` +
-      `${snapshot.self.gold}|${snapshot.self.freeRepositionsLeft}|${snapshot.self.itemInventory.join(',')}`;
+      `${snapshot.self.gold}|${snapshot.self.freeRepositionsLeft}|${snapshot.self.itemInventory.join(',')}|` +
+      `${routeSigs}|${neighborSig}|${synSig}`;
     this.rightEl.style.display = 'flex';
     if (newKey === this.inspectorKey) return;
     this.inspectorKey = newKey;
 
     const tierColor = TIER_COLORS[def.tier];
-    const hp = Math.round(def.stats.hp * BALANCE.starHpMult[hero.star]);
-    const dmg = Math.round(def.stats.damage * BALANCE.starDmgMult[hero.star]);
+    const live = computeHeroLiveStats(def, hero.star, hero.tier2Branch, hero.tier3Branch, hero.artifactId, snapshot, true);
     const refund = Math.max(1, Math.floor(hero.investedGold * BALANCE.sellRefundRatio));
     const equippedArt = hero.artifactId ? ARTIFACT_MAP[hero.artifactId] : null;
     const isOldFieldHero = !hero.purchasedThisRound && hero.slotIndex !== null;
     const routeCostLabel =
       isOldFieldHero && snapshot.self.freeRepositionsLeft <= 0 ? ` (${BALANCE.extraRepositionCost}g)` : '';
+    const hasEvoChoice = needsEvolutionChoice(hero);
+
+    // Quick roster strip index for ◀ / ▶ switching
+    const curRosterIdx = fieldHeroes.findIndex((h) => h.uid === hero.uid);
+    const prevHero = fieldHeroes.length > 1 ? fieldHeroes[(curRosterIdx - 1 + fieldHeroes.length) % fieldHeroes.length] : null;
+    const nextHero = fieldHeroes.length > 1 ? fieldHeroes[(curRosterIdx + 1) % fieldHeroes.length] : null;
+
+    // Live tactical hint matching packages/core/src/combat.ts AI
+    let tacticalHint = '🔷 Захват Обелиска (+2g и бафф армии), затем Штурм замков';
+    if (hero.route === 'guard') {
+      tacticalHint = '🛡 Оборона у своих башен, затем подключение к Штурму';
+    } else if (hero.route === 'left' || hero.route === 'right') {
+      const targetName = hero.route === 'left' ? (leftNeighbor?.name ?? 'соседа') : (rightNeighbor?.name ?? 'соседа');
+      if (isSquishyRangedDef(def)) {
+        const escort = fieldHeroes.find((ally) => {
+          if (ally.uid === hero.uid || ally.route !== hero.route) return false;
+          const ad = HERO_MAP[ally.defId];
+          return ad && (ad.stats.range <= 3.5 || ad.classes.includes('tank'));
+        });
+        if (escort) {
+          const eName = HERO_MAP[escort.defId]?.name ?? 'танком';
+          tacticalHint = `🛡 Эскорт за ${eName}: пойдёт вторым на башню`;
+        } else {
+          tacticalHint = '🎯 Соло-стрелок: бой на фланге или обход башни в тыл';
+        }
+      } else {
+        tacticalHint = `⚔ Фланговый рейд по внешней дуге на ${targetName}`;
+      }
+    }
+
+    const evoHtml = `
+      ${this.renderEvolutionBlock(hero, 2, def.tier2A, def.tier2B, hero.tier2Branch)}
+      ${this.renderEvolutionBlock(hero, 3, def.tier3A, def.tier3B, hero.tier3Branch)}
+    `;
 
     this.rightEl.innerHTML = `
+      ${
+        fieldHeroes.length > 1
+          ? `<div class="roster-strip">
+              <button class="btn btn-sm roster-nav" data-select-uid="${prevHero?.uid ?? ''}" title="Предыдущий герой">◀</button>
+              <div class="roster-pills">
+                ${fieldHeroes
+                  .map((fh) => {
+                    const fd = HERO_MAP[fh.defId];
+                    if (!fd) return '';
+                    const isCur = fh.uid === hero.uid;
+                    const rDot =
+                      fh.route === 'center' ? '#38bdf8' : fh.route === 'left' ? '#f97316' : fh.route === 'right' ? '#e879f9' : '#4ade80';
+                    return `<button class="roster-pill ${isCur ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name} (${ROUTE_NAMES[fh.route]})">
+                      ${this.portraitHtml(fd.id, fd.faction, 'roster-portrait', 18)}
+                      <span class="roster-route-dot" style="background:${rDot}"></span>
+                    </button>`;
+                  })
+                  .join('')}
+              </div>
+              <button class="btn btn-sm roster-nav" data-select-uid="${nextHero?.uid ?? ''}" title="Следующий герой">▶</button>
+            </div>`
+          : ''
+      }
+
       <div class="inspector-head">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
           <div class="inspector-portrait-wrap" style="border-color:${tierColor}">
@@ -565,47 +816,59 @@ export class PlanningHUD {
         <button id="co-close-insp" class="btn btn-sm" title="Закрыть (Esc)">✕</button>
       </div>
 
-      <div class="inspector-stats">
-        <span>❤ <strong>${hp}</strong></span>
-        <span>⚔ <strong>${dmg}</strong></span>
-        <span>🛡 <strong>${def.stats.armor}</strong></span>
-        <span>📏 <strong>${def.stats.range}</strong></span>
+      <div class="inspector-stats inspector-stats-5">
+        ${statCell('❤', '', live.hp, live.hp > live.baseHp, 'Итоговое здоровье с бонусами')}
+        ${statCell('⚔', ` <small>(${live.dps})</small>`, live.dmg, live.dmg > live.baseDmg, 'Итоговый урон (DPS в скобках)')}
+        ${statCell('🛡', '', live.armor, live.armor > live.baseArmor, 'Броня')}
+        ${statCell('📏', '', live.range, live.range > live.baseRange, 'Дальность атаки')}
+        ${statCell('💨', '', live.speed, live.speed > live.baseSpeed, 'Скорость бега')}
+      </div>
+      ${
+        live.traits.length > 0
+          ? `<div class="trait-chips">${live.traits.map((t) => `<span class="trait-chip">${t}</span>`).join('')}</div>`
+          : ''
+      }
+
+      ${hasEvoChoice ? evoHtml : ''}
+
+      <div class="route-compass-box">
+        <div class="side-title" style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
+          <span>Маршрут${routeCostLabel}</span>
+          <span style="font-size:10px;color:var(--text-muted);font-weight:600;">ПКМ / 1–4</span>
+        </div>
+        <div class="route-compass">
+          <button class="btn btn-sm route-btn route-center ${hero.route === 'center' ? 'btn-active' : ''}" data-route="center">
+            <span class="kbd">1</span> 🔷 Обелиск
+          </button>
+          <div class="route-mid-row" ${n === 2 ? 'style="grid-template-columns:1fr;"' : ''}>
+            <button class="btn btn-sm route-btn route-left ${hero.route === 'left' ? 'btn-active' : ''}"
+              data-route="left" style="--neighbor-color:${leftNeighbor?.color ?? '#f97316'}">
+              <span class="kbd">2</span> ← ${leftNeighbor?.name ?? 'Лево'}${leftNeighbor ? ` <small>❤${leftNeighbor.hp}</small>` : ''}
+            </button>
+            ${
+              n >= 3
+                ? `<button class="btn btn-sm route-btn route-right ${hero.route === 'right' ? 'btn-active' : ''}"
+                    data-route="right" style="--neighbor-color:${rightNeighbor?.color ?? '#e879f9'}">
+                    <span class="kbd">3</span> ${rightNeighbor?.name ?? 'Право'}${rightNeighbor ? ` <small>❤${rightNeighbor.hp}</small>` : ''} →
+                  </button>`
+                : ''
+            }
+          </div>
+          <button class="btn btn-sm route-btn route-guard ${hero.route === 'guard' ? 'btn-active' : ''}" data-route="guard">
+            <span class="kbd">4</span> 🛡 Охрана замка
+          </button>
+        </div>
+        <div class="route-hint">${tacticalHint}</div>
       </div>
 
       ${
-        def.aura
-          ? `<div class="inspector-aura">Аура: <strong style="color:var(--gold)">${def.aura.name}</strong> — ${def.aura.description}</div>`
-          : `<div class="inspector-aura">${def.description}</div>`
+        !hasEvoChoice
+          ? `<details class="evo-accordion">
+              <summary>${mergeStars(hero.star)} Эволюции (2★ / 3★) — ${hero.tier2Branch || hero.tier3Branch ? 'выбраны' : 'посмотреть ветки'}</summary>
+              <div class="evo-accordion-body">${evoHtml}</div>
+            </details>`
+          : ''
       }
-
-      ${this.renderEvolutionBlock(hero, 2, def.tier2A, def.tier2B, hero.tier2Branch)}
-      ${this.renderEvolutionBlock(hero, 3, def.tier3A, def.tier3B, hero.tier3Branch)}
-
-      <div>
-        <div class="side-title" style="margin-bottom:5px;">Маршрут${routeCostLabel}</div>
-        <div class="route-grid">
-          ${(['center', 'guard', 'left', 'right'] as RouteId[])
-            .map((r) => {
-              const titles: Record<RouteId, string> = {
-                center: 'Голубые стрелки → идти в центр и захватывать Обелиск',
-                guard: 'Зелёные стрелки → охранять ваши башни до 35с (Внезапной смерти)',
-                left: 'Оранжевые стрелки → фланговый рейд на замок соседа слева',
-                right: 'Фиолетовые стрелки → фланговый рейд на замок соседа справа',
-              };
-              return `<button class="btn btn-sm ${hero.route === r ? 'btn-active' : ''}" data-route="${r}" title="${titles[r]}">${ROUTE_NAMES[r]}</button>`;
-            })
-            .join('')}
-        </div>
-        <div class="route-hint">${
-          hero.route === 'center'
-            ? 'Голубые стрелки → захват Обелиска в центре'
-            : hero.route === 'guard'
-              ? 'Зелёные стрелки → оборона у ваших башен до 35с'
-              : hero.route === 'left'
-                ? 'Оранжевые стрелки → рейд на левого соседа'
-                : 'Фиолетовые стрелки → рейд на правого соседа'
-        }</div>
-      </div>
 
       <div>
         <div class="side-title" style="margin-bottom:4px;">Предмет героя</div>
@@ -645,6 +908,12 @@ export class PlanningHUD {
     `;
 
     this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-select-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = btn.dataset.selectUid;
+        if (uid) this.cb.onSelectHero(uid);
+      });
+    });
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
       btn.addEventListener('click', () =>
         this.cb.onCommand({ type: 'set_route', heroUid: hero.uid, route: btn.dataset.route as RouteId }),
