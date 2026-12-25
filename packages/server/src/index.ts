@@ -116,6 +116,7 @@ wss.on('connection', (ws) => {
         msg.roomCode,
         msg.type === 'join_room' ? msg.name : 'Игрок',
         msg.sessionToken,
+        msg.type === 'reconnect',
       );
       return;
     }

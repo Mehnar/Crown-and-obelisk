@@ -3,7 +3,7 @@ import type { LobbyState } from '../clientTypes.js';
 
 export interface LobbyCallbacks {
   onCreateRoom: (name: string, playerCount: 2 | 3 | 4) => void;
-  onQuickPlay: (name: string) => void;
+  onQuickPlay: (name: string, playerCount: 2 | 3 | 4) => void;
   onJoinRoom: (code: string, name: string) => void;
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
@@ -48,9 +48,11 @@ export class LobbyUI {
           <input id="co-name" class="lobby-input" maxlength="18" placeholder="Ваш никнейм" value="${escapeAttr(this.savedName)}" />
         </div>
 
-        <button id="co-quick" class="btn btn-gold" style="padding:12px;font-size:15px;letter-spacing:0.02em;">
-          Быстрый матч (1 vs 2 бота)
-        </button>
+        <div class="quick-modes-row">
+          <button class="btn quick-mode-btn" data-quick="2">⚔ 1 vs 1 бот</button>
+          <button class="btn btn-gold quick-mode-btn" data-quick="3">⚔ 1 vs 2 бота</button>
+          <button class="btn quick-mode-btn" data-quick="4">⚔ 1 vs 3 бота</button>
+        </div>
 
         <div class="lobby-row">
           <select id="co-count" class="lobby-select">
@@ -67,7 +69,7 @@ export class LobbyUI {
         </div>
 
         <div class="rules-box">
-          <strong>Как играть:</strong> 45с планирование → 60с 3D-автобой. В углу — <strong>Замок (100 HP)</strong> и <strong>Башни</strong>. В центре — <strong>Обелиск</strong> (молния -8 HP по врагам + 2g). Лимит урона: макс -25 HP за раунд. Камера: <code>WASD / ПКМ</code>, поворот <code>Q/E</code>, зум <code>колесо</code>, в бою: <code>[1] Рог</code> и <code>[2] Магия</code>.
+          <strong>Как играть:</strong> 75с планирование → 60с бой. В углу — <strong>Замок (100 HP)</strong> и <strong>Башни</strong> (×2.5 урона по призывам). В центре — <strong>Обелиск</strong> (+2g, бафф армии и молния -2 HP). Лимит урона по замку растёт от -10 до -25 HP за раунд. Камера: <code>WASD / ЛКМ / стрелки</code>, поворот <code>Q/E</code>, зум <code>колесо</code>. При выбранном герое: <code>WASD</code> — маршрут, <code>ПКМ по герою</code> — в резерв, в бою: <code>[1] Рог</code> и <code>[2] Магия</code>.
         </div>
       </div>
     `;
@@ -76,11 +78,14 @@ export class LobbyUI {
     const countSelect = this.el.querySelector<HTMLSelectElement>('#co-count')!;
     const codeInput = this.el.querySelector<HTMLInputElement>('#co-code')!;
 
-    this.el.querySelector('#co-quick')!.addEventListener('click', () => {
-      const name = nameInput.value.trim() || 'Командир';
-      localStorage.setItem('co_player_name', name);
-      this.savedName = name;
-      this.cb.onQuickPlay(name);
+    this.el.querySelectorAll<HTMLButtonElement>('[data-quick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = nameInput.value.trim() || 'Командир';
+        const count = Number(btn.dataset.quick) as 2 | 3 | 4;
+        localStorage.setItem('co_player_name', name);
+        this.savedName = name;
+        this.cb.onQuickPlay(name, count);
+      });
     });
 
     this.el.querySelector('#co-create')!.addEventListener('click', () => {

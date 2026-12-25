@@ -41,7 +41,7 @@ export const SPELLS: SpellDef[] = [
     name: 'Дыхание Смерти',
     color: '#76ff03',
     radius: 7.5,
-    description: 'Чумное облако на 6 сек: DoT, замедление 30% и -60% лечения врагов.',
+    description: 'Чумное облако на 6 сек: 30 урона/с, замедление 30% и -60% лечения врагов.',
     healBase: 0,
     damageBase: 45,
     dotDps: 30,

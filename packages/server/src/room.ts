@@ -347,11 +347,21 @@ export class RoomManager {
     rawCode: string,
     name: string,
     existingToken?: string,
+    isAutoReconnect = false,
   ): void {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) {
-      this.sendRaw(ws, { type: 'toast', level: 'error', text: `Комната «${code}» не найдена.` });
+      if (isAutoReconnect) {
+        this.sendRaw(ws, { type: 'reconnect_expired' });
+      } else {
+        this.sendRaw(ws, { type: 'toast', level: 'error', text: `Комната «${code}» не найдена.` });
+      }
+      return;
+    }
+
+    if (isAutoReconnect && (room.engine?.state.phase === 'GAME_OVER' || !existingToken)) {
+      this.sendRaw(ws, { type: 'reconnect_expired' });
       return;
     }
 
@@ -371,6 +381,11 @@ export class RoomManager {
         room.sendSnapshotTo(existing.playerId);
         return;
       }
+    }
+
+    if (isAutoReconnect) {
+      this.sendRaw(ws, { type: 'reconnect_expired' });
+      return;
     }
 
     const token = existingToken || crypto.randomBytes(12).toString('hex');

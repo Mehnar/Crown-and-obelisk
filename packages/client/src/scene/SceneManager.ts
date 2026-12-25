@@ -13,6 +13,7 @@ export interface SceneCallbacks {
   onClickSlot: (slotIndex: number) => void;
   onClickGround: (x: number, z: number) => void;
   onRightClickGround?: (x: number, z: number) => void;
+  onRightClickHero?: (heroUid: string) => void;
   onHoverUnit?: (info: InspectedUnitInfo | null, screenX: number, screenY: number) => void;
 }
 
@@ -363,9 +364,21 @@ export class SceneManager {
         return;
       }
 
-      if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'PLANNING' && this.hasSelectedHero) {
-        const pt = this.raycastGround();
-        if (pt) this.callbacks.onRightClickGround?.(pt.x, pt.z);
+      if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'PLANNING') {
+        this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+        const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
+        if (ownHits.length > 0) {
+          const data = ownHits[0].object.userData as { heroUid?: string };
+          if (data.heroUid) {
+            this.callbacks.onRightClickHero?.(data.heroUid);
+            this.isPanDragging = false;
+            return;
+          }
+        }
+        if (this.hasSelectedHero) {
+          const pt = this.raycastGround();
+          if (pt) this.callbacks.onRightClickGround?.(pt.x, pt.z);
+        }
         this.isPanDragging = false;
         return;
       }
@@ -577,10 +590,11 @@ export class SceneManager {
       const pan = 32 * dt;
       const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
       const right = new THREE.Vector3(Math.cos(this.desiredYaw), 0, -Math.sin(this.desiredYaw));
-      if (this.codes.has('KeyW') || this.codes.has('ArrowUp')) this.desiredTarget.addScaledVector(forward, pan);
-      if (this.codes.has('KeyS') || this.codes.has('ArrowDown')) this.desiredTarget.addScaledVector(forward, -pan);
-      if (this.codes.has('KeyA') || this.codes.has('ArrowLeft')) this.desiredTarget.addScaledVector(right, -pan);
-      if (this.codes.has('KeyD') || this.codes.has('ArrowRight')) this.desiredTarget.addScaledVector(right, pan);
+      const allowWasdPan = !(this.currentPhase === 'PLANNING' && this.hasSelectedHero);
+      if ((allowWasdPan && this.codes.has('KeyW')) || this.codes.has('ArrowUp')) this.desiredTarget.addScaledVector(forward, pan);
+      if ((allowWasdPan && this.codes.has('KeyS')) || this.codes.has('ArrowDown')) this.desiredTarget.addScaledVector(forward, -pan);
+      if ((allowWasdPan && this.codes.has('KeyA')) || this.codes.has('ArrowLeft')) this.desiredTarget.addScaledVector(right, -pan);
+      if ((allowWasdPan && this.codes.has('KeyD')) || this.codes.has('ArrowRight')) this.desiredTarget.addScaledVector(right, pan);
       if (this.codes.has('KeyQ')) this.desiredYaw += 1.5 * dt;
       if (this.codes.has('KeyE')) this.desiredYaw -= 1.5 * dt;
       this.clampTarget();

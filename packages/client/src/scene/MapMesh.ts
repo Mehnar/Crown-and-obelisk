@@ -611,8 +611,16 @@ export class MapMesh {
         const own = corner.castlePos;
         const mX = (own.x + tx) * 0.5;
         const mZ = (own.z + tz) * 0.5;
-        const mLen = Math.hypot(mX, mZ) || 1;
-        mid.set((mX / mLen) * 26.5, 0.28, (mZ / mLen) * 26.5);
+        const mLen = Math.hypot(mX, mZ);
+        if (mLen < 1.0) {
+          const dx = tx - own.x;
+          const dz = tz - own.z;
+          const len = Math.hypot(dx, dz) || 1;
+          const side = sq.route === 'left' ? 1 : -1;
+          mid.set((dz / len) * side * 26.5, 0.28, (-dx / len) * side * 26.5);
+        } else {
+          mid.set((mX / mLen) * 26.5, 0.28, (mZ / mLen) * 26.5);
+        }
       }
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
 

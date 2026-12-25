@@ -1620,7 +1620,9 @@ function selectTarget(
         ? 0
         : u.route === 'center' && !suddenDeathActive
           ? 10
-          : 85;
+          : isFlankRoute
+            ? 22
+            : 85;
 
   let bestTower: TowerEntity | null = null;
   let bestTowerD = structureAggro;
@@ -1699,9 +1701,21 @@ function getRouteWaypoint(
     const own = map.corners[u.playerIndex].castlePos;
     const midX = (own.x + targetCastle.x) * 0.5;
     const midZ = (own.z + targetCastle.z) * 0.5;
-    const midLen = Math.hypot(midX, midZ) || 1;
-    const arcX = (midX / midLen) * 26.5;
-    const arcZ = (midZ / midLen) * 26.5;
+    const midLen = Math.hypot(midX, midZ);
+    let arcX: number;
+    let arcZ: number;
+    if (midLen < 1.0) {
+      // 1v1 opposite castles: curve left or right perpendicularly around the Obelisk
+      const dx = targetCastle.x - own.x;
+      const dz = targetCastle.z - own.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const side = u.route === 'left' ? 1 : -1;
+      arcX = (dz / len) * side * 26.5;
+      arcZ = (-dx / len) * side * 26.5;
+    } else {
+      arcX = (midX / midLen) * 26.5;
+      arcZ = (midZ / midLen) * 26.5;
+    }
     if (dist(u.x, u.z, arcX, arcZ) > 6.5 && dist(u.x, u.z, targetCastle.x, targetCastle.z) > dist(arcX, arcZ, targetCastle.x, targetCastle.z)) {
       return { x: arcX, z: arcZ };
     }

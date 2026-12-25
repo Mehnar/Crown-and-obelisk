@@ -36,4 +36,5 @@ export type S2CMessage =
   | { type: 'battle_frame'; frame: BattleFrame }
   | { type: 'emote_dance'; playerId: string; playerIndex: number; playerName: string; danceIndex: number; phrase: string }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
+  | { type: 'reconnect_expired' }
   | { type: 'pong' };

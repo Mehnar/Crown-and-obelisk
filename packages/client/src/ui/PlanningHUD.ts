@@ -889,30 +889,26 @@ export class PlanningHUD {
       <div class="route-compass-box">
         <div class="side-title" style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
           <span>Маршрут${routeCostLabel}</span>
-          <span style="font-size:10px;color:var(--text-muted);font-weight:600;">ПКМ / 1–4</span>
+          <span style="font-size:10px;color:var(--text-muted);font-weight:600;">ПКМ / WASD</span>
         </div>
         <div class="route-compass">
           <button class="btn btn-sm route-btn route-center ${hero.route === 'center' ? 'btn-active' : ''}" data-route="center">
-            <span class="kbd">1</span> 🔷 Обелиск
+            <span class="kbd">W</span> 🔷 Обелиск
           </button>
-          <div class="route-mid-row" ${n === 2 ? 'style="grid-template-columns:1fr;"' : ''}>
+          <div class="route-mid-row">
             <button class="btn btn-sm route-btn route-neighbor route-left ${hero.route === 'left' ? 'btn-active' : ''}"
               data-route="left" style="--neighbor-color:${leftNeighbor?.color ?? '#f97316'}">
-              <span class="route-neighbor-top"><span class="kbd">2</span> ← <span class="route-neighbor-name">${leftNeighbor?.name ?? 'Лево'}</span></span>
+              <span class="route-neighbor-top"><span class="kbd">A</span> ← <span class="route-neighbor-name">${n === 2 ? 'Левый фланг' : (leftNeighbor?.name ?? 'Лево')}</span></span>
               ${leftNeighbor ? `<small class="route-neighbor-hp">❤ ${leftNeighbor.hp}</small>` : ''}
             </button>
-            ${
-              n >= 3
-                ? `<button class="btn btn-sm route-btn route-neighbor route-right ${hero.route === 'right' ? 'btn-active' : ''}"
-                    data-route="right" style="--neighbor-color:${rightNeighbor?.color ?? '#e879f9'}">
-                    <span class="route-neighbor-top"><span class="kbd">3</span> <span class="route-neighbor-name">${rightNeighbor?.name ?? 'Право'}</span> →</span>
-                    ${rightNeighbor ? `<small class="route-neighbor-hp">❤ ${rightNeighbor.hp}</small>` : ''}
-                  </button>`
-                : ''
-            }
+            <button class="btn btn-sm route-btn route-neighbor route-right ${hero.route === 'right' ? 'btn-active' : ''}"
+              data-route="right" style="--neighbor-color:${rightNeighbor?.color ?? '#e879f9'}">
+              <span class="route-neighbor-top"><span class="kbd">D</span> <span class="route-neighbor-name">${n === 2 ? 'Правый фланг' : (rightNeighbor?.name ?? 'Право')}</span> →</span>
+              ${rightNeighbor ? `<small class="route-neighbor-hp">❤ ${rightNeighbor.hp}</small>` : ''}
+            </button>
           </div>
           <button class="btn btn-sm route-btn route-guard ${hero.route === 'guard' ? 'btn-active' : ''}" data-route="guard">
-            <span class="kbd">4</span> 🛡 Охрана замка
+            <span class="kbd">S</span> 🛡 Охрана замка
           </button>
         </div>
         <div class="route-hint">${tacticalHint}</div>
