@@ -2433,7 +2433,8 @@ function spawnSummon(
   for (const u of battle.units) {
     if (u.alive && u.role === 'summon' && u.playerId === source.playerId) livingSummons++;
   }
-  if (livingSummons >= BALANCE.maxSummonsPerPlayer) return;
+  const extraCap = kind === 'skeleton' ? getWraithSkeletonBonus(battle, source.playerId).extraCount : 0;
+  if (livingSummons >= BALANCE.maxSummonsPerPlayer + extraCap) return;
 
   const ox = rng ? rng.range(-1.8, 1.8) : 0.9;
   const oz = rng ? rng.range(-1.8, 1.8) : -0.9;

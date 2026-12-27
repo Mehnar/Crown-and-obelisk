@@ -99,19 +99,36 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(byFaction).toEqual({ light: 8, dark: 8, undead: 8 });
     expect(totalBranches).toBe(96);
 
-    // Explicit stats.speed & atkCooldown verification (NOT swapped)
-    expect(HERO_MAP.light_titan.stats).toMatchObject({ hp: 460, damage: 58, armor: 16, range: 12.5, speed: 3.8, atkCooldown: 1.35, siegeBonus: 0.5 });
-    expect(HERO_MAP.light_angel.stats).toMatchObject({ hp: 450, damage: 42, armor: 18, range: 1.9, speed: 5.2, atkCooldown: 1.0 });
+    // Rebalanced tier pyramid across all 24 heroes
+    const byTier: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const h of HEROES) byTier[h.tier] += 1;
+    expect(byTier).toEqual({ 1: 6, 2: 4, 3: 5, 4: 4, 5: 5 });
+
+    // Explicit stats.speed, atkCooldown, tiers & AoE verification
+    expect(HERO_MAP.light_titan.tier).toBe(5);
+    expect(HERO_MAP.light_titan.cost).toBe(5);
+    expect(HERO_MAP.light_titan.stats).toMatchObject({ hp: 560, damage: 72, armor: 20, range: 12.5, speed: 3.8, atkCooldown: 1.1, aoeRadius: 1.8, siegeBonus: 0.5 });
+    expect(HERO_MAP.light_angel.tier).toBe(3);
+    expect(HERO_MAP.light_angel.cost).toBe(3);
+    expect(HERO_MAP.light_angel.stats).toMatchObject({ hp: 410, damage: 35, armor: 16, range: 1.9, speed: 5.2, atkCooldown: 1.0 });
+    expect(HERO_MAP.dark_devil.tier).toBe(4);
+    expect(HERO_MAP.dark_devil.cost).toBe(4);
     expect(HERO_MAP.dark_devil.stats).toMatchObject({ hp: 460, damage: 48, armor: 18, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
-    expect(HERO_MAP.dark_efreet.stats).toMatchObject({ hp: 350, damage: 40, armor: 12, range: 1.8, speed: 5.2, atkCooldown: 1.0 });
-    expect(HERO_MAP.undead_death_knight.stats).toMatchObject({ hp: 480, damage: 58, armor: 19, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
+    expect(HERO_MAP.dark_efreet.tier).toBe(2);
+    expect(HERO_MAP.dark_efreet.cost).toBe(2);
+    expect(HERO_MAP.dark_efreet.stats).toMatchObject({ hp: 320, damage: 32, armor: 11, range: 1.8, speed: 5.2, atkCooldown: 1.0 });
+    expect(HERO_MAP.undead_death_knight.tier).toBe(3);
+    expect(HERO_MAP.undead_death_knight.cost).toBe(3);
+    expect(HERO_MAP.undead_death_knight.stats).toMatchObject({ hp: 420, damage: 46, armor: 16, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
+    expect(HERO_MAP.undead_wraith.tier).toBe(5);
+    expect(HERO_MAP.undead_wraith.cost).toBe(5);
     expect(HERO_MAP.undead_wraith.stats).toMatchObject({ hp: 720, damage: 38, armor: 26, range: 2.0, speed: 3.8, atkCooldown: 1.2 });
 
     // Confirm dark_devil and dark_efreet belong strictly to 'dark'
     expect(HERO_MAP.dark_devil.faction).toBe('dark');
     expect(HERO_MAP.dark_efreet.faction).toBe('dark');
 
-    // Confirm maxSummonsPerPlayer remains 7
+    // Confirm global maxSummonsPerPlayer remains 7
     expect(BALANCE.maxSummonsPerPlayer).toBe(7);
   });
 
@@ -152,7 +169,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     const u3B = battle.units.find((u) => u.heroUid === 't_3b')!;
     expect(uBase.siegeBonus).toBeCloseTo(0.5, 4);
     expect(u3B.siegeBonus).toBeCloseTo(1.0, 4);
-    expect(u3B.maxHp).toBe(Math.round(460 * BALANCE.starHpMult[3] * 1.25));
+    expect(u3B.maxHp).toBe(Math.round(560 * BALANCE.starHpMult[3] * 1.25));
   });
 
   it('Angel aura heals self and allied heroes, does NOT stack across two Angels, and 3B cleaves at R=2.6', () => {
@@ -328,7 +345,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(lAlly.frameArmorBonus).toBe(0);
   });
 
-  it('Wraith boosts Necro/Lich/Bone Dragon/Undead-5 skeleton spawns without stacking and enforces cap 7', () => {
+  it('Wraith boosts Necro/Lich/Bone Dragon/Undead-5 skeleton spawns without stacking and raises personal skeleton cap to 8/9', () => {
     const p1 = makePlayer('p1', 0, [
       makeHero('w1', 'undead_wraith', { star: 1, slotIndex: 0 }),
       makeHero('w2', 'undead_wraith', { star: 3, slotIndex: 1, tier2Branch: 'branchA', tier3Branch: 'branchA' }),
@@ -369,11 +386,43 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(skeletons[0].maxHp).toBe(Math.round(Math.round(160 * 1.7) * 1.25));
     expect(skeletons[0].damage).toBe(Math.round(Math.round(22 * 1.6) * 1.2));
 
-    // Now trigger Necromancer (base 2 + 2 = 4) -> capped strictly at 7!
+    // Now trigger Necromancer (base 2 + 2 = 4 -> 8) and Lich 2A (base 2 + 2 = 4 -> clamped at personal cap 9 = 7 + 2!)
     necro.summonTimer = 0.01;
     stepBattle(battle, [p1, p2], map, rng, 0.05);
     skeletons = battle.units.filter((u) => u.alive && u.role === 'summon' && u.summonKind === 'skeleton');
-    expect(skeletons.length).toBe(BALANCE.maxSummonsPerPlayer);
+    expect(skeletons.length).toBe(8);
+
+    lich.summonTimer = 0.01;
+    stepBattle(battle, [p1, p2], map, rng, 0.05);
+    skeletons = battle.units.filter((u) => u.alive && u.role === 'summon' && u.summonKind === 'skeleton');
+    expect(skeletons.length).toBe(BALANCE.maxSummonsPerPlayer + 2);
+
+    // With only a 1★ Wraith alive (+1), cap is 8; with no Wraith alive (or for imps), cap stays 7
+    const pSingle = makePlayer('p1', 0, [
+      makeHero('w1', 'undead_wraith', { star: 1, slotIndex: 0 }),
+      makeHero('n1', 'undead_necro', { star: 3, slotIndex: 1, tier2Branch: 'branchA', tier3Branch: 'branchA' }), // 2+1+2 = 5 base + 1 = 6
+      makeHero('n2', 'undead_necro', { star: 3, slotIndex: 2, tier2Branch: 'branchA', tier3Branch: 'branchA' }),
+      makeHero('im', 'dark_imp_master', { star: 3, slotIndex: 3, tier2Branch: 'branchA', tier3Branch: 'branchA' }),
+    ]);
+    const pOpp = makePlayer('p2', 1, [makeHero('e1', 'light_paladin', { slotIndex: 0 })]);
+    const bSingle = createBattleState(1, [pSingle, pOpp], map, rng);
+    const sn1 = bSingle.units.find((u) => u.heroUid === 'n1')!;
+    const sn2 = bSingle.units.find((u) => u.heroUid === 'n2')!;
+    const sim = bSingle.units.find((u) => u.heroUid === 'im')!;
+    const sw1 = bSingle.units.find((u) => u.heroUid === 'w1')!;
+    const se1 = bSingle.units.find((u) => u.heroUid === 'e1')!;
+    se1.x = 30; se1.z = -30;
+    sn1.summonTimer = 0.01;
+    sn2.summonTimer = 0.01;
+    sim.summonTimer = 99;
+    stepBattle(bSingle, [pSingle, pOpp], map, rng, 0.05);
+    expect(bSingle.units.filter((u) => u.alive && u.role === 'summon').length).toBe(BALANCE.maxSummonsPerPlayer + 1);
+
+    // Kill Wraith and try spawning imps — strictly blocked at global cap 7 (already 8 alive >= 7)
+    sw1.alive = false;
+    sim.summonTimer = 0.01;
+    stepBattle(bSingle, [pSingle, pOpp], map, rng, 0.05);
+    expect(bSingle.units.filter((u) => u.alive && u.summonKind === 'imp').length).toBe(0);
   });
 
   it('Wraith 3B adds +50% HP and a non-stacking +8 armor aura in R=6.5 strictly to undead heroes', () => {
