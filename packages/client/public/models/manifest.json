@@ -34,9 +34,9 @@
     },
     "dark_dragon": {
       "file": "dark_dragon.glb",
-      "scale": 0.46,
+      "scale": 0.62,
       "rotationY": 0,
-      "yOffset": 0.35
+      "yOffset": 0.28
     },
     "dark_efreet": {
       "file": "dark_efreet.fbx",
@@ -95,7 +95,7 @@
     },
     "light_catapult": {
       "file": "light_catapult.glb",
-      "scale": 0.52,
+      "scale": 0.68,
       "rotationY": 0,
       "yOffset": 0
     },
@@ -108,9 +108,9 @@
     },
     "light_griffin": {
       "file": "light_griffin.glb",
-      "scale": 0.68,
+      "scale": 0.52,
       "rotationY": 0,
-      "yOffset": 0.35
+      "yOffset": 0.25
     },
     "light_paladin": {
       "file": "light_paladin.fbx",
@@ -180,9 +180,9 @@
     },
     "undead_dragon": {
       "file": "undead_dragon.glb",
-      "scale": 0.48,
+      "scale": 0.62,
       "rotationY": 0,
-      "yOffset": 0.35
+      "yOffset": 0.28
     },
     "undead_golem": {
       "file": "undead_golem.fbx",
