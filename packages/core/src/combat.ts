@@ -884,6 +884,7 @@ export function castGuildSpell(
     z: clamped.z,
     radius: spell.radius,
     color: spell.color,
+    text: `✨ ${player.name}: ${spell.name}`,
   });
 
   for (const u of battle.units) {

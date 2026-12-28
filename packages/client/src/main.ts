@@ -795,6 +795,14 @@ net.onMessage((msg) => {
           size: 'lg',
           duration: 1.5,
         });
+      } else if (ev.type === 'spell_cast') {
+        sound.spell();
+        battleHud.pushLog(ev.text ?? '✨ Применена глобальная магия!');
+        scene.floatingText.spawn(ev.text ?? '✨ МАГИЯ!', ev.x, 7.2, ev.z, {
+          color: ev.color ?? '#fde047',
+          size: 'lg',
+          duration: 1.9,
+        });
       } else if (ev.type === 'heal_pulse' && ev.playerId === currentSnapshot.self.id) {
         sound.heal();
       }
