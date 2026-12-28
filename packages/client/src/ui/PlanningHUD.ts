@@ -1212,7 +1212,7 @@ export class PlanningHUD {
               ${mergeStars(hero.star)}
             </div>
             <div style="font-size:11px;color:${tierColor};font-weight:800;margin-top:1px;">
-              Тир ${def.tier} • ${def.cost}g • <span class="move-inline ${isEffectivelyFlying ? 'is-fly' : 'is-ground'}">${isEffectivelyFlying ? (def.movementType === 'ground' ? '🪽 Полёт (Ковёр)' : '🪽 Летающий') : '🥾 Пеший'}</span>
+              Тир ${def.tier} • ${def.cost}g • <span class="move-inline ${isEffectivelyFlying ? 'is-fly' : 'is-ground'}">${isEffectivelyFlying ? (def.movementType === 'ground' ? '🪽 Полёт (Левитация)' : '🪽 Летающий') : '🥾 Пеший'}</span>
             </div>
             <div class="inspector-tags">
               <span class="tag-pill">${factionIcon(def.faction, 13)} ${FACTION_NAMES[def.faction]}</span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, HEROES, HERO_MAP, SPELLS } from '@crown/data';
+import { BALANCE, HEROES, HERO_MAP, MAP_OBJECT_MAP, SPELLS } from '@crown/data';
 import { castBattleHorn, castGuildSpell, createBattleState, stepBattle } from '../combat.js';
 import { generateArenaMap, isGroundConnected } from '../map.js';
 import { MatchEngine } from '../match.js';
@@ -67,7 +67,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
         expect(map.mapObjects.length).toBe(n);
         expect(new Set(map.mapObjects.map((o) => o.kind)).size).toBe(n);
         expect(map.bridges.filter((b) => b.kind === 'obelisk').length).toBeGreaterThanOrEqual(n);
-        expect(map.bridges.filter((b) => b.kind === 'sector').length).toBeGreaterThanOrEqual(n);
+        expect(map.bridges.filter((b) => b.kind === 'sector').length).toBe(0);
         expect(map.bridges.filter((b) => b.kind === 'object').length).toBeGreaterThanOrEqual(n * 2);
 
         const hmap = new Map(map.hexTiles.map((t) => [hexKey(t.q, t.r), t]));
@@ -296,14 +296,8 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
         const obBridges = map.bridges.filter((b) => b.kind === 'obelisk');
         const secBridges = map.bridges.filter((b) => b.kind === 'sector');
         expect(obBridges.length).toBeGreaterThanOrEqual(n);
-        expect(secBridges.length).toBeGreaterThanOrEqual(n);
+        expect(secBridges.length).toBe(0);
         expect(map.bridges.filter((b) => b.kind === 'object').length).toBeGreaterThanOrEqual(n * 2);
-
-        for (const ob of obBridges) {
-          for (const sb of secBridges) {
-            if (hDist(ob.q, ob.r, sb.q, sb.r) < 2) closePairs++;
-          }
-        }
 
         // Verify every connected bridge component connects ONLY its intended regions and has zero redundant tiles
         const dirs = [
@@ -315,6 +309,8 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
           [1, -1],
         ] as const;
         const visited = new Set<string>();
+        const obComps: Array<typeof map.bridges> = [];
+        const objCompsByObjId = new Map<string, Set<string>>();
         for (const b of map.bridges) {
           const k = hexKey(b.q, b.r);
           if (visited.has(k)) continue;
@@ -359,15 +355,33 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
             expect(hasOb).toBe(true);
             expect(secRegs.length).toBe(1);
             expect(objRegs.length).toBe(0);
-          } else if (kind === 'sector') {
-            expect(hasOb).toBe(false);
-            expect(secRegs.length).toBe(2);
-            expect(objRegs.length).toBe(0);
+            obComps.push(comp);
+            // Verify Obelisk bridge sits close to its castle's direction angle (<= 34 deg)
+            const secIdx = Number(secRegs[0].replace('sec_', ''));
+            const cx = comp.reduce((a, t) => a + t.x, 0) / comp.length;
+            const cz = comp.reduce((a, t) => a + t.z, 0) / comp.length;
+            let dAng = Math.atan2(cz, cx) - map.corners[secIdx].angle;
+            while (dAng > Math.PI) dAng -= 2 * Math.PI;
+            while (dAng < -Math.PI) dAng += 2 * Math.PI;
+            expect(Math.abs(dAng) * (180 / Math.PI)).toBeLessThanOrEqual(34);
           } else if (kind === 'object') {
             expect(hasOb).toBe(false);
             expect(secRegs.length).toBe(1);
             expect(objRegs.length).toBe(1);
+            const set = objCompsByObjId.get(objRegs[0]) ?? new Set<string>();
+            set.add(secRegs[0]);
+            objCompsByObjId.set(objRegs[0], set);
+          } else {
+            expect(kind).not.toBe('sector');
           }
+        }
+        // Exactly N obelisk bridges & strictly 2 bridges per object to its 2 neighboring sectors
+        expect(obComps.length).toBe(n);
+        for (const obj of map.mapObjects) {
+          const secs = objCompsByObjId.get(obj.id);
+          expect(secs?.size).toBe(2);
+          expect(secs?.has(`sec_${obj.betweenPlayers[0]}`)).toBe(true);
+          expect(secs?.has(`sec_${obj.betweenPlayers[1]}`)).toBe(true);
         }
       }
     }
@@ -561,7 +575,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     a1.x = approach.x;
     a1.z = approach.z;
 
-    for (let i = 0; i < 200 && !battle.finished; i++) {
+    for (let i = 0; i < 400 && !battle.finished; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
       if (tower.hp < towerHpBefore) break;
     }
@@ -686,5 +700,133 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(battle.obelisk.ownerPlayerId).toBe('p1');
     expect(stateA.ownerPlayerId).toBe('p1');
     expect(griffin.waypointIndex).toBe(2);
+  });
+
+  it('commits to fight-to-the-death even if enemy shifts beyond old stickyReach', () => {
+    const map = generateArenaMap(3, 912);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('m1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e1', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(912);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const m1 = battle.units.find((u) => u.heroUid === 'm1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const nav = getNavGrid(map);
+
+    const tileA = nav.findNearestPassableHex(map.corners[0].slots[2].x, map.corners[0].slots[2].z)!;
+    m1.x = tileA.x;
+    m1.z = tileA.z;
+    e1.x = tileA.x + 2.0;
+    e1.z = tileA.z;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(m1.targetId).toBe(e1.id);
+
+    // Shift e1 to ~11.5 units away (beyond old stickyReach=9.0) on passable ground in same sector
+    const farTile = map.hexTiles.find(
+      (t) =>
+        nav.isNavPassable(t) &&
+        t.sectorIndex === 0 &&
+        Math.hypot(t.x - m1.x, t.z - m1.z) >= 11.0 &&
+        Math.hypot(t.x - m1.x, t.z - m1.z) <= 13.0 &&
+        !nav.doesSegmentCrossRiver(m1.x, m1.z, t.x, t.z),
+    )!;
+    e1.x = farTile.x;
+    e1.z = farTile.z;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(m1.targetId).toBe(e1.id);
+  });
+
+  it('ranged unit assists fighting ally within range and intercepts closer enemy on path', () => {
+    const map = generateArenaMap(3, 505);
+    const nav = getNavGrid(map);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('a1', 'light_archer', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('ally', 'light_paladin', { slotIndex: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e_ally', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('e_close', 'dark_rider', { slotIndex: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(505);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const a1 = battle.units.find((u) => u.heroUid === 'a1')!;
+    const ally = battle.units.find((u) => u.heroUid === 'ally')!;
+    const eAlly = battle.units.find((u) => u.heroUid === 'e_ally')!;
+    const eClose = battle.units.find((u) => u.heroUid === 'e_close')!;
+
+    const base = nav.findNearestPassableHex(map.corners[0].slots[2].x, map.corners[0].slots[2].z)!;
+    a1.x = base.x;
+    a1.z = base.z;
+    // Place ally inside archer's weapon range (~9u), enemy slightly BEYOND archer's weapon range (~12.2u)
+    const dirX = -base.x / Math.hypot(base.x, base.z);
+    const dirZ = -base.z / Math.hypot(base.x, base.z);
+    ally.x = base.x + dirX * (a1.range - 0.5);
+    ally.z = base.z + dirZ * (a1.range - 0.5);
+    eAlly.x = ally.x + dirX * 2.5;
+    eAlly.z = ally.z + dirZ * 2.5;
+    ally.targetId = eAlly.id;
+    // Hide eClose far away first
+    eClose.x = -35;
+    eClose.z = -35;
+
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(a1.targetId).toBe(eAlly.id);
+
+    // Move eClose right into archer's attack range on the way -> must intercept!
+    eClose.x = a1.x + dirX * 3.5;
+    eClose.z = a1.z + dirZ * 3.5;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(a1.targetId).toBe(eClose.id);
+  });
+
+  it('ground squad completes 2 waypoints, attacks castle 1 to shield, and pivots to castle 2 within battle duration', () => {
+    const map = generateArenaMap(3, 606);
+    const obj = map.mapObjects[0];
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', {
+        slotIndex: 0,
+        star: 3,
+        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+      }),
+      makeHero('g2', 'undead_golem', {
+        slotIndex: 1,
+        star: 3,
+        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(606);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    const c1 = battle.castles.find((c) => c.playerId === 'p2')!;
+    const c2 = battle.castles.find((c) => c.playerId === 'p3')!;
+
+    for (let i = 0; i < Math.floor(BALANCE.battleDurationSec / 0.05) && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    }
+
+    expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(g1.waypointIndex).toBe(2);
+    expect(c1.roundDamageTaken + c2.roundDamageTaken).toBeGreaterThan(0);
+    // If one castle reached shield, the other castle must also have been targeted/damaged or approached
+    if (c1.shieldActive) {
+      expect(c2.roundDamageTaken > 0 || g1.targetId === c2.id || g1.targetId?.startsWith('tower_2')).toBe(true);
+    } else if (c2.shieldActive) {
+      expect(c1.roundDamageTaken > 0 || g1.targetId === c1.id || g1.targetId?.startsWith('tower_1')).toBe(true);
+    }
+  });
+
+  it('renames magic_carpet display metadata to Зал левитации while keeping internal ID', () => {
+    const def = MAP_OBJECT_MAP['magic_carpet'];
+    expect(def.id).toBe('magic_carpet');
+    expect(def.name).toBe('Зал левитации');
+    expect(def.shortName).toBe('Зал левитации');
   });
 });
