@@ -44,7 +44,9 @@ export class HpBarSprite {
   ): void {
     const rHp = Math.max(0, Math.round(hp));
     const rMax = Math.max(1, Math.round(maxHp));
-    const key = `${rHp}|${rMax}|${colorHex}|${star}|${hasItem ? 1 : 0}|${isSummon ? 1 : 0}|${selected ? 1 : 0}`;
+    const step = Math.max(1, Math.round(rMax / 64));
+    const dispHp = rHp === 0 || rHp >= rMax ? rHp : Math.round(rHp / step) * step;
+    const key = `${dispHp}|${rMax}|${colorHex}|${star}|${hasItem ? 1 : 0}|${isSummon ? 1 : 0}|${selected ? 1 : 0}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 

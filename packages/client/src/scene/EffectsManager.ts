@@ -217,24 +217,37 @@ export class EffectsManager {
     } else if (ev.type === 'spell_cast') {
       const maxR = ev.radius ?? 7.0;
       if (ev.spellId === 'dark_chaos_meteor') {
-        // Dramatic falling blazing meteor sphere from sky!
+        // Dramatic falling blazing meteor with glowing halo & impact shockwave!
+        const meteorGroup = new THREE.Group();
         const meteor = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(2.1, 0),
-          new THREE.MeshBasicMaterial({ color: 0xff5722 }),
+          new THREE.DodecahedronGeometry(2.35, 0),
+          new THREE.MeshBasicMaterial({ color: 0xff6b2b }),
         );
-        meteor.position.set(ev.x, 24, ev.z);
-        this.group.add(meteor);
+        const halo = new THREE.Mesh(
+          new THREE.SphereGeometry(3.2, 12, 10),
+          new THREE.MeshBasicMaterial({
+            color: 0xffa726,
+            transparent: true,
+            opacity: 0.35,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        meteorGroup.add(meteor, halo);
+        meteorGroup.position.set(ev.x, 26, ev.z);
+        this.group.add(meteorGroup);
         this.transients.push({
-          obj: meteor,
-          life: 0.45,
-          maxLife: 0.45,
+          obj: meteorGroup,
+          life: 0.72,
+          maxLife: 0.72,
           update: (t, obj) => {
-            obj.position.y = 24 * (1 - t * t);
-            obj.rotation.x += 0.25;
-            obj.rotation.z += 0.18;
-            if (t > 0.92) {
-              this.spawnBurst(ev.x, 0.8, ev.z, 0xff7043, 18, 9, 12, 0.75);
-              this.onScreenShake?.(0.75);
+            obj.position.y = 26 * (1 - t * t);
+            obj.rotation.x += 0.2;
+            obj.rotation.z += 0.15;
+            if (t > 0.94) {
+              this.spawnBurst(ev.x, 0.9, ev.z, 0xff7043, 22, 9.5, 11, 0.85);
+              this.spawnRing(ev.x, ev.z, maxR * 1.05, new THREE.Color(0xff9800), 0.7);
+              this.onScreenShake?.(0.8);
             }
           },
         });

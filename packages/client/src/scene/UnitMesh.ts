@@ -43,6 +43,14 @@ interface PlanningRigMeta {
   isFlying: boolean;
   danceTimer: number;
   activeDance: THREE.AnimationAction | null;
+  hpBar?: HpBarSprite;
+  pedRing?: THREE.Mesh;
+  faction?: FactionId;
+  star?: 1 | 2 | 3;
+  hasItem?: boolean;
+  estMaxHp?: number;
+  colorHex?: string;
+  isOwn?: boolean;
 }
 
 interface DyingUnit {
@@ -154,7 +162,6 @@ export class UnitManager {
     for (const mo of snapshot.mapObjectStates ?? []) {
       if (mo.kind === 'magic_carpet' && mo.ownerPlayerId) carpetOwners.add(mo.ownerPlayerId);
     }
-    const selKey = [...selectedHeroUids].sort().join(',');
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
       .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
@@ -164,9 +171,10 @@ export class UnitManager {
       .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}:${g.tier2Branch ?? ''}:${g.tier3Branch ?? ''}:${g.artifactId ?? ''}`).join(',')}]`)
       .join(';');
     this.selfPlayerId = snapshot.self.id;
-    const key = `${snapshot.round}|${selKey}|${[...carpetOwners].sort().join(',')}|${selfPart}|${enemyPart}`;
+    const key = `${snapshot.round}|${[...carpetOwners].sort().join(',')}|${selfPart}|${enemyPart}`;
     if (key === this.lastPlanningKey) {
       this.planningGroup.visible = true;
+      this.updatePlanningSelectionVisuals(selectedHeroUids);
       return;
     }
     this.lastPlanningKey = key;
@@ -206,14 +214,6 @@ export class UnitManager {
         });
         hg.add(rig.root);
         this.planningRigs.push(rig);
-        this.planningRigMeta.push({
-          rig,
-          playerIndex: snapshot.self.playerIndex,
-          heroUid: h.uid,
-          isFlying: def.movementType === 'flying' || selfHasCarpet,
-          danceTimer: 0,
-          activeDance: null,
-        });
 
         const hpBar = new HpBarSprite(false);
         const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
@@ -237,6 +237,23 @@ export class UnitManager {
         pedRing.rotation.z = Math.PI / 6;
         pedRing.position.y = 0.09;
         hg.add(pedRing);
+
+        this.planningRigMeta.push({
+          rig,
+          playerIndex: snapshot.self.playerIndex,
+          heroUid: h.uid,
+          isFlying: def.movementType === 'flying' || selfHasCarpet,
+          danceTimer: 0,
+          activeDance: null,
+          hpBar,
+          pedRing,
+          faction: def.faction,
+          star: h.star,
+          hasItem: Boolean(h.artifactId),
+          estMaxHp,
+          colorHex: snapshot.self.color,
+          isOwn: true,
+        });
 
         // Pulsing alert ring if hero has an unchosen 2★ or 3★ evolution!
         const needsEvo = (h.star >= 2 && !h.tier2Branch) || (h.star >= 3 && !h.tier3Branch);
@@ -348,6 +365,28 @@ export class UnitManager {
         this.pickablePlanningAll.push(hit);
 
         this.planningGroup.add(ghost);
+      }
+    }
+  }
+
+  private updatePlanningSelectionVisuals(selectedHeroUids: Set<string>): void {
+    for (const meta of this.planningRigMeta) {
+      if (!meta.isOwn || !meta.star || !meta.faction) continue;
+      const isSelected = selectedHeroUids.has(meta.heroUid);
+      if (meta.pedRing) {
+        const mat = meta.pedRing.material as THREE.MeshBasicMaterial;
+        const pedColor = isSelected
+          ? 0xffffff
+          : meta.star === 3
+            ? 0xfbbf24
+            : meta.star === 2
+              ? 0xe2e8f0
+              : FACTION_ACCENT[meta.faction];
+        mat.color.setHex(pedColor);
+        mat.opacity = isSelected ? 0.95 : meta.star >= 2 ? 0.82 : 0.48;
+      }
+      if (meta.hpBar && meta.estMaxHp !== undefined && meta.colorHex) {
+        meta.hpBar.update(meta.estMaxHp, meta.estMaxHp, meta.colorHex, meta.star, Boolean(meta.hasItem), false, isSelected);
       }
     }
   }
@@ -718,8 +757,12 @@ function startDance(
   danceIndex: number,
   durationSec: number,
 ): void {
-  const dances = holder.rig.actions?.dances;
-  if (!holder.rig.mixer || !dances || dances.length === 0) return;
+  if (!holder.rig.mixer) return;
+  let dances = holder.rig.actions?.dances;
+  if ((!dances || dances.length === 0) && holder.rig.actions?.ensureDances) {
+    dances = holder.rig.actions.ensureDances();
+  }
+  if (!dances || dances.length === 0) return;
   const target = dances[Math.abs(danceIndex) % dances.length];
   if (holder.activeDance && holder.activeDance !== target) {
     holder.activeDance.fadeOut(0.15);

@@ -4,7 +4,7 @@ import type { MapObjectKind } from '@crown/data';
 import type { ArenaMap, MapObjectPlacement, MapObjectRuntimeState } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 import { hasEnvModel, instantiateEnvModel } from './EnvModelLoader.js';
-import { getFlameTexture, getWeatheredStoneTextures } from './ProceduralTextures.js';
+import { getFlameTexture, getMistTexture, getWeatheredStoneTextures } from './ProceduralTextures.js';
 
 export interface MapObjectVisual {
   id: string;
@@ -14,6 +14,7 @@ export interface MapObjectVisual {
   ring: THREE.Mesh;
   progressMesh: THREE.Mesh;
   beaconLight: THREE.PointLight | null;
+  glowDecalMat: THREE.MeshBasicMaterial;
   collider: THREE.Mesh;
   dynamicMats: THREE.MeshStandardMaterial[];
   floatingParts: THREE.Object3D[];
@@ -279,10 +280,21 @@ export class MapObjects3DManager {
       baseFloatY.push(2.2);
     }
 
-    // Soft local point light for moody twilight glow around each landmark
-    const beaconLight = new THREE.PointLight(builder.defaultAccentHex, builder.lightIntensity * 0.55, 14, 1.6);
-    beaconLight.position.y = Math.min(4.6, builder.targetHeight * 0.65);
-    root.add(beaconLight);
+    // Zero-cost soft additive ground glow decal replacing per-object PointLight
+    const glowGeo = new THREE.CircleGeometry(4.4, 24);
+    glowGeo.rotateX(-Math.PI / 2);
+    const glowDecalMat = new THREE.MeshBasicMaterial({
+      map: getMistTexture(),
+      color: builder.defaultAccentHex,
+      transparent: true,
+      opacity: 0.26,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glowDecal = new THREE.Mesh(glowGeo, glowDecalMat);
+    glowDecal.position.y = 0.14;
+    root.add(glowDecal);
+    const beaconLight: THREE.PointLight | null = null;
 
     // Optional animated flickering brazier/lantern flames
     const flames: THREE.Sprite[] = [];
@@ -312,6 +324,7 @@ export class MapObjects3DManager {
       ring,
       progressMesh,
       beaconLight,
+      glowDecalMat,
       collider,
       dynamicMats,
       floatingParts,
@@ -369,6 +382,8 @@ export class MapObjects3DManager {
       if (vis.beaconLight) {
         vis.beaconLight.color.setHex(colorHex);
       }
+      vis.glowDecalMat.color.setHex(colorHex);
+      vis.glowDecalMat.opacity = contested ? 0.34 + Math.sin(timeSec * 8) * 0.1 : 0.24 + Math.sin(timeSec * 2 + i) * 0.04;
 
       for (const m of vis.dynamicMats) {
         m.emissive.setHex(ownerHex !== null || contested ? colorHex : vis.defaultAccentHex);

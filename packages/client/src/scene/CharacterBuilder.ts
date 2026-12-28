@@ -107,7 +107,7 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
       heroDefId === 'undead_wraith' ||
       isCatapult;
     const targetHeight = isSummon ? 1.95 : isDragon ? 3.55 : isGriffin ? 2.85 : isCatapult ? 2.55 : isBig ? 3.85 : 3.15;
-    const inst = instantiateModel(modelKey, { targetHeight, isGhost, playerColorHex, classId });
+    const inst = instantiateModel(modelKey, { targetHeight, isGhost, isSummon, playerColorHex, classId });
     if (inst) {
       const root = new THREE.Group();
       const starScale = isSummon ? 1.0 : star === 3 ? 1.32 : star === 2 ? 1.15 : 1.0;

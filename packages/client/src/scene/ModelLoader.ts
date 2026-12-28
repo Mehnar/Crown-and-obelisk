@@ -41,6 +41,7 @@ export interface ModelActionMap {
   attacks?: THREE.AnimationAction[];
   death?: THREE.AnimationAction;
   dances?: THREE.AnimationAction[];
+  ensureDances?: () => THREE.AnimationAction[];
 }
 
 export interface InstantiatedModel {
@@ -55,6 +56,7 @@ export interface InstantiatedModel {
 export interface InstantiateModelOptions {
   targetHeight: number;
   isGhost?: boolean;
+  isSummon?: boolean;
   playerColorHex?: string;
   classId?: ClassId;
 }
@@ -73,7 +75,40 @@ const fbxLoader = new FBXLoader();
 const loadedTemplates = new Map<string, LoadedModelTemplate>();
 const rawModelCache = new Map<string, Promise<CachedRawModel | null>>();
 const sharedAnims = new Map<string, THREE.AnimationClip>();
+const retargetedClipCache = new Map<string, THREE.AnimationClip | null>();
+const fbxBoundsCache = new Map<string, { scaleRatio: number; footYUnit: number }>();
 let preloadPromise: Promise<string[]> | null = null;
+
+function capTextureSize(tex: THREE.Texture, maxDim: number): THREE.Texture {
+  const img = tex.image as (HTMLImageElement | ImageBitmap | HTMLCanvasElement) | undefined;
+  if (!img || typeof document === 'undefined') return tex;
+  const w = (img as HTMLImageElement).naturalWidth || img.width || 0;
+  const h = (img as HTMLImageElement).naturalHeight || img.height || 0;
+  if (w <= maxDim && h <= maxDim) return tex;
+
+  const scale = maxDim / Math.max(w, h);
+  const nw = Math.max(1, Math.round(w * scale));
+  const nh = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = nw;
+  canvas.height = nh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return tex;
+  ctx.drawImage(img as CanvasImageSource, 0, 0, nw, nh);
+
+  const next = new THREE.CanvasTexture(canvas);
+  next.colorSpace = tex.colorSpace;
+  next.flipY = tex.flipY;
+  next.wrapS = tex.wrapS;
+  next.wrapT = tex.wrapT;
+  next.repeat.copy(tex.repeat);
+  next.offset.copy(tex.offset);
+  next.minFilter = THREE.LinearMipmapLinearFilter;
+  next.magFilter = THREE.LinearFilter;
+  next.generateMipmaps = true;
+  next.needsUpdate = true;
+  return next;
+}
 
 function isFbxUrl(url: string): boolean {
   return /\.fbx(\?|$)/i.test(url);
@@ -398,6 +433,37 @@ export function preloadManifestModels(): Promise<string[]> {
                   std.needsUpdate = true;
                 }
               });
+            } else {
+              // Cap oversized Tripo/GLB textures to reduce VRAM & GPU texture bandwidth
+              const cappedCache = new Map<THREE.Texture, THREE.Texture>();
+              const capField = (std: THREE.MeshStandardMaterial, key: 'map' | 'emissiveMap' | 'normalMap' | 'roughnessMap' | 'metalnessMap', maxDim: number) => {
+                const src = std[key];
+                if (!src) return;
+                let capped = cappedCache.get(src);
+                if (!capped) {
+                  capped = capTextureSize(src, maxDim);
+                  cappedCache.set(src, capped);
+                }
+                if (capped !== src) {
+                  std[key] = capped;
+                  src.dispose();
+                  std.needsUpdate = true;
+                }
+              };
+              raw.scene.traverse((obj) => {
+                const mesh = obj as THREE.Mesh;
+                if (!mesh.isMesh || !mesh.material) return;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                for (const m of mats) {
+                  const std = m as THREE.MeshStandardMaterial;
+                  if (!std.isMeshStandardMaterial) continue;
+                  capField(std, 'map', 1024);
+                  capField(std, 'emissiveMap', 1024);
+                  capField(std, 'normalMap', 512);
+                  capField(std, 'roughnessMap', 512);
+                  capField(std, 'metalnessMap', 512);
+                }
+              });
             }
 
             const box = new THREE.Box3().setFromObject(raw.scene);
@@ -474,7 +540,7 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
     }
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = !isGhost;
+    mesh.castShadow = !isGhost && !opts.isSummon;
     mesh.receiveShadow = !isGhost;
 
     if (mesh.material) {
@@ -613,21 +679,23 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
       if (fb) validAttackSrcs.push(fb);
     }
 
-    const idleRet = idleSrc ? retargetClipForRig(idleSrc, clonedScene, false) : null;
-    const walkRet = walkSrc ? retargetClipForRig(walkSrc, clonedScene, false) : null;
-    const deathRet = deathSrc ? retargetClipForRig(deathSrc, clonedScene, true) : null;
+    const getCachedRetarget = (key: string, clip: THREE.AnimationClip | undefined, isDeath = false): THREE.AnimationClip | null => {
+      if (!clip) return null;
+      const cacheKey = `${tpl.id}|${key}|${isDeath ? 1 : 0}`;
+      if (retargetedClipCache.has(cacheKey)) return retargetedClipCache.get(cacheKey)!;
+      const ret = retargetClipForRig(clip, tpl.scene, isDeath);
+      retargetedClipCache.set(cacheKey, ret);
+      return ret;
+    };
+
+    const idleRet = getCachedRetarget(`idle_${style}`, idleSrc, false);
+    const walkRet = getCachedRetarget(`walk_${style}`, walkSrc, false);
+    const deathRet = getCachedRetarget('death', deathSrc, true);
     const atkRets = validAttackSrcs
-      .map((c) => retargetClipForRig(c, clonedScene, false))
+      .map((c, idx) => getCachedRetarget(`atk_${style}_${idx}`, c, false))
       .filter((c): c is THREE.AnimationClip => Boolean(c));
 
-    const danceKeys = [...sharedAnims.keys()].filter((k) => k.startsWith('dance_')).sort();
-    const danceRets = danceKeys
-      .map((k) => sharedAnims.get(k))
-      .filter((c): c is THREE.AnimationClip => Boolean(c))
-      .map((c) => retargetClipForRig(c, clonedScene, false))
-      .filter((c): c is THREE.AnimationClip => Boolean(c));
-
-    if (idleRet || walkRet || atkRets.length > 0 || deathRet || danceRets.length > 0) {
+    if (idleRet || walkRet || atkRets.length > 0 || deathRet) {
       mixer = new THREE.AnimationMixer(clonedScene);
       if (idleRet) actions.idle = mixer.clipAction(idleRet);
       if (walkRet) actions.walk = mixer.clipAction(walkRet);
@@ -641,12 +709,23 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
         });
         actions.attack = actions.attacks[0];
       }
-      if (danceRets.length > 0) {
-        actions.dances = danceRets.map((clip) => {
-          const act = mixer!.clipAction(clip);
-          act.setLoop(THREE.LoopRepeat, Infinity);
-          return act;
-        });
+      // Lazily retarget & bind dance clips ONLY when a player triggers an emote/victory/merge dance!
+      if (!isGhost && !opts.isSummon) {
+        const danceMixer = mixer;
+        actions.ensureDances = () => {
+          if (actions.dances && actions.dances.length > 0) return actions.dances;
+          const danceKeys = [...sharedAnims.keys()].filter((k) => k.startsWith('dance_')).sort();
+          const built: THREE.AnimationAction[] = [];
+          for (const dk of danceKeys) {
+            const ret = getCachedRetarget(dk, sharedAnims.get(dk), false);
+            if (!ret) continue;
+            const act = danceMixer.clipAction(ret);
+            act.setLoop(THREE.LoopRepeat, Infinity);
+            built.push(act);
+          }
+          actions.dances = built;
+          return built;
+        };
       }
     }
   }
@@ -666,36 +745,49 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
     wrapper.updateMatrixWorld(true);
   }
 
-  // Live foot-bone grounding & posed-skeleton height normalization for Mixamo/skinned rigs
+  // Live foot-bone grounding & posed-skeleton height normalization (cached per FBX template!)
   if (hasSkinnedOrBones && tpl.isFbx) {
-    const wp = new THREE.Vector3();
-    const measureBones = (): { minFootY: number; maxHeadY: number } => {
-      wrapper.updateMatrixWorld(true);
-      let minFootY = Infinity;
-      let maxHeadY = -Infinity;
-      clonedScene.traverse((obj) => {
-        if (!obj.name) return;
-        const norm = normalizeBoneName(obj.name);
-        if (/^(lefttoebase|righttoebase|leftfoot|rightfoot|lefttoe|righttoe)/i.test(norm)) {
-          obj.getWorldPosition(wp);
-          if (wp.y < minFootY) minFootY = wp.y;
-        } else if (/^(headtop_end|headtop|head)$/i.test(norm)) {
-          obj.getWorldPosition(wp);
-          if (wp.y > maxHeadY) maxHeadY = wp.y;
-        }
-      });
-      return { minFootY, maxHeadY };
-    };
+    const cachedBounds = fbxBoundsCache.get(tpl.id);
+    if (cachedBounds) {
+      const targetS = (opts.targetHeight / tpl.baseHeight) * (tpl.entry.scale ?? 1.0) * cachedBounds.scaleRatio;
+      rotGroup.scale.setScalar(targetS);
+      rotGroup.position.y += 0.08 + (tpl.entry.yOffset ?? 0) - cachedBounds.footYUnit * targetS;
+    } else {
+      const initialS = rotGroup.scale.x || 1;
+      const wp = new THREE.Vector3();
+      const measureBones = (): { minFootY: number; maxHeadY: number } => {
+        wrapper.updateMatrixWorld(true);
+        let minFootY = Infinity;
+        let maxHeadY = -Infinity;
+        clonedScene.traverse((obj) => {
+          if (!obj.name) return;
+          const norm = normalizeBoneName(obj.name);
+          if (/^(lefttoebase|righttoebase|leftfoot|rightfoot|lefttoe|righttoe)/i.test(norm)) {
+            obj.getWorldPosition(wp);
+            if (wp.y < minFootY) minFootY = wp.y;
+          } else if (/^(headtop_end|headtop|head)$/i.test(norm)) {
+            obj.getWorldPosition(wp);
+            if (wp.y > maxHeadY) maxHeadY = wp.y;
+          }
+        });
+        return { minFootY, maxHeadY };
+      };
 
-    let { minFootY, maxHeadY } = measureBones();
-    if (Number.isFinite(minFootY) && Number.isFinite(maxHeadY) && maxHeadY - minFootY > 0.05) {
-      const posedHeight = (maxHeadY - minFootY) * 1.12;
-      const desiredHeight = opts.targetHeight * (tpl.entry.scale ?? 1.0);
-      rotGroup.scale.multiplyScalar(desiredHeight / posedHeight);
-      ({ minFootY } = measureBones());
-    }
-    if (Number.isFinite(minFootY)) {
-      rotGroup.position.y += 0.08 + (tpl.entry.yOffset ?? 0) - minFootY;
+      let { minFootY, maxHeadY } = measureBones();
+      let scaleRatio = 1;
+      if (Number.isFinite(minFootY) && Number.isFinite(maxHeadY) && maxHeadY - minFootY > 0.05) {
+        const posedHeight = (maxHeadY - minFootY) * 1.12;
+        const desiredHeight = opts.targetHeight * (tpl.entry.scale ?? 1.0);
+        scaleRatio = desiredHeight / posedHeight;
+        rotGroup.scale.multiplyScalar(scaleRatio);
+        ({ minFootY } = measureBones());
+      }
+      const finalS = rotGroup.scale.x || initialS;
+      const footYUnit = Number.isFinite(minFootY) ? minFootY / finalS : 0;
+      fbxBoundsCache.set(tpl.id, { scaleRatio, footYUnit });
+      if (Number.isFinite(minFootY)) {
+        rotGroup.position.y += 0.08 + (tpl.entry.yOffset ?? 0) - minFootY;
+      }
     }
   }
 

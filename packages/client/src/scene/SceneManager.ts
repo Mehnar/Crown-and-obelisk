@@ -97,7 +97,8 @@ export class SceneManager {
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -123,7 +124,7 @@ export class SceneManager {
     const sun = new THREE.DirectionalLight(0xd6ebff, 1.5);
     sun.position.set(46, 68, 32);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 12;
     sun.shadow.camera.far = 210;
     const d = 64;
@@ -132,7 +133,7 @@ export class SceneManager {
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.035;
+    sun.shadow.normalBias = 0.045;
     this.scene.add(sun);
 
     const rim = new THREE.DirectionalLight(0xffae66, 0.72);
@@ -143,13 +144,13 @@ export class SceneManager {
     this.obeliskLight.position.set(0, 6.2, 0);
     this.scene.add(this.obeliskLight);
 
-    // === Selective UnrealBloomPass for runes, crystals, flames & spells ONLY ===
+    // === Selective UnrealBloomPass (half-resolution) for runes, crystals, flames & spells ONLY ===
     this.composer = new EffectComposer(this.renderer);
     this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.composer.setPixelRatio(dpr);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth * 0.5)), Math.max(1, Math.floor(window.innerHeight * 0.5))),
       0.28,
       0.46,
       1.15,
@@ -612,11 +613,14 @@ export class SceneManager {
     window.addEventListener('resize', () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(nextDpr);
       this.renderer.setSize(w, h);
+      this.composer.setPixelRatio(nextDpr);
       this.composer.setSize(w, h);
-      this.bloomPass.setSize(w, h);
+      this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
     });
 
     window.addEventListener('blur', () => {

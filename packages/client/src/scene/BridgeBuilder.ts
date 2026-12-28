@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ArenaHexTile, ArenaMap, MapBridge } from '../clientTypes.js';
 import { getWeatheredStoneTextures } from './ProceduralTextures.js';
 
@@ -285,13 +286,11 @@ function addBridgeSegment(
           const parapet = new THREE.Mesh(new THREE.BoxGeometry(rLen + 0.05, 0.42, 0.24), pal.stoneTrim);
           parapet.position.set(rMidX, rMidY + 0.2, rz);
           parapet.rotation.z = rPitch;
-          parapet.castShadow = true;
           group.add(parapet);
         } else {
           const topRail = new THREE.Mesh(new THREE.BoxGeometry(rLen + 0.05, 0.12, 0.14), pal.woodRail);
           topRail.position.set(rMidX, rMidY + 0.48, rz);
           topRail.rotation.z = rPitch;
-          topRail.castShadow = true;
           group.add(topRail);
 
           const midRail = new THREE.Mesh(new THREE.BoxGeometry(rLen + 0.05, 0.08, 0.1), pal.woodDeckAlt);
@@ -305,7 +304,6 @@ function addBridgeSegment(
         for (const s of [-1, 1]) {
           const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), pal.woodRail);
           p.position.set(xm, ym + 0.26, s * (wHalf - 0.08));
-          p.castShadow = true;
           group.add(p);
         }
       }
@@ -389,6 +387,7 @@ export function buildHexBridges(map: ArenaMap, targetGroup: THREE.Group): void {
   const bridges = map.bridges ?? [];
   if (bridges.length === 0) return;
 
+  const tempGroup = new THREE.Group();
   const pal = createPalette();
   const R = map.hexRadius;
   const A = R * SQRT3 * 0.5; // exact apothem from hex center to edge midpoint
@@ -629,7 +628,7 @@ export function buildHexBridges(map: ArenaMap, targetGroup: THREE.Group): void {
       }
     }
 
-    targetGroup.add(g);
+    tempGroup.add(g);
   }
 
   // === 4. Build Exact Hexagonal Junction Hubs & Active/Closed Edge Arms ===
@@ -704,12 +703,10 @@ export function buildHexBridges(map: ArenaMap, targetGroup: THREE.Group): void {
         if (node.hubStyle === 'stone') {
           const wall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, W_HALF * 2 + 0.06), pal.stoneTrim);
           wall.position.set(HUB_INRADIUS - 0.08, HUB_Y + 0.22, 0);
-          wall.castShadow = true;
           fg.add(wall);
         } else {
           const top = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, W_HALF * 2 + 0.04), pal.woodRail);
           top.position.set(HUB_INRADIUS - 0.06, HUB_Y + 0.48, 0);
-          top.castShadow = true;
           fg.add(top);
 
           const mid = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, W_HALF * 2 + 0.04), pal.woodDeckAlt);
@@ -728,13 +725,65 @@ export function buildHexBridges(map: ArenaMap, targetGroup: THREE.Group): void {
           node.hubStyle === 'stone' ? pal.stoneTrim : pal.woodRail,
         );
         post.position.set(vx, HUB_Y + 0.26, vz);
-        post.castShadow = true;
         fg.add(post);
       }
 
       hg.add(fg);
     }
 
-    targetGroup.add(hg);
+    tempGroup.add(hg);
   }
+
+  // === 5. Merge Static Bridge Meshes by (material, castShadow, receiveShadow) ===
+  // Collapses ~900 individual plank/rail/bollard draw calls into ~10 merged batches!
+  tempGroup.updateMatrixWorld(true);
+  const buckets = new Map<
+    string,
+    { mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; geos: THREE.BufferGeometry[] }
+  >();
+  const sourceGeosToDispose = new Set<THREE.BufferGeometry>();
+
+  tempGroup.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material)) return;
+    sourceGeosToDispose.add(mesh.geometry);
+    const cloned = mesh.geometry.clone();
+    cloned.applyMatrix4(mesh.matrixWorld);
+    const nonIdx = cloned.index ? cloned.toNonIndexed() : cloned;
+    if (nonIdx !== cloned) cloned.dispose();
+
+    // Normalize attributes to strictly (position, normal, uv) for safe mergeGeometries
+    if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+    if (!nonIdx.attributes.uv) {
+      const count = nonIdx.attributes.position.count;
+      nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(nonIdx.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        nonIdx.deleteAttribute(attrName);
+      }
+    }
+
+    const mat = mesh.material;
+    const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { mat, castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow, geos: [] };
+      buckets.set(key, b);
+    }
+    b.geos.push(nonIdx);
+  });
+
+  for (const b of buckets.values()) {
+    if (b.geos.length === 0) continue;
+    const merged = mergeGeometries(b.geos, false);
+    for (const g of b.geos) g.dispose();
+    if (!merged) continue;
+    const mergedMesh = new THREE.Mesh(merged, b.mat);
+    mergedMesh.castShadow = b.castShadow;
+    mergedMesh.receiveShadow = b.receiveShadow;
+    targetGroup.add(mergedMesh);
+  }
+
+  for (const g of sourceGeosToDispose) g.dispose();
 }

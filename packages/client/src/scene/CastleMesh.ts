@@ -5,7 +5,7 @@ import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 import { hasEnvModel, instantiateEnvModel } from './EnvModelLoader.js';
 import { hasLoadedModel, instantiateModel } from './ModelLoader.js';
-import { applyDarkFantasyStyle, getFlameTexture, getWeatheredStoneTextures } from './ProceduralTextures.js';
+import { applyDarkFantasyStyle, getFlameTexture, getMistTexture, getWeatheredStoneTextures } from './ProceduralTextures.js';
 
 const CASTLE_MODEL_BY_FACTION: Record<FactionId, string> = {
   light: 'castle_light',
@@ -252,11 +252,23 @@ export class CastleManager {
         metalness: 0.2,
       });
 
-      // Warm/cool faction beacon light bathing nearby ramparts & stone hexes
+      // Zero-cost soft additive courtyard glow decal replacing per-castle PointLight
       const beaconColor = faction === 'light' ? 0xf6c96c : faction === 'dark' ? 0xff6229 : 0x2dd4bf;
-      const castleLight = new THREE.PointLight(beaconColor, 4.5, 24, 1.6);
-      castleLight.position.set(Math.sin(facing) * 2.2, 6.2, Math.cos(facing) * 2.2);
-      keepGroup.add(castleLight);
+      const glowGeo = new THREE.CircleGeometry(7.2, 24);
+      glowGeo.rotateX(-Math.PI / 2);
+      const glowDecal = new THREE.Mesh(
+        glowGeo,
+        new THREE.MeshBasicMaterial({
+          map: getMistTexture(),
+          color: beaconColor,
+          transparent: true,
+          opacity: 0.22,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      glowDecal.position.set(Math.sin(facing) * 1.4, 0.12, Math.cos(facing) * 1.4);
+      keepGroup.add(glowDecal);
 
       // Subtle low octagonal stone bastion platform seamlessly recessed into castle hex pad
       const bastion = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 6.5, 0.34, 8), darkStoneMat);
@@ -372,7 +384,6 @@ export class CastleManager {
         const bz = Math.cos(facing) * 3.8 - Math.sin(facing) * (side * 4.5);
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 6), ironMat);
         pole.position.set(bx, 2.3, bz);
-        pole.castShadow = true;
         keepGroup.add(pole);
         const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), goldMat);
         finial.position.set(bx, 4.72, bz);
@@ -386,7 +397,6 @@ export class CastleManager {
         const cloth = new THREE.Mesh(clothGeo, bannerMat);
         cloth.position.set(bx, 3.18, bz);
         cloth.rotation.y = facing;
-        cloth.castShadow = true;
         keepGroup.add(cloth);
         const posAttr = clothGeo.attributes.position as THREE.BufferAttribute;
         const baseX = new Float32Array(posAttr.count);
@@ -398,7 +408,6 @@ export class CastleManager {
         const fz = Math.cos(facing) * 5.2 - Math.sin(facing) * (side * 2.45);
         const bStand = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 1.05, 6), darkStoneMat);
         bStand.position.set(fx, 0.52, fz);
-        bStand.castShadow = true;
         keepGroup.add(bStand);
         const bBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.22, 0.26, 8), ironMat);
         bBowl.position.set(fx, 1.12, fz);
@@ -443,7 +452,6 @@ export class CastleManager {
         const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.02, 0.34, 8), darkStoneMat);
         plinth.position.y = 0.08;
         plinth.receiveShadow = true;
-        plinth.castShadow = true;
         tg.add(plinth);
 
         const envTower = hasEnvModel('tower')
