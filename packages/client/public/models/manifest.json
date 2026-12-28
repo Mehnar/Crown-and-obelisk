@@ -34,9 +34,9 @@
     },
     "dark_dragon": {
       "file": "dark_dragon.glb",
-      "scale": 0.62,
+      "scale": 0.72,
       "rotationY": 0,
-      "yOffset": 0.28
+      "yOffset": 0
     },
     "dark_efreet": {
       "file": "dark_efreet.fbx",
@@ -47,7 +47,7 @@
     },
     "dark_imp_master": {
       "file": "dark_imp_master.fbx",
-      "scale": 1.02,
+      "scale": 0.92,
       "rotationY": 0,
       "yOffset": 0,
       "animStyle": "cast"
@@ -61,9 +61,9 @@
     },
     "dark_rider": {
       "file": "dark_rider.glb",
-      "scale": 1.15,
+      "scale": 1.12,
       "rotationY": 0,
-      "yOffset": 0
+      "yOffset": -0.05
     },
     "dark_warlock": {
       "file": "dark_warlock.fbx",
@@ -95,22 +95,22 @@
     },
     "light_catapult": {
       "file": "light_catapult.glb",
-      "scale": 0.68,
+      "scale": 0.96,
       "rotationY": 0,
       "yOffset": 0
     },
     "light_cleric": {
       "file": "light_cleric.fbx",
-      "scale": 1,
+      "scale": 0.96,
       "rotationY": 0,
       "yOffset": 0,
       "animStyle": "cast"
     },
     "light_griffin": {
       "file": "light_griffin.glb",
-      "scale": 0.52,
+      "scale": 0.6,
       "rotationY": 0,
-      "yOffset": 0.25
+      "yOffset": 0
     },
     "light_paladin": {
       "file": "light_paladin.fbx",
@@ -180,9 +180,9 @@
     },
     "undead_dragon": {
       "file": "undead_dragon.glb",
-      "scale": 0.62,
+      "scale": 0.72,
       "rotationY": 0,
-      "yOffset": 0.28
+      "yOffset": 0
     },
     "undead_golem": {
       "file": "undead_golem.fbx",
@@ -193,9 +193,9 @@
     },
     "undead_lich": {
       "file": "undead_lich.fbx",
-      "scale": 1.04,
+      "scale": 1.02,
       "rotationY": 0,
-      "yOffset": 0.2,
+      "yOffset": 0,
       "animStyle": "cast"
     },
     "undead_necro": {

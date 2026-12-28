@@ -51,6 +51,8 @@ interface DyingUnit {
   duration: number;
   fallDir: number;
   baseScale: number;
+  startRootY: number;
+  startHipsY: number;
 }
 
 interface SlashArcFx {
@@ -520,6 +522,8 @@ export class UnitManager {
       duration: vis.star >= 2 ? 1.25 : 0.9,
       fallDir: Math.random() > 0.5 ? 1 : -1,
       baseScale: vis.rig.root.scale.x,
+      startRootY: vis.rig.root.position.y,
+      startHipsY: vis.rig.hips.position.y,
     });
   }
 
@@ -652,6 +656,11 @@ export class UnitManager {
       if (du.rig.isCustomModel && du.rig.mixer && du.rig.actions?.death) {
         switchCustomClip(du.rig, 'death');
         du.rig.mixer.update(dt);
+        const drop = 1 - Math.pow(1 - Math.min(1, t / 0.55), 2);
+        du.rig.root.position.y = du.startRootY * (1 - drop);
+        if (du.rig.isFloating) {
+          du.rig.hips.position.y = du.startHipsY * (1 - drop);
+        }
         if (t > 0.85) {
           const s = Math.max(0.01, (1 - (t - 0.85) / 0.15) * du.baseScale);
           du.rig.root.scale.setScalar(s);

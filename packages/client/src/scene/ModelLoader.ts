@@ -357,6 +357,15 @@ export function preloadManifestModels(): Promise<string[]> {
                 mesh.material = Array.isArray(mesh.material)
                   ? mesh.material.map(convertToStandardMaterial)
                   : convertToStandardMaterial(mesh.material);
+              } else if (!isFbx && mesh.material) {
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                for (const m of mats) {
+                  const std = m as THREE.MeshStandardMaterial;
+                  if (std.isMeshStandardMaterial) {
+                    std.envMapIntensity = 1.65;
+                    std.needsUpdate = true;
+                  }
+                }
               }
               mesh.castShadow = true;
               mesh.receiveShadow = true;
