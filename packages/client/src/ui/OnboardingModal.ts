@@ -1,3 +1,5 @@
+import { BALANCE, FACTION_NAMES, MAP_OBJECTS, SPELLS } from '@crown/data';
+
 interface OnboardingStep {
   title: string;
   icon: string;
@@ -6,14 +8,23 @@ interface OnboardingStep {
   cardPlacement: 'center' | 'top' | 'right-of-left';
 }
 
+export type GuideTab = 'map' | 'combat' | 'skills' | 'economy';
+
+const GUIDE_TABS: Array<{ id: GuideTab; label: string }> = [
+  { id: 'map', label: '🗺 Карта и объекты' },
+  { id: 'combat', label: '⚔ Бой и ИИ' },
+  { id: 'skills', label: '🎺 Рог и магия' },
+  { id: 'economy', label: '🪙 Экономика и клавиши' },
+];
+
 const ONBOARDING_STEPS: OnboardingStep[] = [
   {
-    title: 'Цель матча, Обелиск и Объекты',
+    title: 'Карта, мосты, Обелиск и объекты',
     icon: '👑',
     bullets: [
-      'В вашем углу стоят <strong>Замок (100 HP)</strong> и защитные <strong>Башни</strong> (<strong>×2.5</strong> урона по призывам).',
-      '<strong>Обелиск в центре</strong> сбрасывается каждый раунд: <strong>+2g</strong> при захвате и каждые 10с (до 4g), <strong>-2 HP</strong> молнии и бафф <strong>+15% урон/скор., +20% осада</strong>.',
-      'На реке между замками есть <strong>случайные объекты</strong> (Шахта, Казармы, Конюшни, Башня магов, Осколок, Зал левитации) — их захват сохраняется между раундами!',
+      `В углу — <strong>Замок (${BALANCE.startingHp} HP)</strong> и <strong>Башни</strong> (<strong>×2.5</strong> урона по призывам). Река отделяет сектора: <strong>N</strong> больших каменных мостов ведут к Обелиску (в сторону каждого замка) и ровно <strong>по 2 малых деревянных моста</strong> — к каждому объекту от соседних замков.`,
+      `<strong>Обелиск в центре</strong> сбрасывается каждый раунд: захват ${BALANCE.obeliskCaptureSec}с, <strong>+${BALANCE.obeliskStrikeGold}g</strong> при захвате и каждые ${BALANCE.obeliskStrikeIntervalSec}с (до ${BALANCE.obeliskMaxGoldPerRound}g), <strong>-${BALANCE.obeliskStrikeDamage} HP</strong> молнии и бафф <strong>+${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон / +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор. / +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада</strong>.`,
+      `На реке генерируются уникальные объекты (${MAP_OBJECTS.map((o) => o.shortName).join(', ')}) — захват ${BALANCE.mapObjectCaptureSec}с, контроль <strong>сохраняется между раундами</strong>!`,
     ],
     highlightSelectors: [],
     cardPlacement: 'center',
@@ -22,9 +33,9 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     title: 'Магазин, слияние 3-в-1 и Ратуша',
     icon: '🪙',
     bullets: [
-      'Покупайте героев внизу — <strong>🪽 Летающие</strong> перелетают реки и скалы (но имеют чуть меньше HP/брони), а <strong>🥾 Пешие</strong> идут по мостам и сильнее в лоб.',
-      '<strong>3 одинаковых героя</strong> автоматически сливаются в <strong>★★</strong>, а <strong>3× ★★</strong> → в <strong>★★★</strong> с бесплатным выбором <strong>ветки эволюции</strong>!',
-      'Качайте <strong>Ратушу [F]</strong>, чтобы ставить больше героев на поле (от 4 до 9 на сетке 5×3) и открывать редких героев (3g–5g).',
+      '<strong>🥾 Пешие</strong> ходят только по мостам и сильнее в лоб; <strong>🪽 Летающие</strong> перелетают реки, скалы и деревья (чуть меньше HP/брони).',
+      '<strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором <strong>ветки эволюции</strong>!',
+      `Качайте <strong>Ратушу [F]</strong>, чтобы ставить от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на сетке 5×3 и открывать редких героев (3g–5g).`,
     ],
     highlightSelectors: ['.shop-area', '.castle-upgrades'],
     cardPlacement: 'top',
@@ -33,31 +44,31 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     title: 'Синергии и объекты на карте',
     icon: '⚡',
     bullets: [
-      'Комбинации слева считаются только по <strong>уникальным</strong> героям (одинаковые копии не дают +1 к синергии).',
+      'Синергии слева считаются только по <strong>уникальным</strong> героям (повторные копии не дают +1 к счётчику).',
       'Над синергиями показаны активные <strong>Объекты карты</strong> — кликайте по ним при выделенном отряде, чтобы быстро задать цель!',
-      'Наводите мышь на любую синергию, объект или героя на карте, чтобы увидеть его статы и бонусы.',
+      'Наводите мышь на синергию, объект или героя (в планировании и в бою), чтобы увидеть актуальные эффекты и статы.',
     ],
     highlightSelectors: ['.syn-panel'],
     cardPlacement: 'right-of-left',
   },
   {
-    title: 'Рамка выделения и 2 пункта (бесплатно!)',
+    title: 'Выбор отряда, 2 точки и ИИ в бою',
     icon: '🧭',
     bullets: [
-      '<strong>Зажмите ЛКМ и протяните</strong> — выделите группу героев рамкой! <code>Shift + ЛКМ</code> добавляет героя в отряд.',
-      '<strong>ПКМ</strong> по объекту/Обелиску/замку ставит <strong>точку ①</strong>, а <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>. Все приказы и перестановки <strong>бесплатны</strong>!',
-      'После выполнения обеих точек юниты сами бьют ближайших врагов, затем ближайший замок до щита, а потом — следующий замок!',
+      '<strong>ЛКМ-рамка</strong> выделяет группу героев (<code>Shift + ЛКМ</code> добавляет). <strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>. Все приказы и перестановки <strong>бесплатны</strong>.',
+      'В пути юниты обязаны дойти до точек: встретив врага в радиусе атаки, <strong>бьются до смерти одного из них</strong>; если рядом дерётся союзник — <strong>обязаны помочь</strong> (или перехватить врага на пути).',
+      'После всех точек и зачистки врагов отряд идёт бить <strong>ближайший замок до щита</strong>, затем — <strong>следующий замок</strong>.',
     ],
     highlightSelectors: ['.bench-strip-panel'],
     cardPlacement: 'top',
   },
   {
-    title: 'Доктрины, предметы и бой',
+    title: 'Боевой рог [1], магия [2] и клавиши',
     icon: '⚔',
     bullets: [
-      'На раундах <strong>1, 4, 7</strong> выбирается <strong>Доктрина</strong>, а на <strong>2, 5, 8</strong> — <strong>Предмет</strong> для героя.',
-      'В бою (до 75с) жмите <code>[1] Боевой рог</code> (земля/объект — Сбор, башня/замок — Прорыв, враг — Фокус) и <code>[2] Глобальную магию</code>.',
-      'Камера всегда двигается на <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>. Жмите <strong>ГОТОВ [G]</strong>!',
+      `В бою (до ${BALANCE.battleDurationSec}с) жмите <code>[1] Боевой рог</code>: клик по <strong>объекту/Обелиску</strong> переключает отряд на захват до 100% с возвратом к маршруту; <strong>башня/замок</strong> — Прорыв (+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}% урон); <strong>враг</strong> — Фокус (+${Math.round(BALANCE.hornFocusDmgBonus * 100)}% урон); <strong>земля</strong> — Сбор.`,
+      `<code>[2] Глобальная магия</code> усиливается уровнем Гильдии и Башней магов (+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%). Доктрины — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, предметы — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong>.`,
+      'Камера: <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>, поворот <strong>Q/E</strong>. Справочник правил всегда открывается на <code>H</code> или кнопку <strong>? Правила</strong>!',
     ],
     highlightSelectors: ['.top-bar'],
     cardPlacement: 'center',
@@ -65,12 +76,13 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
 ];
 
 /**
- * Simple 5-step interactive Onboarding offered at the start of every match
- * and re-openable anytime via the `?` button in the top bar.
+ * Live data-driven Rules Guide (4 tabs), quick Offer popup at match start,
+ * and 5-step interactive spotlight Onboarding Tour — powered directly by @crown/data.
  */
 export class OnboardingModal {
   private el: HTMLElement;
-  private mode: 'hidden' | 'offer' | 'tour' = 'hidden';
+  private mode: 'hidden' | 'offer' | 'guide' | 'tour' = 'hidden';
+  private activeTab: GuideTab = 'map';
   private stepIndex = 0;
   private highlightedEls: HTMLElement[] = [];
   private onClose: () => void;
@@ -121,15 +133,31 @@ export class OnboardingModal {
       <div class="panel onb-card onb-offer-card">
         <div class="onb-icon-big">👑</div>
         <h2 class="onb-title">Добро пожаловать в Crown &amp; Obelisk!</h2>
-        <p class="onb-sub">Короткая шпаргалка на 30 секунд — разберётесь с целью игры, слияниями, синергиями и маршрутами за 5 шагов.</p>
+        <p class="onb-sub">Правила обновились: новые мосты, 6 объектов (включая Зал левитации), бой до смерти, помощь союзникам и умный Боевой рог [1].</p>
         <div class="onb-offer-actions">
-          <button id="onb-start" class="btn btn-gold" style="padding:12px 18px;font-size:15px;font-weight:800;">▶ Пройти обучение (5 шагов)</button>
-          <button id="onb-skip" class="btn" style="padding:10px 16px;font-size:14px;">Пропустить — я уже умею</button>
+          <button id="onb-guide" class="btn btn-gold" style="padding:12px 18px;font-size:15px;font-weight:800;">📖 Актуальные правила</button>
+          <button id="onb-start" class="btn" style="padding:10px 16px;font-size:14px;font-weight:700;">▶ Тур по интерфейсу (5 шагов)</button>
+          <button id="onb-skip" class="btn" style="padding:9px 16px;font-size:13px;color:var(--text-muted);">Пропустить — я уже умею</button>
         </div>
       </div>
     `;
+    this.el.querySelector('#onb-guide')?.addEventListener('click', () => this.showGuide('map'));
     this.el.querySelector('#onb-start')?.addEventListener('click', () => this.showTour(0));
     this.el.querySelector('#onb-skip')?.addEventListener('click', () => this.close());
+  }
+
+  public showGuide(tab: GuideTab = this.activeTab): void {
+    this.clearHighlights();
+    this.mode = 'guide';
+    this.activeTab = tab;
+    this.el.className = 'onb-backdrop onb-offer';
+    this.el.style.display = 'flex';
+    this.renderGuide();
+  }
+
+  public toggleGuide(): void {
+    if (this.mode === 'guide') this.close();
+    else this.showGuide(this.activeTab);
   }
 
   public showTour(startStep = 0): void {
@@ -154,6 +182,176 @@ export class OnboardingModal {
       h.classList.remove('onb-highlight');
     }
     this.highlightedEls = [];
+  }
+
+  private renderGuideBody(tab: GuideTab): string {
+    if (tab === 'map') {
+      return `
+        <div class="guide-section">
+          <h4>🏰 Замок, башни и рельеф</h4>
+          <ul class="onb-list">
+            <li>У каждого игрока в углу — <strong>Замок (${BALANCE.startingHp} HP)</strong> и защитные <strong>Башни</strong> (<strong>×2.5</strong> урона по призывам). Щит ограничивает урон по замку за раунд (от <strong>10 HP</strong> в начале до <strong>${BALANCE.maxRoundCastleDamage} HP</strong>).</li>
+            <li><strong>Река и мосты:</strong> от центрального Обелиска к каждому замку ведёт ровно <strong>1 большой каменный мост</strong> (всего <strong>N</strong> по числу игроков на старте, с небольшим случайным углом). К каждому объекту на реке ведут строго <strong>2 малых деревянных моста</strong> — по одному от двух соседних замков.</li>
+            <li><strong>Скалы и деревья:</strong> генерируются на каждую сессию в каждом секторе; проход к мостам и объектам всегда открыт.</li>
+            <li><strong>🥾 Пешие</strong> ходят только по мостам (сильнее в лоб); <strong>🪽 Летающие</strong> игнорируют реку, скалы и деревья (чуть меньше HP и брони).</li>
+          </ul>
+        </div>
+        <div class="guide-section">
+          <h4>🔷 Главный Обелиск (центр)</h4>
+          <ul class="onb-list">
+            <li>Сбрасывается каждый раунд. Захват: <strong>${BALANCE.obeliskCaptureSec}с</strong> (присутствие врага ставит захват в <em>спорный</em>).</li>
+            <li>Приносит <strong>+${BALANCE.obeliskStrikeGold}g</strong> при захвате и каждые <strong>${BALANCE.obeliskStrikeIntervalSec}с</strong> (до <strong>${BALANCE.obeliskMaxGoldPerRound}g</strong> за раунд), бьёт молнией по вражеским замкам (<strong>-${BALANCE.obeliskStrikeDamage} HP</strong>).</li>
+            <li>Бафф армии: <strong>+${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон</strong>, <strong>+${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скорость</strong>, <strong>+${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада</strong>.</li>
+          </ul>
+        </div>
+        <div class="guide-section">
+          <h4>📍 Нейтральные объекты (захват ${BALANCE.mapObjectCaptureSec}с, сохраняется между раундами!)</h4>
+          <p class="guide-note">На матч случайно выпадает по 1 уникальному объекту между каждой парой соседних замков (всего <strong>${MAP_OBJECTS.length}</strong> типов в пуле):</p>
+          <div class="guide-obj-grid">
+            ${MAP_OBJECTS.map(
+              (o) => `
+              <div class="guide-obj-card" style="border-color:${o.color}66;">
+                <div class="guide-obj-head" style="color:${o.color};">${o.icon} <strong>${o.name}</strong></div>
+                <div class="guide-obj-desc">${o.description}</div>
+              </div>
+            `,
+            ).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (tab === 'combat') {
+      return `
+        <div class="guide-section">
+          <h4>🧭 Цикл раунда и бесплатные приказы</h4>
+          <ul class="onb-list">
+            <li><strong>${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой</strong> (итоги раунда: ${BALANCE.roundSummarySec}с).</li>
+            <li><strong>ЛКМ-рамка</strong> выделяет отряд (<code>Shift + ЛКМ</code> добавляет героя). <strong>ПКМ</strong> по объекту/Обелиску/замку ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>.</li>
+            <li>Все перестановки и назначение маршрутов <strong>полностью бесплатны</strong>.</li>
+          </ul>
+        </div>
+        <div class="guide-section">
+          <h4>⚔ Поведение юнитов в бою</h4>
+          <ul class="onb-list">
+            <li><strong>1. Выполнение маршрута:</strong> каждый юнит обязан дойти до заданных 1–2 пунктов назначения и захватить их.</li>
+            <li><strong>2. Бой до смерти:</strong> если на пути в радиус атаки попадает достижимый враг, юнит <strong>сражается до гибели одного из них</strong> (не бросает недобитую цель; перехватывает другого врага только если прежняя цель ещё вне дальности атаки).</li>
+            <li><strong>3. Помощь союзникам:</strong> правило работает для <strong>всех</strong> юнитов (пеших, летающих и дальников). Если в радиусе атаки союзник сражается с врагом, юнит <strong>обязан подключиться к бою</strong> с его противником (или с врагом, встреченным на пути к нему).</li>
+            <li><strong>4. Приоритет достижимых целей:</strong> пешие бойцы ближнего боя не залипают на летунах над водой/скалами, пока есть достижимые цели.</li>
+            <li><strong>5. После точек:</strong> когда 1–2 точки выполнены и вражеские юниты уничтожены, отряд идёт атаковать <strong>ближайший вражеский замок до щита</strong>, а затем — <strong>следующий вражеский замок</strong> (пока не истечёт время боя).</li>
+          </ul>
+        </div>
+      `;
+    }
+
+    if (tab === 'skills') {
+      return `
+        <div class="guide-section">
+          <h4>🎺 Боевой рог <code>[1]</code> (1 раз за раунд, до ${BALANCE.hornMaxHeroes} героев + призывы)</h4>
+          <div class="guide-obj-grid">
+            <div class="guide-obj-card" style="border-color:#fbbf2488;">
+              <div class="guide-obj-head" style="color:#fbbf24;">🚩 Объект / Обелиск</div>
+              <div class="guide-obj-desc">+25% скорости, атака-марш. Переключает отряд на <strong>захват цели до 100%</strong>, после чего юниты автоматически возвращаются к прежнему маршруту!</div>
+            </div>
+            <div class="guide-obj-card" style="border-color:#f9731688;">
+              <div class="guide-obj-head" style="color:#f97316;">🏰 Башня / Замок (Прорыв)</div>
+              <div class="guide-obj-desc">+30% скорости, <strong>+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}% урона</strong> по строениям на ${BALANCE.hornSiegeDurationSec}с, игнорирует отряды на пути.</div>
+            </div>
+            <div class="guide-obj-card" style="border-color:#ef444488;">
+              <div class="guide-obj-head" style="color:#ef4444;">🎯 Вражеский юнит (Фокус)</div>
+              <div class="guide-obj-desc">+30% скорости, <strong>+${Math.round(BALANCE.hornFocusDmgBonus * 100)}% урона</strong> по выбранной цели на ${BALANCE.hornFocusDurationSec}с.</div>
+            </div>
+            <div class="guide-obj-card" style="border-color:#94a3b888;">
+              <div class="guide-obj-head" style="color:#e2e8f0;">🚩 Земля (Сбор)</div>
+              <div class="guide-obj-desc">+25% скорости на ${BALANCE.hornDurationSec}с, атака-марш к точке с боем против встречных врагов.</div>
+            </div>
+          </div>
+        </div>
+        <div class="guide-section">
+          <h4>✨ Глобальная магия <code>[2]</code> (зависит от доминирующей фракции)</h4>
+          <p class="guide-note">Усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}) и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
+          <div class="guide-obj-grid" style="grid-template-columns:1fr;">
+            ${SPELLS.map(
+              (sp) => `
+              <div class="guide-obj-card" style="border-color:${sp.color}77;">
+                <div class="guide-obj-head" style="color:${sp.color};">
+                  <strong>${sp.name}</strong>
+                  <span class="guide-spell-meta">${FACTION_NAMES[sp.faction]} • R=${sp.radius}${sp.damageBase > 0 ? ` • ${sp.damageBase} ур.` : ''}${sp.healBase > 0 ? ` • +${sp.healBase} хил` : ''}${sp.dotDps > 0 ? ` • ${sp.dotDps}/с×${sp.dotDuration}с` : ''}${sp.stunDuration > 0 ? ` • стан ${sp.stunDuration}с` : ''}</span>
+                </div>
+                <div class="guide-obj-desc">${sp.description}</div>
+              </div>
+            `,
+            ).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="guide-section">
+        <h4>🪙 Развитие, слияние и синергии</h4>
+        <ul class="onb-list">
+          <li><strong>Экономика:</strong> базово <strong>+${BALANCE.roundBaseGold}g</strong> за раунд, бонус за уровень Ратуши, серия поражений (до <strong>+${BALANCE.loseStreakGoldMax}g</strong>), Обелиск и Золотая шахта. Реролл магазина <code>[R]</code>: <strong>${BALANCE.rerollCost}g</strong>.</li>
+          <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (сетка 5×3) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни. <strong>Гильдия:</strong> сила магии <code>[2]</code>.</li>
+          <li><strong>Слияние:</strong> <strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором ветки эволюции (<code>Tab</code> переключает героев, ожидающих эволюцию).</li>
+          <li><strong>Синергии</strong> считаются только по <strong>уникальным</strong> героям. <strong>Доктрины</strong> — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, <strong>Предметы</strong> — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong>.</li>
+        </ul>
+      </div>
+      <div class="guide-section">
+        <h4>⌨ Горячие клавиши и управление</h4>
+        <div class="guide-kbd-grid">
+          <div class="guide-kbd-row"><code>ЛКМ-драг</code><span>Выделить отряд рамкой (<code>Shift+ЛКМ</code> добавить)</span></div>
+          <div class="guide-kbd-row"><code>ПКМ / Shift+ПКМ</code><span>Задать Точку ① / Точку ② (бесплатно)</span></div>
+          <div class="guide-kbd-row"><code>ПКМ по герою / B</code><span>Убрать героя в резерв</span></div>
+          <div class="guide-kbd-row"><code>WASD / ПКМ-драг / СКМ</code><span>Двигать камеру (<code>Q/E</code> — поворот)</span></div>
+          <div class="guide-kbd-row"><code>C / Space</code><span>Фокус на замок / на Обелиск</span></div>
+          <div class="guide-kbd-row"><code>R / F / G</code><span>Реролл / Ратуша / Готов к бою</span></div>
+          <div class="guide-kbd-row"><code>X / Delete / Tab</code><span>Продать героя / след. эволюция</span></div>
+          <div class="guide-kbd-row"><code>1 / 2</code><span>В бою: Боевой рог / Глобальная магия</span></div>
+          <div class="guide-kbd-row"><code>H / Esc</code><span>Открыть/закрыть правила / отмена</span></div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderGuide(): void {
+    this.el.innerHTML = `
+      <div class="panel onb-card onb-guide-card">
+        <div class="onb-head" style="gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:20px;">📖</span>
+            <h3 class="onb-step-title" style="color:var(--gold);">Правила Crown &amp; Obelisk</h3>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button id="guide-open-tour" class="btn btn-sm" title="Запустить интерактивный тур">▶ Тур (5 шагов)</button>
+            <button id="onb-close-x" class="btn btn-sm" title="Закрыть (Esc / H)">✕</button>
+          </div>
+        </div>
+        <div class="guide-tabs">
+          ${GUIDE_TABS.map(
+            (t) =>
+              `<button class="guide-tab ${t.id === this.activeTab ? 'active' : ''}" data-guide-tab="${t.id}">${t.label}</button>`,
+          ).join('')}
+        </div>
+        <div class="guide-body">
+          ${this.renderGuideBody(this.activeTab)}
+        </div>
+        <div class="onb-actions" style="justify-content:flex-end;">
+          <span style="margin-right:auto;font-size:11px;color:var(--text-muted);">Цифры подтягиваются напрямую из текущего баланса</span>
+          <button id="guide-close-done" class="btn btn-gold btn-sm" style="font-weight:800;">Понятно</button>
+        </div>
+      </div>
+    `;
+
+    this.el.querySelector('#onb-close-x')?.addEventListener('click', () => this.close());
+    this.el.querySelector('#guide-close-done')?.addEventListener('click', () => this.close());
+    this.el.querySelector('#guide-open-tour')?.addEventListener('click', () => this.showTour(0));
+    this.el.querySelectorAll<HTMLButtonElement>('[data-guide-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeTab = btn.dataset.guideTab as GuideTab;
+        this.renderGuide();
+      });
+    });
   }
 
   private renderTour(): void {
@@ -181,7 +379,10 @@ export class OnboardingModal {
       <div class="panel onb-card onb-tour-card">
         <div class="onb-head">
           <span class="onb-step-label">Шаг ${this.stepIndex + 1} из ${ONBOARDING_STEPS.length}</span>
-          <button id="onb-close-x" class="btn btn-sm" title="Закрыть (Esc)">✕</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button id="tour-open-guide" class="btn btn-sm" title="Открыть справочник правил">📖 Полные правила</button>
+            <button id="onb-close-x" class="btn btn-sm" title="Закрыть (Esc)">✕</button>
+          </div>
         </div>
         <div class="onb-title-row">
           <span class="onb-step-icon">${step.icon}</span>
@@ -203,6 +404,7 @@ export class OnboardingModal {
       </div>
     `;
 
+    this.el.querySelector('#tour-open-guide')?.addEventListener('click', () => this.showGuide('map'));
     this.el.querySelector('#onb-close-x')?.addEventListener('click', () => this.close());
     this.el.querySelector('#onb-skip-tour')?.addEventListener('click', () => this.close());
     this.el.querySelector('#onb-prev')?.addEventListener('click', () => {
