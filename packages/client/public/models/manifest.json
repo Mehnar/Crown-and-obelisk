@@ -49,7 +49,7 @@
       "scale": 1.02,
       "rotationY": 0,
       "yOffset": 0,
-      "animStyle": "heavy"
+      "animStyle": "shield"
     },
     "dark_imp_master": {
       "file": "dark_imp_master.fbx",
@@ -159,10 +159,10 @@
     },
     "light_titan": {
       "file": "light_titan.fbx",
-      "scale": 1.12,
+      "scale": 1.1,
       "rotationY": 0,
       "yOffset": 0,
-      "animStyle": "heavy"
+      "animStyle": "cast"
     },
     "obs_pillar": {
       "file": "obs_pillar.glb",
@@ -299,8 +299,11 @@
     "dance_silly": "anims/dance_silly.fbx",
     "death": "anims/death.fbx",
     "idle": "anims/idle.fbx",
+    "idle_heavy": "anims/idle_heavy.fbx",
     "idle_neutral": "anims/idle_neutral.fbx",
     "walk": "anims/walk.fbx",
+    "walk_cast": "anims/walk_cast.fbx",
+    "walk_heavy": "anims/walk_heavy.fbx",
     "walk_neutral": "anims/walk_neutral.fbx"
   }
 }

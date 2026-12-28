@@ -556,8 +556,18 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
     const neutralIdle = sharedAnims.get('idle_neutral') ?? sharedAnims.get('idle');
     const neutralWalk = sharedAnims.get('walk_neutral') ?? sharedAnims.get('walk');
 
-    const idleSrc = style === 'shield' ? sharedAnims.get('idle') ?? neutralIdle : neutralIdle;
-    const walkSrc = style === 'shield' ? sharedAnims.get('walk') ?? neutralWalk : neutralWalk;
+    const idleSrc =
+      style === 'heavy'
+        ? sharedAnims.get('idle_heavy') ?? sharedAnims.get('idle') ?? neutralIdle
+        : style === 'shield'
+          ? sharedAnims.get('idle') ?? neutralIdle
+          : neutralIdle;
+    const walkSrc =
+      style === 'heavy'
+        ? sharedAnims.get('walk_heavy') ?? sharedAnims.get('walk') ?? neutralWalk
+        : style === 'shield'
+          ? sharedAnims.get('walk') ?? neutralWalk
+          : sharedAnims.get('walk_cast') ?? neutralWalk;
     const deathSrc = sharedAnims.get('death');
 
     let attackSrcs: Array<THREE.AnimationClip | undefined> = [];

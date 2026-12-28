@@ -14,7 +14,7 @@
 
 ## Expansion Heroes (Adobe Mixamo Characters + CC0 Quaternius Weapons via `trebeljahr/quaternius-showcase`)
 - `light_angel.fbx` — **Knight D Pelegrini** (Mixamo), recolored to ivory/gold in Blender, with sculpted feathered wings skinned to `Spine2`, radiant golden halo, and CC0 **Sword_Golden** (Quaternius).
-- `light_titan.fbx` — **Uriel A Plotexia** (Mixamo) with CC0 **Sword_big_Golden** (Quaternius).
+- `light_titan.fbx` — **Morak** (Mixamo), decimated & armor subtly polished silver-gold in Blender (ranged lightning Titan, unarmed caster).
 - `dark_efreet.fbx` — **Demon T Wiezzorek** (Mixamo), skin recolored to fiery crimson-bronze in Blender, with glowing CC0 **Sword_Big** (Quaternius).
 - `dark_devil.fbx` — **Pumpkinhulk L Shaw** (Mixamo), recolored crimson/obsidian in Blender, with sculpted bat wings skinned to `Spine2`, curved horns, and CC0 **Spear** (Quaternius) extended into a flaming trident.
 - `undead_death_knight.fbx` — **Ganfaul M Aure** (Mixamo) with frost-steel CC0 **Claymore** (Quaternius).
