@@ -18,7 +18,7 @@
    - `packages/client/src/clientTypes.ts`
    - `packages/client/src/ui/**` *(включая `styles.css` — без цветов темы)*
    - `packages/client/src/scene/hexPathPreview.ts`
-   - `README.md`, `AGENTS.md`
+   - `README.md`, `AGENTS.md`, `GAME_RULES.md`
 2. **Пути рендера — править только в соответствующей визуальной ветке (2D или 3D)**, не мержить обратно в `main`:
    - `packages/client/src/scene/*` *(кроме `hexPathPreview.ts`)* — включая `visualBootstrap.ts` и `theme.css`
    - `packages/client/public/sprites/hd2d/*` (2D)
@@ -40,5 +40,11 @@
 ```bash
 npm run build && npm test
 ```
+
+## Актуальность документации (Обязательно)
+
+- **`GAME_RULES.md`** — канонический источник правды обо всех механиках, формулах, поведении ИИ, объектах, приказах, заклинаниях и экономике игры.
+- Любой коммит, меняющий игровые правила, баланс (`packages/data/**`), боевую логику/ИИ/экономику/матч (`packages/core/**`) или управление и приказы игрока, **обязан обновить `GAME_RULES.md` в том же коммите**.
+- Если правка меняет видимые игроку правила, обновите также `packages/client/src/ui/OnboardingModal.ts` и соответствующие тултипы в UI.
 
 *(Не коммитьте неотслеживаемый `GAME_SPEC_FOR_FEEDBACK.md`.)*
