@@ -184,25 +184,53 @@ export function runBotBattleTick(battle: BattleState, bot: PlayerState): void {
     }
   }
 
-  if (ctrl.spellChargesLeft > 0 && battle.elapsedSec >= 14) {
+  if (ctrl.spellChargesLeft > 0 && battle.elapsedSec >= 10) {
     const isLight = ctrl.spellFaction === 'light';
-    const candidates = battle.units.filter((u) =>
-      isLight ? u.alive && u.playerId === bot.id : u.alive && u.playerId !== bot.id,
-    );
-    if (candidates.length >= 2) {
-      let bestU = candidates[0];
-      let bestScore = 0;
-      for (const a of candidates) {
-        let count = 0;
-        for (const b of candidates) {
-          if (Math.hypot(a.x - b.x, a.z - b.z) <= 7.0) count++;
+    if (isLight) {
+      const injuredAllies = battle.units.filter(
+        (u) => u.alive && u.playerId === bot.id && u.hp < u.maxHp * 0.85,
+      );
+      const pool =
+        injuredAllies.length >= 2
+          ? injuredAllies
+          : battle.elapsedSec >= 16
+            ? battle.units.filter((u) => u.alive && u.playerId === bot.id)
+            : [];
+      if (pool.length >= 2) {
+        let bestU = pool[0];
+        let bestScore = 0;
+        for (const a of pool) {
+          let count = 0;
+          for (const b of pool) {
+            if (Math.hypot(a.x - b.x, a.z - b.z) <= 7.0) count++;
+          }
+          if (count > bestScore) {
+            bestScore = count;
+            bestU = a;
+          }
         }
-        if (count > bestScore) {
-          bestScore = count;
-          bestU = a;
-        }
+        if (bestScore >= 2) castGuildSpell(battle, bot, bestU.x, bestU.z);
       }
-      if (bestScore >= 2) castGuildSpell(battle, bot, bestU.x, bestU.z);
+    } else {
+      const enemies = battle.units.filter((u) => u.alive && u.playerId !== bot.id);
+      if (enemies.length >= 2) {
+        let bestU = enemies[0];
+        let bestScore = 0;
+        for (const a of enemies) {
+          let count = 0;
+          for (const b of enemies) {
+            if (Math.hypot(a.x - b.x, a.z - b.z) <= 7.0) count++;
+          }
+          if (count > bestScore) {
+            bestScore = count;
+            bestU = a;
+          }
+        }
+        if (bestScore >= 2) castGuildSpell(battle, bot, bestU.x, bestU.z);
+      } else if (battle.elapsedSec >= 22) {
+        const heroTarget = enemies.find((u) => u.role === 'hero');
+        if (heroTarget) castGuildSpell(battle, bot, heroTarget.x, heroTarget.z);
+      }
     }
   }
 }
