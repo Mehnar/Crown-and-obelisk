@@ -381,7 +381,7 @@ export function generateArenaMap(
     const beta = Math.PI / 2 + ((i + 0.5) * 2 * Math.PI) / n;
     const candidates = findSectorBridgeCandidates(hexTiles, hexMap, secA, secB, obj, beta);
     if (candidates.length > 0) {
-      const chosen = rng.pick(candidates);
+      const chosen = pickCleanBridgeCandidate(candidates, bridges, rng, 0.25);
       for (const t of chosen.tiles) {
         makeBridge(t, chosen.angle, 'sector');
       }
@@ -410,7 +410,7 @@ export function generateArenaMap(
   for (let i = 0; i < n; i++) {
     const candidates = findObeliskBridgeCandidates(hexTiles, hexMap, i, obeliskLandKeys);
     if (candidates.length > 0) {
-      const chosen = rng.pick(candidates);
+      const chosen = pickCleanBridgeCandidate(candidates, bridges, rng, 0.25);
       for (const t of chosen.tiles) {
         makeBridge(t, chosen.angle, 'obelisk');
       }
@@ -762,6 +762,130 @@ function labelSectorTiles(
   return labels;
 }
 
+const CYCLIC_HEX_DIRS: ReadonlyArray<{ dq: number; dr: number; dx: number; dz: number; angle: number }> = [
+  { dq: 1, dr: 0, dx: 1, dz: 0, angle: 0 },
+  { dq: 0, dr: 1, dx: 0.5, dz: SQRT3 * 0.5, angle: Math.PI / 3 },
+  { dq: -1, dr: 1, dx: -0.5, dz: SQRT3 * 0.5, angle: (2 * Math.PI) / 3 },
+  { dq: -1, dr: 0, dx: -1, dz: 0, angle: Math.PI },
+  { dq: 0, dr: -1, dx: -0.5, dz: -SQRT3 * 0.5, angle: (-2 * Math.PI) / 3 },
+  { dq: 1, dr: -1, dx: 0.5, dz: -SQRT3 * 0.5, angle: -Math.PI / 3 },
+];
+
+function isDryLandTile(t: ArenaHexTile | undefined): t is ArenaHexTile {
+  return Boolean(
+    t && (t.kind === 'arena' || t.kind === 'obelisk' || t.kind === 'object_pad' || t.kind === 'castle' || t.kind === 'slot'),
+  );
+}
+
+function tileTouchesOnlyAllowedRegions(
+  t: ArenaHexTile,
+  hexMap: Map<string, ArenaHexTile>,
+  isAllowedDry: (nt: ArenaHexTile) => boolean,
+): boolean {
+  for (const d of CYCLIC_HEX_DIRS) {
+    const nt = hexMap.get(hexKey(t.q + d.dq, t.r + d.dr));
+    if (isDryLandTile(nt) && !isAllowedDry(nt)) return false;
+  }
+  return true;
+}
+
+function evaluate1HexCrossing(
+  t: ArenaHexTile,
+  hexMap: Map<string, ArenaHexTile>,
+  isBankA: (nt: ArenaHexTile) => boolean,
+  isBankB: (nt: ArenaHexTile) => boolean,
+  preferredAxisX?: number,
+  preferredAxisZ?: number,
+): { angle: number; score: number; isStraight180: boolean } | null {
+  const dirsA: number[] = [];
+  const dirsB: number[] = [];
+  for (let d = 0; d < 6; d++) {
+    const nt = hexMap.get(hexKey(t.q + CYCLIC_HEX_DIRS[d].dq, t.r + CYCLIC_HEX_DIRS[d].dr));
+    if (!isDryLandTile(nt)) continue;
+    if (isBankA(nt)) dirsA.push(d);
+    if (isBankB(nt)) dirsB.push(d);
+  }
+  if (dirsA.length === 0 || dirsB.length === 0) return null;
+
+  let bestScore = -Infinity;
+  let bestAngle = 0;
+  let bestDiff = 0;
+
+  for (const dA of dirsA) {
+    for (const dB of dirsB) {
+      if (dA === dB) continue;
+      const diff = Math.min((dB - dA + 6) % 6, (dA - dB + 6) % 6);
+      const base = diff === 3 ? 4.0 : diff === 2 ? 1.6 : 0.4;
+      const rawX = CYCLIC_HEX_DIRS[dB].dx - CYCLIC_HEX_DIRS[dA].dx;
+      const rawZ = CYCLIC_HEX_DIRS[dB].dz - CYCLIC_HEX_DIRS[dA].dz;
+      const len = Math.hypot(rawX, rawZ) || 1;
+      const ax = rawX / len;
+      const az = rawZ / len;
+      let score = base;
+      if (preferredAxisX !== undefined && preferredAxisZ !== undefined) {
+        score += 0.35 * Math.abs(ax * preferredAxisX + az * preferredAxisZ);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestAngle = Math.atan2(az, ax);
+        bestDiff = diff;
+      }
+    }
+  }
+  if (bestScore === -Infinity) return null;
+  return { angle: bestAngle, score: bestScore, isStraight180: bestDiff === 3 };
+}
+
+function evaluate2HexCrossing(
+  tA: ArenaHexTile,
+  tB: ArenaHexTile,
+  hexMap: Map<string, ArenaHexTile>,
+  isBankA: (nt: ArenaHexTile) => boolean,
+  isBankB: (nt: ArenaHexTile) => boolean,
+  preferredAxisX?: number,
+  preferredAxisZ?: number,
+): { angle: number; score: number } | null {
+  let dSpan = -1;
+  for (let d = 0; d < 6; d++) {
+    if (tA.q + CYCLIC_HEX_DIRS[d].dq === tB.q && tA.r + CYCLIC_HEX_DIRS[d].dr === tB.r) {
+      dSpan = d;
+      break;
+    }
+  }
+  if (dSpan === -1) return null;
+  const oppSpan = (dSpan + 3) % 6;
+  const spanDir = CYCLIC_HEX_DIRS[dSpan];
+  const oppDir = CYCLIC_HEX_DIRS[oppSpan];
+
+  const straightA = hexMap.get(hexKey(tA.q + oppDir.dq, tA.r + oppDir.dr));
+  const straightB = hexMap.get(hexKey(tB.q + spanDir.dq, tB.r + spanDir.dr));
+  if (isDryLandTile(straightA) && isBankA(straightA) && isDryLandTile(straightB) && isBankB(straightB)) {
+    const axisBonus =
+      preferredAxisX !== undefined && preferredAxisZ !== undefined
+        ? 0.35 * Math.abs(spanDir.dx * preferredAxisX + spanDir.dz * preferredAxisZ)
+        : 0;
+    return { angle: spanDir.angle, score: 2.8 + axisBonus };
+  }
+
+  let bestDotA = -1;
+  let bestDotB = -1;
+  for (let d = 0; d < 6; d++) {
+    const cd = CYCLIC_HEX_DIRS[d];
+    const nA = hexMap.get(hexKey(tA.q + cd.dq, tA.r + cd.dr));
+    if (isDryLandTile(nA) && isBankA(nA)) {
+      const dot = cd.dx * oppDir.dx + cd.dz * oppDir.dz;
+      if (dot > bestDotA) bestDotA = dot;
+    }
+    const nB = hexMap.get(hexKey(tB.q + cd.dq, tB.r + cd.dr));
+    if (isDryLandTile(nB) && isBankB(nB)) {
+      const dot = cd.dx * spanDir.dx + cd.dz * spanDir.dz;
+      if (dot > bestDotB) bestDotB = dot;
+    }
+  }
+  const score = 0.6 + 0.25 * ((bestDotA + 1) * 0.5 + (bestDotB + 1) * 0.5);
+  return { angle: spanDir.angle, score };
+}
+
 function findObjectSideBridgeChain(
   hexMap: Map<string, ArenaHexTile>,
   obj: MapObjectPlacement,
@@ -770,8 +894,42 @@ function findObjectSideBridgeChain(
 ): ArenaHexTile[] {
   const dx = Math.cos(dirAngle);
   const dz = Math.sin(dirAngle);
+  const isPad = (nt: ArenaHexTile) => nt.objectId === obj.id;
+  const isSec = (nt: ArenaHexTile) => nt.sectorIndex === sectorIdx && nt.kind === 'arena';
+  const isAllowed = (nt: ArenaHexTile) => nt.objectId === obj.id || nt.sectorIndex === sectorIdx;
 
-  // Sample outward ray from object center to sector land, collecting river tiles crossed
+  // Pass 1: Clean 1-hex straight search near obj on target side
+  let bestClean: { tile: ArenaHexTile; score: number } | null = null;
+  let bestAny: { tile: ArenaHexTile; score: number } | null = null;
+  for (const t of hexMap.values()) {
+    if (t.kind !== 'river') continue;
+    const vx = t.x - obj.x;
+    const vz = t.z - obj.z;
+    const dist = Math.hypot(vx, vz);
+    if (dist > 9.5 || dist < 0.01) continue;
+    const proj = vx * dx + vz * dz;
+    if (proj <= 0.5) continue;
+
+    const eval1 = evaluate1HexCrossing(t, hexMap, isPad, isSec, dx, dz);
+    if (!eval1) continue;
+
+    const rayDot = proj / dist;
+    const perpDist = Math.abs(-vx * dz + vz * dx);
+    const totalScore = eval1.score + 1.2 * rayDot - 0.25 * perpDist;
+
+    if (!bestAny || totalScore > bestAny.score) {
+      bestAny = { tile: t, score: totalScore };
+    }
+    if (tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed)) {
+      if (!bestClean || totalScore > bestClean.score) {
+        bestClean = { tile: t, score: totalScore };
+      }
+    }
+  }
+  if (bestClean) return [bestClean.tile];
+  if (bestAny) return [bestAny.tile];
+
+  // Pass 2: Ray fallback if river is >= 2 hexes wide on that side
   const chain: ArenaHexTile[] = [];
   const seen = new Set<string>();
   for (let d = 3.2; d <= 10.5; d += 0.85) {
@@ -813,7 +971,100 @@ function findObjectSideBridgeChain(
     }
   }
 
+  // Prune redundant off-path river tiles if remaining chain still connects obj.id pad to sectorIdx land
+  const isValidObjChain = (list: ArenaHexTile[]): boolean => {
+    if (list.length === 0) return false;
+    const keys = new Set(list.map((t) => hexKey(t.q, t.r)));
+    const touchesPad = (t: ArenaHexTile) =>
+      HEX_DIRS.some(([dq, dr]) => hexMap.get(hexKey(t.q + dq, t.r + dr))?.objectId === obj.id);
+    const touchesSec = (t: ArenaHexTile) =>
+      HEX_DIRS.some(([dq, dr]) => hexMap.get(hexKey(t.q + dq, t.r + dr))?.sectorIndex === sectorIdx);
+    const start = list.find(touchesPad);
+    if (!start) return false;
+    const visited = new Set<string>([hexKey(start.q, start.r)]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (touchesSec(cur)) return true;
+      for (const [dq, dr] of HEX_DIRS) {
+        const nk = hexKey(cur.q + dq, cur.r + dr);
+        if (!keys.has(nk) || visited.has(nk)) continue;
+        visited.add(nk);
+        const nt = hexMap.get(nk);
+        if (nt) queue.push(nt);
+      }
+    }
+    return false;
+  };
+
+  if (chain.length > 1) {
+    const keepPreference = (t: ArenaHexTile): number => {
+      const vx = t.x - obj.x;
+      const vz = t.z - obj.z;
+      const dist = Math.hypot(vx, vz) || 1;
+      const align = (vx * dx + vz * dz) / dist;
+      const cleanBonus = tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed) ? 10 : 0;
+      return cleanBonus + align;
+    };
+
+    let changed = true;
+    while (changed && chain.length > 1) {
+      changed = false;
+      // Try dropping the lowest-preference removable tile first
+      const order = chain
+        .map((t, idx) => ({ idx, pref: keepPreference(t) }))
+        .sort((a, b) => a.pref - b.pref);
+      for (const item of order) {
+        const reduced = chain.filter((_, idx) => idx !== item.idx);
+        if (isValidObjChain(reduced)) {
+          chain.splice(item.idx, 1);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
   return chain;
+}
+
+interface BridgeCandidate {
+  tiles: ArenaHexTile[];
+  angle: number;
+  score: number;
+}
+
+function hexDist(aq: number, ar: number, bq: number, br: number): number {
+  const dq = aq - bq;
+  const dr = ar - br;
+  return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+}
+
+function isFarFromExistingBridges(tiles: ArenaHexTile[], bridges: MapBridge[], minHexDist: number): boolean {
+  for (const t of tiles) {
+    for (const b of bridges) {
+      if (hexDist(t.q, t.r, b.q, b.r) < minHexDist) return false;
+    }
+  }
+  return true;
+}
+
+function pickCleanBridgeCandidate(
+  candidates: BridgeCandidate[],
+  bridges: MapBridge[],
+  rng: SeededRng,
+  scoreTolerance: number,
+): BridgeCandidate {
+  let pool = candidates.filter((c) => isFarFromExistingBridges(c.tiles, bridges, 3));
+  if (pool.length === 0) {
+    pool = candidates.filter((c) => isFarFromExistingBridges(c.tiles, bridges, 2));
+  }
+  if (pool.length === 0) pool = candidates;
+
+  let maxScore = -Infinity;
+  for (const c of pool) if (c.score > maxScore) maxScore = c.score;
+  const best = pool.filter((c) => c.score >= maxScore - scoreTolerance);
+  return rng.pick(best.length > 0 ? best : pool);
 }
 
 function findSectorBridgeCandidates(
@@ -823,52 +1074,76 @@ function findSectorBridgeCandidates(
   secB: number,
   obj: MapObjectPlacement,
   armBeta: number,
-): Array<{ tiles: ArenaHexTile[]; angle: number }> {
-  const candidates: Array<{ tiles: ArenaHexTile[]; angle: number }> = [];
+): BridgeCandidate[] {
+  const cleanCandidates: BridgeCandidate[] = [];
+  const fallbackCandidates: BridgeCandidate[] = [];
   const usedPairs = new Set<string>();
 
-  for (const t of hexTiles) {
-    if (t.kind !== 'river') continue;
-    const r = Math.hypot(t.x, t.z);
-    if (r < 15.0 || r > 43.0) continue;
-    if (distToPoint(t.x, t.z, obj.x, obj.z) < 9.5) continue;
+  const isA = (nt: ArenaHexTile) => nt.sectorIndex === secA && nt.kind === 'arena';
+  const isB = (nt: ArenaHexTile) => nt.sectorIndex === secB && nt.kind === 'arena';
+  const isAllowed = (nt: ArenaHexTile) => nt.sectorIndex === secA || nt.sectorIndex === secB;
 
-    // Only consider river tiles near THIS arm angle
-    const dAng = Math.abs(normalizeAngle(Math.atan2(t.z, t.x) - armBeta));
-    if (dAng > 0.45) continue;
+  for (const minR of [16.2, 15.0]) {
+    for (const t of hexTiles) {
+      if (t.kind !== 'river') continue;
+      const r = Math.hypot(t.x, t.z);
+      if (r < minR || r > 43.0) continue;
+      if (distToPoint(t.x, t.z, obj.x, obj.z) < 9.5) continue;
 
-    const neighbors = HEX_DIRS.map(([dq, dr]) => hexMap.get(hexKey(t.q + dq, t.r + dr))).filter(Boolean) as ArenaHexTile[];
-    const touchA = neighbors.find((nt) => nt.sectorIndex === secA && nt.kind === 'arena');
-    const touchB = neighbors.find((nt) => nt.sectorIndex === secB && nt.kind === 'arena');
+      const dAng = Math.abs(normalizeAngle(Math.atan2(t.z, t.x) - armBeta));
+      if (dAng > 0.45) continue;
 
-    if (touchA && touchB) {
-      candidates.push({
-        tiles: [t],
-        angle: Math.atan2(touchB.z - touchA.z, touchB.x - touchA.x),
-      });
-      continue;
-    }
+      const eval1 = evaluate1HexCrossing(t, hexMap, isA, isB);
+      if (eval1) {
+        const cand: BridgeCandidate = {
+          tiles: [t],
+          angle: eval1.angle,
+          score: eval1.score,
+        };
+        if (tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed)) cleanCandidates.push(cand);
+        else fallbackCandidates.push(cand);
+        continue;
+      }
 
-    if (touchA) {
-      for (const nt of neighbors) {
-        if (nt.kind !== 'river') continue;
-        const nNeighbors = HEX_DIRS.map(([dq, dr]) => hexMap.get(hexKey(nt.q + dq, nt.r + dr))).filter(Boolean) as ArenaHexTile[];
-        const ntTouchB = nNeighbors.find((x) => x.sectorIndex === secB && x.kind === 'arena');
-        if (ntTouchB) {
-          const pk = [hexKey(t.q, t.r), hexKey(nt.q, nt.r)].sort().join('|');
-          if (!usedPairs.has(pk)) {
-            usedPairs.add(pk);
-            candidates.push({
-              tiles: [t, nt],
-              angle: Math.atan2(ntTouchB.z - touchA.z, ntTouchB.x - touchA.x),
-            });
+      const neighbors = CYCLIC_HEX_DIRS.map((d) => hexMap.get(hexKey(t.q + d.dq, t.r + d.dr))).filter(
+        Boolean,
+      ) as ArenaHexTile[];
+      const tTouchesA = neighbors.some((nt) => isDryLandTile(nt) && isA(nt));
+      const tTouchesB = neighbors.some((nt) => isDryLandTile(nt) && isB(nt));
+
+      if (tTouchesA && !tTouchesB) {
+        for (const nt of neighbors) {
+          if (nt.kind !== 'river') continue;
+          const nNeighbors = CYCLIC_HEX_DIRS.map((d) => hexMap.get(hexKey(nt.q + d.dq, nt.r + d.dr))).filter(
+            Boolean,
+          ) as ArenaHexTile[];
+          const ntTouchesA = nNeighbors.some((x) => isDryLandTile(x) && isA(x));
+          const ntTouchesB = nNeighbors.some((x) => isDryLandTile(x) && isB(x));
+          if (ntTouchesB && !ntTouchesA) {
+            const pk = [hexKey(t.q, t.r), hexKey(nt.q, nt.r)].sort().join('|');
+            if (!usedPairs.has(pk)) {
+              usedPairs.add(pk);
+              const eval2 = evaluate2HexCrossing(t, nt, hexMap, isA, isB);
+              if (!eval2) continue;
+              const cand: BridgeCandidate = {
+                tiles: [t, nt],
+                angle: eval2.angle,
+                score: eval2.score,
+              };
+              const isClean =
+                tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed) &&
+                tileTouchesOnlyAllowedRegions(nt, hexMap, isAllowed);
+              if (isClean) cleanCandidates.push(cand);
+              else fallbackCandidates.push(cand);
+            }
           }
         }
       }
     }
+    if (cleanCandidates.length > 0 || fallbackCandidates.length > 0) break;
   }
 
-  return candidates;
+  return cleanCandidates.length > 0 ? cleanCandidates : fallbackCandidates;
 }
 
 function findObeliskBridgeCandidates(
@@ -876,47 +1151,72 @@ function findObeliskBridgeCandidates(
   hexMap: Map<string, ArenaHexTile>,
   sectorIdx: number,
   obeliskLandKeys: Set<string>,
-): Array<{ tiles: ArenaHexTile[]; angle: number }> {
-  const candidates: Array<{ tiles: ArenaHexTile[]; angle: number }> = [];
+): BridgeCandidate[] {
+  const cleanCandidates: BridgeCandidate[] = [];
+  const fallbackCandidates: BridgeCandidate[] = [];
   const usedPairs = new Set<string>();
+
+  const isOb = (nt: ArenaHexTile) => obeliskLandKeys.has(hexKey(nt.q, nt.r));
+  const isSec = (nt: ArenaHexTile) => nt.sectorIndex === sectorIdx && nt.kind === 'arena';
+  const isAllowed = (nt: ArenaHexTile) => isOb(nt) || nt.sectorIndex === sectorIdx;
 
   for (const t of hexTiles) {
     if (t.kind !== 'river') continue;
     const r = Math.hypot(t.x, t.z);
     if (r < 9.0 || r > 15.0) continue;
 
-    const neighbors = HEX_DIRS.map(([dq, dr]) => hexMap.get(hexKey(t.q + dq, t.r + dr))).filter(Boolean) as ArenaHexTile[];
-    const touchSec = neighbors.find((nt) => nt.sectorIndex === sectorIdx && nt.kind === 'arena');
-    const touchOb = neighbors.find((nt) => obeliskLandKeys.has(hexKey(nt.q, nt.r)));
+    const rx = r > 0.01 ? t.x / r : 1;
+    const rz = r > 0.01 ? t.z / r : 0;
 
-    if (touchSec && touchOb) {
-      candidates.push({
+    const eval1 = evaluate1HexCrossing(t, hexMap, isOb, isSec, rx, rz);
+    if (eval1) {
+      const cand: BridgeCandidate = {
         tiles: [t],
-        angle: Math.atan2(t.z, t.x),
-      });
+        angle: eval1.angle,
+        score: eval1.score,
+      };
+      if (tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed)) cleanCandidates.push(cand);
+      else fallbackCandidates.push(cand);
       continue;
     }
 
-    if (touchSec) {
+    const neighbors = CYCLIC_HEX_DIRS.map((d) => hexMap.get(hexKey(t.q + d.dq, t.r + d.dr))).filter(
+      Boolean,
+    ) as ArenaHexTile[];
+    const tTouchesSec = neighbors.some((nt) => isDryLandTile(nt) && isSec(nt));
+    const tTouchesOb = neighbors.some((nt) => isDryLandTile(nt) && isOb(nt));
+
+    if (tTouchesSec && !tTouchesOb) {
       for (const nt of neighbors) {
         if (nt.kind !== 'river') continue;
-        const nNeighbors = HEX_DIRS.map(([dq, dr]) => hexMap.get(hexKey(nt.q + dq, nt.r + dr))).filter(Boolean) as ArenaHexTile[];
-        const ntOb = nNeighbors.find((x) => obeliskLandKeys.has(hexKey(x.q, x.r)));
-        if (ntOb) {
+        const nNeighbors = CYCLIC_HEX_DIRS.map((d) => hexMap.get(hexKey(nt.q + d.dq, nt.r + d.dr))).filter(
+          Boolean,
+        ) as ArenaHexTile[];
+        const ntTouchesSec = nNeighbors.some((x) => isDryLandTile(x) && isSec(x));
+        const ntTouchesOb = nNeighbors.some((x) => isDryLandTile(x) && isOb(x));
+        if (ntTouchesOb && !ntTouchesSec) {
           const pk = [hexKey(t.q, t.r), hexKey(nt.q, nt.r)].sort().join('|');
           if (!usedPairs.has(pk)) {
             usedPairs.add(pk);
-            candidates.push({
-              tiles: [t, nt],
-              angle: Math.atan2(t.z + nt.z, t.x + nt.x),
-            });
+            const eval2 = evaluate2HexCrossing(nt, t, hexMap, isOb, isSec, rx, rz);
+            if (!eval2) continue;
+            const cand: BridgeCandidate = {
+              tiles: [nt, t],
+              angle: eval2.angle,
+              score: eval2.score,
+            };
+            const isClean =
+              tileTouchesOnlyAllowedRegions(t, hexMap, isAllowed) &&
+              tileTouchesOnlyAllowedRegions(nt, hexMap, isAllowed);
+            if (isClean) cleanCandidates.push(cand);
+            else fallbackCandidates.push(cand);
           }
         }
       }
     }
   }
 
-  return candidates;
+  return cleanCandidates.length > 0 ? cleanCandidates : fallbackCandidates;
 }
 
 export function isGroundConnected(hexMap: Map<string, ArenaHexTile>, requiredKeys: string[]): boolean {

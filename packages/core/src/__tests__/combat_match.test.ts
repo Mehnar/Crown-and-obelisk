@@ -628,9 +628,11 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       808,
     );
     const p0 = duelEngine.getPlayer('p0')!;
+    const leftObj = duelEngine.state.map.mapObjects.find((o) => o.x < 0);
+    const rightObj = duelEngine.state.map.mapObjects.find((o) => o.x > 0);
     p0.heroes = [
-      { uid: 'fl', defId: 'light_griffin', star: 1, slotIndex: 1, benchIndex: null, route: 'left', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
-      { uid: 'fr', defId: 'dark_rider', star: 1, slotIndex: 2, benchIndex: null, route: 'right', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'fl', defId: 'light_griffin', star: 1, slotIndex: 1, benchIndex: null, route: 'left', waypoints: leftObj ? [{ kind: 'map_object', objectId: leftObj.id }, { kind: 'castle', playerIndex: 1 }] : [{ kind: 'castle', playerIndex: 1 }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'fr', defId: 'dark_rider', star: 1, slotIndex: 2, benchIndex: null, route: 'right', waypoints: rightObj ? [{ kind: 'map_object', objectId: rightObj.id }, { kind: 'castle', playerIndex: 1 }] : [{ kind: 'castle', playerIndex: 1 }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
     ];
     duelEngine.getPlayer('p1')!.heroes = [
       { uid: 'def1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },

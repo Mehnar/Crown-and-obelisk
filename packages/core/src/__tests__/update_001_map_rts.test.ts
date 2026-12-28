@@ -268,4 +268,109 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(battle.obelisk.ownerPlayerId).toBe('p1');
     expect(h1.waypointIndex).toBe(2); // both waypoints completed -> moves to enemies/castles!
   });
+
+  it('keeps bridges connected, valid, and cleanly separated across 30 seeds (2p/3p/4p)', () => {
+    const hDist = (aq: number, ar: number, bq: number, br: number) =>
+      (Math.abs(aq - bq) + Math.abs(ar - br) + Math.abs(aq - bq + ar - br)) / 2;
+    const isDry = (k: string) =>
+      k === 'arena' || k === 'obelisk' || k === 'object_pad' || k === 'castle' || k === 'slot';
+    const regionOf = (t: { kind: string; objectId?: string; sectorIndex?: number; playerIndex?: number }) =>
+      t.kind === 'obelisk'
+        ? 'obelisk'
+        : t.kind === 'object_pad'
+          ? (t.objectId ?? 'obj')
+          : `sec_${t.sectorIndex ?? t.playerIndex ?? 'x'}`;
+
+    let closePairs = 0;
+    for (const n of [2, 3, 4]) {
+      for (let seed = 1; seed <= 10; seed++) {
+        const map = generateArenaMap(n, seed * 37);
+        const hmap = new Map(map.hexTiles.map((t) => [hexKey(t.q, t.r), t]));
+        const brMap = new Map(map.bridges.map((b) => [hexKey(b.q, b.r), b]));
+        const req: string[] = [];
+        for (const c of map.corners) req.push(hexKey(c.slots[2].q!, c.slots[2].r!));
+        for (const b of map.bridges) req.push(hexKey(b.q, b.r));
+        for (const o of map.mapObjects) req.push(hexKey(o.q, o.r));
+        expect(isGroundConnected(hmap, req)).toBe(true);
+
+        const obBridges = map.bridges.filter((b) => b.kind === 'obelisk');
+        const secBridges = map.bridges.filter((b) => b.kind === 'sector');
+        expect(obBridges.length).toBeGreaterThanOrEqual(n);
+        expect(secBridges.length).toBeGreaterThanOrEqual(n);
+        expect(map.bridges.filter((b) => b.kind === 'object').length).toBeGreaterThanOrEqual(n * 2);
+
+        for (const ob of obBridges) {
+          for (const sb of secBridges) {
+            if (hDist(ob.q, ob.r, sb.q, sb.r) < 2) closePairs++;
+          }
+        }
+
+        // Verify every connected bridge component connects ONLY its intended regions and has zero redundant tiles
+        const dirs = [
+          [1, 0],
+          [0, 1],
+          [-1, 1],
+          [-1, 0],
+          [0, -1],
+          [1, -1],
+        ] as const;
+        const visited = new Set<string>();
+        for (const b of map.bridges) {
+          const k = hexKey(b.q, b.r);
+          if (visited.has(k)) continue;
+          const comp = [b];
+          visited.add(k);
+          for (let qi = 0; qi < comp.length; qi++) {
+            const cur = comp[qi];
+            for (const [dq, dr] of dirs) {
+              const nk = hexKey(cur.q + dq, cur.r + dr);
+              if (visited.has(nk)) continue;
+              const nb = brMap.get(nk);
+              if (nb) {
+                visited.add(nk);
+                comp.push(nb);
+              }
+            }
+          }
+          const kinds = new Set(comp.map((c) => c.kind));
+          expect(kinds.size).toBe(1);
+          const kind = comp[0].kind;
+
+          const allRegions = new Set<string>();
+          for (const c of comp) {
+            const tileRegions = new Set<string>();
+            for (const [dq, dr] of dirs) {
+              const nt = hmap.get(hexKey(c.q + dq, c.r + dr));
+              if (nt && isDry(nt.kind)) {
+                const reg = regionOf(nt);
+                tileRegions.add(reg);
+                allRegions.add(reg);
+              }
+            }
+            if (comp.length >= 2) {
+              expect(tileRegions.size).toBeLessThan(2);
+            }
+          }
+
+          const secRegs = [...allRegions].filter((r) => r.startsWith('sec_'));
+          const objRegs = [...allRegions].filter((r) => r.startsWith('obj_'));
+          const hasOb = allRegions.has('obelisk');
+          if (kind === 'obelisk') {
+            expect(hasOb).toBe(true);
+            expect(secRegs.length).toBe(1);
+            expect(objRegs.length).toBe(0);
+          } else if (kind === 'sector') {
+            expect(hasOb).toBe(false);
+            expect(secRegs.length).toBe(2);
+            expect(objRegs.length).toBe(0);
+          } else if (kind === 'object') {
+            expect(hasOb).toBe(false);
+            expect(secRegs.length).toBe(1);
+            expect(objRegs.length).toBe(1);
+          }
+        }
+      }
+    }
+    expect(closePairs).toBe(0);
+  });
 });

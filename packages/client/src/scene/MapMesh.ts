@@ -4,6 +4,7 @@ import type { WaypointTarget } from '@crown/data';
 import type { ArenaMap, ClientSnapshot, MapObjectRuntimeState, Vec2 } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
+import { buildHexBridges } from './BridgeBuilder.js';
 
 const envLoader = new THREE.TextureLoader();
 const envCache = new Map<string, THREE.Texture>();
@@ -492,40 +493,7 @@ export class MapMesh {
 
   private rebuildBridges(map: ArenaMap): void {
     clearAndDisposeGroup(this.bridgesGroup);
-    const deckMat = new THREE.MeshStandardMaterial({ color: 0xa47142, roughness: 0.85, flatShading: true });
-    const plankMat = new THREE.MeshStandardMaterial({ color: 0x734b28, roughness: 0.9, flatShading: true });
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x5c3c20, roughness: 0.92, flatShading: true });
-
-    for (const br of map.bridges ?? []) {
-      const bg = new THREE.Group();
-      bg.position.set(br.x, 0.06, br.z);
-      // Orient bridge deck across the river along br.angle (World X-Z plane)
-      bg.rotation.y = -br.angle;
-
-      // Wide seamless timber deck that overlaps cleanly across both river hexes and adjoining banks
-      const deckLen = map.hexRadius * 2.55;
-      const deckWid = map.hexRadius * 1.92;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.22, deckWid), deckMat);
-      deck.receiveShadow = true;
-      bg.add(deck);
-
-      // Transverse wooden planks for crisp HD-2D texture
-      for (let p = -3; p <= 3; p++) {
-        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.25, deckWid - 0.14), plankMat);
-        slat.position.x = p * (deckLen / 7.2);
-        bg.add(slat);
-      }
-
-      // Low carved stone/timber curb edges (keeps 2-hex crossings looking unified!)
-      const curbZ = deckWid * 0.48;
-      for (const s of [-1, 1]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.34, 0.22), curbMat);
-        curb.position.set(0, 0.12, s * curbZ);
-        bg.add(curb);
-      }
-
-      this.bridgesGroup.add(bg);
-    }
+    buildHexBridges(map, this.bridgesGroup);
   }
 
   private rebuildObstacles(map: ArenaMap): void {
