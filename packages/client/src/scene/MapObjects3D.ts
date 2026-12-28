@@ -85,12 +85,28 @@ export const MAP_OBJECT_BUILDERS: Record<string, MapObjectBuilder> = {
     },
   },
   magic_carpet: {
-    ...DEFAULT_OBJ_GLB_OPTS('obj_magic_carpet', 4.8, 5.2, 0xec4899, 6.2),
+    ...DEFAULT_OBJ_GLB_OPTS('obj_magic_carpet', 6.2, 5.4, 0xe879f9, 6.8),
     onUpdate: (vis, timeSec) => {
-      if (vis.carpetMesh) {
-        vis.carpetMesh.position.y = vis.baseFloatY[0] + Math.sin(timeSec * 2.2) * 0.28;
-        vis.carpetMesh.rotation.z = Math.sin(timeSec * 1.3) * 0.08;
-        vis.carpetMesh.rotation.x = Math.cos(timeSec * 1.7) * 0.06;
+      for (let i = 0; i < vis.floatingParts.length; i++) {
+        const p = vis.floatingParts[i];
+        const nm = (p.name || '').toLowerCase();
+        if (nm.includes('crystalcore')) {
+          p.rotation.y = timeSec * 1.15;
+          p.position.y = vis.baseFloatY[i] + Math.sin(timeSec * 2.4) * 0.18;
+        } else if (nm.includes('levitring_halo')) {
+          p.rotation.y = timeSec * 0.35;
+          p.position.y = vis.baseFloatY[i] + Math.sin(timeSec * 1.6) * 0.1;
+        } else if (nm.includes('levitring_0')) {
+          p.rotation.y = timeSec * 0.8;
+          p.rotation.x = Math.sin(timeSec * 0.9) * 0.25 + 0.66;
+          p.position.y = vis.baseFloatY[i] + Math.sin(timeSec * 2.2) * 0.14;
+        } else if (nm.includes('levitring_1')) {
+          p.rotation.y = -timeSec * 1.1;
+          p.rotation.z = Math.cos(timeSec * 1.0) * 0.28 - 0.82;
+          p.position.y = vis.baseFloatY[i] + Math.sin(timeSec * 2.2 + 0.8) * 0.14;
+        } else {
+          p.position.y = vis.baseFloatY[i] + Math.sin(timeSec * 2.0 + i * 0.9) * 0.1;
+        }
       }
     },
   },
@@ -227,12 +243,12 @@ export class MapObjects3DManager {
             baseFloatY.push(child.position.y);
           } else if (
             nm.includes('crystalcore') ||
+            nm.includes('levitring') ||
+            nm.includes('levitstone') ||
             (obj.kind === 'obelisk_shard' && (nm.includes('shard_') || nm.includes('subcrystal')))
           ) {
-            if (obj.kind !== 'magic_carpet') {
-              floatingParts.push(child);
-              baseFloatY.push(child.position.y);
-            }
+            floatingParts.push(child);
+            baseFloatY.push(child.position.y);
           }
           const mesh = child as THREE.Mesh;
           if (!mesh.isMesh || !mesh.material) return;
