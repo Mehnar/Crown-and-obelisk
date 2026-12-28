@@ -39,8 +39,8 @@ export const ARTIFACTS: ArtifactDef[] = [
     name: 'Элитная Гвардия',
     kind: 'doctrine',
     color: '#f59e0b',
-    description: 'Если на поле ≤ 5 героев, они получают +40% HP и +30% урона.',
-    effects: { eliteMaxBoardSize: 5, eliteHpMult: 0.4, eliteDmgMult: 0.3 },
+    description: 'Если на поле ≤ 6 героев, они получают +40% HP и +30% урона.',
+    effects: { eliteMaxBoardSize: 6, eliteHpMult: 0.4, eliteDmgMult: 0.3 },
   },
   {
     id: 'summoning_stone',
@@ -63,8 +63,8 @@ export const ARTIFACTS: ArtifactDef[] = [
     name: 'Королевская Казна',
     kind: 'doctrine',
     color: '#fbbf24',
-    description: '+3 золота каждый раунд и +1 бесплатная перестановка.',
-    effects: { roundGoldBonus: 3, freeRepositionBonus: 1 },
+    description: '+4 золота каждый раунд.',
+    effects: { roundGoldBonus: 4 },
   },
   {
     id: 'obelisk_seal',

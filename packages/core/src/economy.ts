@@ -1,13 +1,10 @@
 import { ARTIFACT_MAP, BALANCE, HERO_MAP } from '@crown/data';
-import type { BranchKey, RouteId } from '@crown/data';
-import type { CommandResult, PlayerState } from './types.js';
+import type { BranchKey, RouteId, WaypointTarget } from '@crown/data';
+import { getNeighborIndices } from './map.js';
+import type { CommandResult, MatchState, PlayerState } from './types.js';
 
-export function getFreeRepositionsMax(player: PlayerState): number {
-  let bonus = 0;
-  for (const docId of player.doctrines) {
-    bonus += ARTIFACT_MAP[docId]?.effects.freeRepositionBonus ?? 0;
-  }
-  return BALANCE.freeRepositionsPerRound + bonus;
+export function getFreeRepositionsMax(_player: PlayerState): number {
+  return BALANCE.freeRepositionsPerRound;
 }
 
 export function getFreeRerollsMax(player: PlayerState): number {
@@ -26,23 +23,42 @@ export function getRoundGoldBonusFromDoctrines(player: PlayerState): number {
   return bonus;
 }
 
-export function calculateRoundIncome(player: PlayerState, obeliskGold: number): number {
+export function calculateRoundIncome(
+  player: PlayerState,
+  obeliskGold: number,
+  goldMineGold = 0,
+): number {
   const thBonus = BALANCE.townHall.goldBonus[player.townHallLevel] ?? 0;
   const loseBonus = Math.min(BALANCE.loseStreakGoldMax, player.loseStreak * BALANCE.loseStreakGoldPerLoss);
   const docBonus = getRoundGoldBonusFromDoctrines(player);
-  return BALANCE.roundBaseGold + thBonus + loseBonus + obeliskGold + docBonus;
+  return BALANCE.roundBaseGold + thBonus + loseBonus + obeliskGold + goldMineGold + docBonus;
 }
 
-function consumeRepositionCost(player: PlayerState): CommandResult {
-  if (player.freeRepositionsLeft > 0) {
-    player.freeRepositionsLeft -= 1;
-    return { ok: true };
+export function routeToWaypoints(
+  route: RouteId,
+  playerIndex: number,
+  playerCount: number,
+): WaypointTarget[] {
+  if (route === 'guard') return [{ kind: 'guard' }];
+  if (route === 'left' || route === 'right') {
+    const { left, right } = getNeighborIndices(playerIndex, playerCount);
+    return [{ kind: 'castle', playerIndex: route === 'left' ? left : right }];
   }
-  if (player.gold < BALANCE.extraRepositionCost) {
-    return { ok: false, error: `Нужно ${BALANCE.extraRepositionCost}g для лишней перестановки.` };
-  }
-  player.gold -= BALANCE.extraRepositionCost;
-  return { ok: true };
+  return [{ kind: 'obelisk' }];
+}
+
+export function waypointsToRoute(
+  waypoints: WaypointTarget[],
+  playerIndex: number,
+  playerCount: number,
+): RouteId {
+  const first = waypoints[0];
+  if (!first || first.kind === 'obelisk' || first.kind === 'map_object') return 'center';
+  if (first.kind === 'guard') return 'guard';
+  const { left, right } = getNeighborIndices(playerIndex, playerCount);
+  if (first.playerIndex === left) return 'left';
+  if (first.playerIndex === right) return 'right';
+  return 'center';
 }
 
 export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex: number): CommandResult {
@@ -52,7 +68,7 @@ export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex:
   const hero = player.heroes.find((h) => h.uid === heroUid);
   if (!hero) return { ok: false, error: 'Герой не найден.' };
 
-  const maxField = BALANCE.townHall.maxUnits[player.townHallLevel] ?? 3;
+  const maxField = BALANCE.townHall.maxUnits[player.townHallLevel] ?? 4;
   const occupant = player.heroes.find((h) => h.slotIndex === slotIndex && h.uid !== heroUid);
 
   if (hero.slotIndex === null && !occupant) {
@@ -64,12 +80,7 @@ export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex:
 
   if (hero.slotIndex === slotIndex) return { ok: true };
 
-  const needsCharge = !hero.purchasedThisRound && hero.slotIndex !== null;
-  if (needsCharge) {
-    const charge = consumeRepositionCost(player);
-    if (!charge.ok) return charge;
-  }
-
+  // Update 0.01: repositioning is always free!
   const prevSlot = hero.slotIndex;
   const prevBench = hero.benchIndex;
 
@@ -104,16 +115,74 @@ export function moveHeroToBench(player: PlayerState, heroUid: string): CommandRe
   return { ok: true };
 }
 
-export function setHeroRoute(player: PlayerState, heroUid: string, route: RouteId): CommandResult {
+export function setHeroRoute(
+  player: PlayerState,
+  heroUid: string,
+  route: RouteId,
+  playerCount = 3,
+): CommandResult {
   const hero = player.heroes.find((h) => h.uid === heroUid);
   if (!hero) return { ok: false, error: 'Герой не найден.' };
-  if (hero.route === route) return { ok: true };
 
-  if (!hero.purchasedThisRound && hero.slotIndex !== null) {
-    const charge = consumeRepositionCost(player);
-    if (!charge.ok) return charge;
-  }
+  // Update 0.01: setting route / waypoints is always free!
   hero.route = route;
+  hero.waypoints = routeToWaypoints(route, player.playerIndex, playerCount);
+  return { ok: true };
+}
+
+function sameWaypoint(a: WaypointTarget, b: WaypointTarget): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
+  if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
+  return true;
+}
+
+export function setHeroesWaypoints(
+  state: MatchState,
+  player: PlayerState,
+  heroUids: string[],
+  rawWaypoints: WaypointTarget[],
+): CommandResult {
+  if (!Array.isArray(heroUids) || heroUids.length === 0) {
+    return { ok: false, error: 'Не выбраны герои.' };
+  }
+
+  const sanitized: WaypointTarget[] = [];
+  for (const wp of rawWaypoints.slice(0, 2)) {
+    if (!wp || typeof wp !== 'object') continue;
+    let valid: WaypointTarget | null = null;
+    if (wp.kind === 'obelisk') {
+      valid = { kind: 'obelisk' };
+    } else if (wp.kind === 'guard') {
+      valid = { kind: 'guard' };
+    } else if (wp.kind === 'map_object' && typeof wp.objectId === 'string') {
+      if (state.map.mapObjects.some((o) => o.id === wp.objectId)) {
+        valid = { kind: 'map_object', objectId: wp.objectId };
+      }
+    } else if (wp.kind === 'castle' && typeof wp.playerIndex === 'number') {
+      const target = state.players.find((p) => p.playerIndex === wp.playerIndex && p.alive);
+      if (target && target.playerIndex !== player.playerIndex) {
+        valid = { kind: 'castle', playerIndex: target.playerIndex };
+      }
+    }
+    if (!valid) continue;
+    if (sanitized.length > 0 && sameWaypoint(sanitized[sanitized.length - 1], valid)) continue;
+    sanitized.push(valid);
+  }
+
+  const finalWaypoints: WaypointTarget[] = sanitized.length > 0 ? sanitized.slice(0, 2) : [{ kind: 'obelisk' }];
+  const route = waypointsToRoute(finalWaypoints, player.playerIndex, state.map.playerCount);
+
+  let updated = 0;
+  const uidSet = new Set(heroUids);
+  for (const h of player.heroes) {
+    if (!uidSet.has(h.uid)) continue;
+    h.waypoints = finalWaypoints.map((w) => ({ ...w }));
+    h.route = route;
+    updated++;
+  }
+
+  if (updated === 0) return { ok: false, error: 'Герои не найдены.' };
   return { ok: true };
 }
 

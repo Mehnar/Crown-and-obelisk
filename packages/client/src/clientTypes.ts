@@ -1,4 +1,4 @@
-import type { BranchKey, ClassId, FactionId, RouteId, StarLevel } from '@crown/data';
+import type { BranchKey, ClassId, FactionId, MapObjectKind, RouteId, StarLevel, WaypointTarget } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
 
@@ -14,6 +14,9 @@ export interface Obstacle {
   radius: number;
   height: number;
   kind: 'rock' | 'pillar' | 'tree';
+  q?: number;
+  r?: number;
+  clusterId?: string;
 }
 
 export interface ArenaHexTile {
@@ -22,8 +25,44 @@ export interface ArenaHexTile {
   x: number;
   z: number;
   elevation: number;
-  kind: 'arena' | 'obelisk' | 'castle' | 'slot';
+  kind: 'arena' | 'obelisk' | 'castle' | 'slot' | 'river' | 'bridge' | 'object_pad' | 'rock' | 'tree';
   playerIndex?: number;
+  sectorIndex?: number;
+  objectId?: string;
+}
+
+export interface MapBridge {
+  id: string;
+  q: number;
+  r: number;
+  x: number;
+  z: number;
+  angle: number;
+  kind: 'obelisk' | 'sector' | 'object';
+}
+
+export interface MapObjectPlacement {
+  id: string;
+  kind: MapObjectKind;
+  x: number;
+  z: number;
+  q: number;
+  r: number;
+  captureRadius: number;
+  betweenPlayers: [number, number];
+}
+
+export interface MapObjectRuntimeState {
+  id: string;
+  kind: MapObjectKind;
+  x: number;
+  z: number;
+  captureRadius: number;
+  ownerPlayerId: string | null;
+  capturingPlayerId: string | null;
+  progress: number;
+  contested: boolean;
+  capturedAtRound: number | null;
 }
 
 export interface DeploymentSlot {
@@ -46,6 +85,7 @@ export interface PlayerCorner {
 }
 
 export interface ArenaMap {
+  seed: number;
   playerCount: number;
   round: number;
   obstacleLayoutIndex: number;
@@ -56,6 +96,8 @@ export interface ArenaMap {
   obeliskCaptureRadius: number;
   corners: PlayerCorner[];
   obstacles: Obstacle[];
+  bridges: MapBridge[];
+  mapObjects: MapObjectPlacement[];
 }
 
 export interface HeroInstance {
@@ -65,6 +107,7 @@ export interface HeroInstance {
   slotIndex: number | null;
   benchIndex: number | null;
   route: RouteId;
+  waypoints: WaypointTarget[];
   tier2Branch: BranchKey | null;
   tier3Branch: BranchKey | null;
   artifactId: string | null;
@@ -78,6 +121,7 @@ export interface GhostHeroSnapshot {
   star: StarLevel;
   slotIndex: number;
   route: RouteId;
+  waypoints: WaypointTarget[];
   tier2Branch: BranchKey | null;
   tier3Branch: BranchKey | null;
   artifactId: string | null;
@@ -237,6 +281,8 @@ export interface RoundSummary {
     damageTaken: number;
     goldEarned: number;
     obeliskGold: number;
+    goldMineGold: number;
+    shardDamageTaken: number;
     eliminated: boolean;
     activeSynergies: ActiveSynergyInfo[];
   }>;
@@ -248,6 +294,7 @@ export interface ClientSnapshot {
   phaseTimerSec: number;
   playerCount: number;
   map: ArenaMap;
+  mapObjectStates: MapObjectRuntimeState[];
   self: SelfPlayerState;
   players: PublicEnemyView[];
   lastSummary: RoundSummary | null;
@@ -269,6 +316,7 @@ export interface CompactUnitFrame {
   classId: ClassId;
   role: 'hero' | 'summon';
   summonKind?: 'imp' | 'skeleton';
+  isFlying: boolean;
   x: number;
   z: number;
   facing: number;
@@ -283,6 +331,8 @@ export interface CompactUnitFrame {
 export interface VfxEvent {
   type:
     | 'obelisk_lightning'
+    | 'object_captured'
+    | 'shard_strike'
     | 'horn'
     | 'spell_cast'
     | 'hero_died'
@@ -323,6 +373,15 @@ export interface BattleFrame {
     progress: number;
     contested: boolean;
   };
+  mapObjects: Array<{
+    id: string;
+    kind: MapObjectKind;
+    ownerPlayerId: string | null;
+    capturingPlayerId: string | null;
+    progress: number;
+    contested: boolean;
+    capturedAtRound: number | null;
+  }>;
   units: CompactUnitFrame[];
   towers: Array<{
     id: string;
@@ -394,6 +453,7 @@ export type PlanningCommand =
   | { type: 'place_hero'; heroUid: string; slotIndex: number }
   | { type: 'move_to_bench'; heroUid: string }
   | { type: 'set_route'; heroUid: string; route: RouteId }
+  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[] }
   | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
   | { type: 'upgrade_town_hall' }
   | { type: 'upgrade_fortifications' }
@@ -404,7 +464,7 @@ export type PlanningCommand =
   | { type: 'set_ready'; ready: boolean };
 
 export type BattleCommand =
-  | { type: 'cast_horn'; x: number; z: number; targetId?: string; targetKind?: 'unit' | 'tower' | 'castle' }
+  | { type: 'cast_horn'; x: number; z: number; targetId?: string; targetKind?: 'unit' | 'tower' | 'castle' | 'map_object' }
   | { type: 'cast_spell'; x: number; z: number };
 
 export type S2CMessage =

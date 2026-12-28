@@ -1,6 +1,9 @@
-import { ARTIFACT_MAP, BALANCE, HERO_MAP, SPELL_BY_FACTION } from '@crown/data';
-import type { BranchModifiers, FactionId, HeroDef } from '@crown/data';
+import { ARTIFACT_MAP, BALANCE, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
+import type { BranchModifiers, FactionId, HeroDef, WaypointTarget } from '@crown/data';
+import { routeToWaypoints } from './economy.js';
 import { getNeighborIndices } from './map.js';
+import { getNavGrid, isGroundPassableTile } from './pathfinding.js';
+import type { HexNavGrid } from './pathfinding.js';
 import type { SeededRng } from './rng.js';
 import { computePlayerSynergies, getHeroEffectiveFactions } from './synergies.js';
 import type {
@@ -12,6 +15,7 @@ import type {
   CommandResult,
   HeroInstance,
   HornMode,
+  MapObjectRuntimeState,
   PlayerState,
   ProjectileEntity,
   TowerEntity,
@@ -35,12 +39,38 @@ export function createBattleState(
   players: PlayerState[],
   map: ArenaMap,
   rng?: SeededRng,
+  persistentMapObjects?: MapObjectRuntimeState[],
 ): BattleState {
   const units: UnitEntity[] = [];
   const towers: TowerEntity[] = [];
   const castles: CastleEntity[] = [];
   const controls: Record<string, BattlePlayerControls> = {};
   const damageByHero: BattleState['damageByHero'] = {};
+
+  const mapObjects: MapObjectRuntimeState[] = persistentMapObjects
+    ? persistentMapObjects.map((o) => ({
+        ...o,
+        capturingPlayerId: null,
+        contested: false,
+        progress: o.ownerPlayerId ? 1 : 0,
+      }))
+    : (map.mapObjects ?? []).map((o) => ({
+        id: o.id,
+        kind: o.kind,
+        x: o.x,
+        z: o.z,
+        captureRadius: o.captureRadius,
+        ownerPlayerId: null,
+        capturingPlayerId: null,
+        progress: 0,
+        contested: false,
+        capturedAtRound: null,
+      }));
+
+  const carpetOwners = new Set<string>();
+  for (const mo of mapObjects) {
+    if (mo.kind === 'magic_carpet' && mo.ownerPlayerId) carpetOwners.add(mo.ownerPlayerId);
+  }
 
   let entityCounter = 0;
   const nextId = (prefix: string) => `${prefix}_${++entityCounter}`;
@@ -125,6 +155,8 @@ export function createBattleState(
         def,
         player,
         syn,
+        map.playerCount,
+        carpetOwners.has(player.id),
         slot.x,
         slot.z,
         Math.atan2(-slot.x, -slot.z),
@@ -172,6 +204,7 @@ export function createBattleState(
       strikeTimer: BALANCE.obeliskStrikeIntervalSec,
       goldEarnedThisRound: {},
     },
+    mapObjects,
     projectiles: [],
     zones: [],
     controls,
@@ -325,6 +358,8 @@ function spawnHeroUnit(
   def: HeroDef,
   player: PlayerState,
   syn: ReturnType<typeof computePlayerSynergies>,
+  playerCount: number,
+  hasMagicCarpet: boolean,
   x: number,
   z: number,
   facing: number,
@@ -473,6 +508,11 @@ function spawnHeroUnit(
   const baseSummonCount = (acc.summonCount ?? def.stats.summonCount ?? 0) + acc.summonCountAdd;
   const starSummonMult = h.star === 3 ? 1.55 : h.star === 2 ? 1.25 : 1.0;
 
+  const resolvedWaypoints: WaypointTarget[] =
+    h.waypoints && h.waypoints.length > 0
+      ? h.waypoints.slice(0, 2).map((w) => ({ ...w }))
+      : routeToWaypoints(h.route, player.playerIndex, playerCount);
+
   return {
     id: nextId('u'),
     playerId: player.id,
@@ -489,6 +529,10 @@ function spawnHeroUnit(
     classes: def.classes,
     role: 'hero',
     route: h.route,
+    baseMovementType: def.movementType,
+    isFlying: def.movementType === 'flying' || hasMagicCarpet,
+    waypoints: resolvedWaypoints,
+    waypointIndex: 0,
     x,
     z,
     vx: 0,
@@ -616,7 +660,7 @@ export function castBattleHorn(
   targetX: number,
   targetZ: number,
   hintTargetId?: string,
-  hintTargetKind?: 'unit' | 'tower' | 'castle',
+  hintTargetKind?: 'unit' | 'tower' | 'castle' | 'map_object',
 ): CommandResult {
   const ctrl = battle.controls[playerId];
   if (!ctrl) return { ok: false, error: 'Игрок не участвует в бою.' };
@@ -680,6 +724,13 @@ export function castBattleHorn(
         (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
       );
       if (t) setTowerTarget(t);
+    } else if (hintTargetKind === 'map_object') {
+      const mo = battle.mapObjects.find((o) => o.id === hintTargetId && dist(o.x, o.z, clamped.x, clamped.z) <= 16);
+      if (mo) {
+        anchor = { x: mo.x, z: mo.z };
+        vfxRadius = mo.captureRadius;
+        vfxText = `🚩 СБОР: ${MAP_OBJECT_MAP[mo.kind]?.shortName ?? 'Объект'}!`;
+      }
     } else if (hintTargetKind === 'castle') {
       const c = battle.castles.find(
         (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
@@ -773,7 +824,11 @@ export function castGuildSpell(
   if (!spell) return { ok: false, error: 'Заклинание не найдено.' };
 
   const syn = computePlayerSynergies(player);
-  const power = (BALANCE.guild.spellPowerMult[player.guildLevel] ?? 1) * syn.spellPowerMult;
+  const ownsMageTower = battle.mapObjects.some((o) => o.kind === 'mage_tower' && o.ownerPlayerId === player.id);
+  const power =
+    (BALANCE.guild.spellPowerMult[player.guildLevel] ?? 1) *
+    syn.spellPowerMult *
+    (ownsMageTower ? 1 + BALANCE.mageTowerGlobalSpellMult : 1);
   const clamped = clampToArena(targetX, targetZ, BALANCE.arenaRadius - 2);
 
   ctrl.spellChargesLeft -= 1;
@@ -849,6 +904,20 @@ export function stepBattle(
 
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const synMap = new Map(players.map((p) => [p.id, computePlayerSynergies(p)]));
+  const navGrid = getNavGrid(map);
+
+  // Active neutral object bonuses per owner
+  const barracksOwners = new Set<string>();
+  const stablesOwners = new Set<string>();
+  const mageTowerOwners = new Set<string>();
+  const magicCarpetOwners = new Set<string>();
+  for (const mo of battle.mapObjects) {
+    if (!mo.ownerPlayerId) continue;
+    if (mo.kind === 'barracks') barracksOwners.add(mo.ownerPlayerId);
+    else if (mo.kind === 'stables') stablesOwners.add(mo.ownerPlayerId);
+    else if (mo.kind === 'mage_tower') mageTowerOwners.add(mo.ownerPlayerId);
+    else if (mo.kind === 'magic_carpet') magicCarpetOwners.add(mo.ownerPlayerId);
+  }
 
   const unitById = new Map<string, UnitEntity>();
   const livingUnits: UnitEntity[] = [];
@@ -869,12 +938,22 @@ export function stepBattle(
   const hasUnshieldedEnemyCastle =
     soleSurvivorId !== null &&
     battle.castles.some((c) => c.alive && c.playerId !== soleSurvivorId && !c.shieldActive);
-  const needsObeliskCapture =
+  const needsObjectiveCapture =
     soleSurvivorId !== null &&
-    battle.obelisk.ownerPlayerId !== soleSurvivorId &&
-    livingUnits.some((u) => u.playerId === soleSurvivorId && u.route === 'center');
-  const isSiegeRush = soleSurvivorId !== null && !needsObeliskCapture && hasUnshieldedEnemyCastle;
-  battle.obeliskFinishingCapture = needsObeliskCapture;
+    livingUnits.some((u) => {
+      if (u.playerId !== soleSurvivorId) return false;
+      for (let wi = u.waypointIndex; wi < u.waypoints.length; wi++) {
+        const wp = u.waypoints[wi];
+        if (wp.kind === 'obelisk' && battle.obelisk.ownerPlayerId !== soleSurvivorId) return true;
+        if (wp.kind === 'map_object') {
+          const obj = battle.mapObjects.find((o) => o.id === wp.objectId);
+          if (obj && obj.ownerPlayerId !== soleSurvivorId) return true;
+        }
+      }
+      return false;
+    });
+  const isSiegeRush = soleSurvivorId !== null && !needsObjectiveCapture && hasUnshieldedEnemyCastle;
+  battle.obeliskFinishingCapture = needsObjectiveCapture;
 
   // Sudden Death zone disabled — battles resolve via anti-stalemate AI & battleDurationSec
   const sdActive = false;
@@ -907,12 +986,34 @@ export function stepBattle(
       u.frameMoveSpeedMult += u.rallyMode === 'siege' || u.rallyMode === 'focus' ? 0.3 : 0.25;
     }
 
-    // Obelisk Army Blessing (+20% dmg, +20% move speed; +30% siege dmg applied on tower/castle hits)
-    if (battle.obelisk.ownerPlayerId === u.playerId) {
-      u.frameDmgMult += 0.2;
-      u.frameMoveSpeedMult += 0.2;
+    // Dynamic flying state from Magic Carpet neutral object (takes effect immediately mid-battle!)
+    const shouldFly = u.baseMovementType === 'flying' || magicCarpetOwners.has(u.playerId);
+    if (shouldFly !== u.isFlying) {
+      u.isFlying = shouldFly;
+      u.cachedPath = undefined;
+      u.cachedPathGoalKey = undefined;
+      if (!u.isFlying) {
+        // Safely land on nearest passable ground hex if Carpet ownership was just lost over water/rock
+        resolveObstaclesAndBounds(u, map, battle.towers, battle.castles, navGrid);
+      }
     }
-    // Siege Rush speed boost once sole survivor finishes capturing Obelisk
+
+    // Barracks: +10 armor & +12% damage to all army units
+    if (barracksOwners.has(u.playerId)) {
+      u.frameArmorBonus += BALANCE.barracksArmorBonus;
+      u.frameDmgMult += BALANCE.barracksDmgMult;
+    }
+    // Stables: +25% move speed to base-ground units (even if boosted by Magic Carpet!)
+    if (stablesOwners.has(u.playerId) && u.baseMovementType === 'ground') {
+      u.frameMoveSpeedMult += BALANCE.stablesGroundSpeedMult;
+    }
+
+    // Obelisk Army Blessing (rebalanced: +15% dmg, +15% move speed; +20% siege dmg on tower/castle hits)
+    if (battle.obelisk.ownerPlayerId === u.playerId) {
+      u.frameDmgMult += BALANCE.obeliskDmgBonus;
+      u.frameMoveSpeedMult += BALANCE.obeliskSpeedBonus;
+    }
+    // Siege Rush speed boost once sole survivor finishes capturing objectives
     if (isSiegeRush && u.playerId === soleSurvivorId) {
       u.frameMoveSpeedMult += 0.35;
     }
@@ -1024,7 +1125,13 @@ export function stepBattle(
             }
           } else {
             u.frameArmorBonus += src.auraArmor;
-            if (src.auraHealPerSec > 0) healUnit(u, src.auraHealPerSec * dt);
+            if (src.auraHealPerSec > 0) {
+              const mageHealMult =
+                src.classes.includes('mage') && mageTowerOwners.has(src.playerId)
+                  ? 1 + BALANCE.mageTowerMageHealMult
+                  : 1;
+              healUnit(u, src.auraHealPerSec * mageHealMult * dt);
+            }
           }
           u.frameDmgMult += src.auraDamageMult;
           u.frameAtkSpeedMult += src.auraAtkSpeedMult;
@@ -1156,16 +1263,21 @@ export function stepBattle(
         const ally = findLowestHpAlly(livingUnits, u, u.healRadius);
         if (ally && ally.hp < ally.maxHp * 0.94) {
           u.healTimer = u.healCooldown;
-          healUnit(ally, u.healAmount);
+          const healAmt =
+            u.healAmount *
+            (u.classes.includes('mage') && mageTowerOwners.has(u.playerId)
+              ? 1 + BALANCE.mageTowerMageHealMult
+              : 1);
+          healUnit(ally, healAmt);
           const ds = battle.damageByHero[u.heroUid];
-          if (ds) ds.healing += Math.round(u.healAmount);
+          if (ds) ds.healing += Math.round(healAmt);
           battle.vfxQueue.push({
             type: 'heal_pulse',
             playerId: u.playerId,
             x: ally.x,
             z: ally.z,
             radius: 1.6,
-            amount: Math.round(u.healAmount),
+            amount: Math.round(healAmt),
             color: '#4ade80',
           });
         } else {
@@ -1178,27 +1290,33 @@ export function stepBattle(
     u.atkTimer = Math.max(0, u.atkTimer - dt * u.frameAtkSpeedMult);
 
     const ownCastlePos = map.corners[u.playerIndex].castlePos;
+    const isGuardActive = u.waypoints[u.waypointIndex]?.kind === 'guard';
     const enemyNearOwnCastle =
-      u.route === 'guard' &&
+      isGuardActive &&
       livingUnits.some(
         (e) => e.alive && e.playerId !== u.playerId && dist(e.x, e.z, ownCastlePos.x, ownCastlePos.z) <= 24.0,
       );
     const guardReleased =
-      u.route === 'guard' &&
+      isGuardActive &&
       !enemyNearOwnCastle &&
       ((battle.obelisk.ownerPlayerId !== null && battle.obelisk.ownerPlayerId !== u.playerId) ||
         battle.elapsedSec >= 14.0 ||
         battle.suddenDeathActive);
-    const enemyNearObelisk =
-      u.route === 'center' &&
-      livingUnits.some(
-        (e) => e.alive && e.playerId !== u.playerId && dist(e.x, e.z, map.obeliskPos.x, map.obeliskPos.z) <= 16.0,
-      );
-    const centerPushOut =
-      u.route === 'center' &&
-      battle.obelisk.ownerPlayerId === u.playerId &&
-      alivePlayerSet.size >= 2 &&
-      !enemyNearObelisk;
+
+    // Advance through completed waypoints (up to 2 ordered destinations)
+    while (u.waypointIndex < u.waypoints.length) {
+      const wp = u.waypoints[u.waypointIndex];
+      if (isWaypointComplete(wp, u, battle, guardReleased)) {
+        u.waypointIndex += 1;
+        u.cachedPath = undefined;
+        u.cachedPathGoalKey = undefined;
+      } else {
+        break;
+      }
+    }
+
+    const activeWaypoint = u.waypointIndex < u.waypoints.length ? u.waypoints[u.waypointIndex] : null;
+    const allWaypointsDone = activeWaypoint === null;
 
     const target = selectTarget(
       u,
@@ -1207,10 +1325,11 @@ export function stepBattle(
       battle.castles,
       battle.suddenDeathActive,
       map,
+      navGrid,
+      activeWaypoint,
+      allWaypointsDone,
       isSiegeRush && u.playerId === soleSurvivorId,
-      needsObeliskCapture && u.playerId === soleSurvivorId,
-      guardReleased,
-      centerPushOut,
+      needsObjectiveCapture && u.playerId === soleSurvivorId,
     );
     let desiredX = 0;
     let desiredZ = 0;
@@ -1322,26 +1441,31 @@ export function stepBattle(
       } else {
         u.targetId = null;
         if (
-          !unitSiegeRush &&
-          !centerPushOut &&
-          !battle.suddenDeathActive &&
-          u.route === 'center' &&
-          dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.0
+          activeWaypoint?.kind === 'obelisk' &&
+          dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.2
         ) {
-          // Hold the Obelisk capture circle cleanly until captured (or while enemies contest it)
           shouldMove = false;
+        } else if (activeWaypoint?.kind === 'map_object') {
+          const obj = battle.mapObjects.find((o) => o.id === activeWaypoint.objectId);
+          if (obj && dist(u.x, u.z, obj.x, obj.z) <= obj.captureRadius - 1.0) {
+            shouldMove = false;
+          } else if (obj) {
+            desiredX = obj.x;
+            desiredZ = obj.z;
+          } else {
+            shouldMove = false;
+          }
         } else {
-          const wp = getRouteWaypoint(
+          const wpPos = getWaypointWorldPos(
             u,
+            activeWaypoint,
             map,
             battle.castles,
-            battle.suddenDeathActive,
-            unitSiegeRush,
-            guardReleased,
+            battle.mapObjects,
           );
-          if (dist(u.x, u.z, wp.x, wp.z) > 2.2) {
-            desiredX = wp.x;
-            desiredZ = wp.z;
+          if (dist(u.x, u.z, wpPos.x, wpPos.z) > 2.2) {
+            desiredX = wpPos.x;
+            desiredZ = wpPos.z;
           } else {
             shouldMove = false;
           }
@@ -1351,7 +1475,7 @@ export function stepBattle(
 
     let stepSpeed = effSpeed;
     if (shouldMove) {
-      const isFlankOrRush = u.route === 'left' || u.route === 'right' || unitSiegeRush;
+      const isFlankOrRush = activeWaypoint?.kind === 'castle' || unitSiegeRush;
       const escort = isSquishyRanged(u) && isFlankOrRush ? findFlankMeleeEscort(u, livingUnits, unitSiegeRush) : null;
 
       // Escort formation throttling: ranged units stay behind their tank so the tank takes tower fire first!
@@ -1373,8 +1497,39 @@ export function stepBattle(
     }
 
     if (shouldMove) {
-      const dx = desiredX - u.x;
-      const dz = desiredZ - u.z;
+      // Ground units use Hex A* across bridges & around rocks/trees; flyers move straight overhead!
+      let steerX = desiredX;
+      let steerZ = desiredZ;
+      if (!u.isFlying) {
+        const goalDist = dist(u.x, u.z, desiredX, desiredZ);
+        const needsPath =
+          goalDist > 3.2 &&
+          (navGrid.doesSegmentCrossRiver(u.x, u.z, desiredX, desiredZ) ||
+            !navGrid.isSegmentClearForGround(u.x, u.z, desiredX, desiredZ, 0.45));
+        if (needsPath) {
+          const goalTile = navGrid.findNearestPassableHex(desiredX, desiredZ);
+          const goalKey = goalTile ? `${goalTile.q},${goalTile.r}` : `${Math.round(desiredX)},${Math.round(desiredZ)}`;
+          u.cachedPathRepathTimer = (u.cachedPathRepathTimer ?? 0) - dt;
+          if (!u.cachedPath || u.cachedPath.length === 0 || u.cachedPathGoalKey !== goalKey || u.cachedPathRepathTimer <= 0) {
+            u.cachedPath = navGrid.findGroundPath(u.x, u.z, desiredX, desiredZ);
+            u.cachedPathGoalKey = goalKey;
+            u.cachedPathRepathTimer = 0.5;
+          }
+          while (u.cachedPath.length > 1 && dist(u.x, u.z, u.cachedPath[0].x, u.cachedPath[0].z) <= 1.8) {
+            u.cachedPath.shift();
+          }
+          if (u.cachedPath.length > 0) {
+            steerX = u.cachedPath[0].x;
+            steerZ = u.cachedPath[0].z;
+          }
+        } else {
+          u.cachedPath = undefined;
+          u.cachedPathGoalKey = undefined;
+        }
+      }
+
+      const dx = steerX - u.x;
+      const dz = steerZ - u.z;
       const d = Math.hypot(dx, dz);
       if (d > 0.01) {
         let dirX = dx / d;
@@ -1382,7 +1537,7 @@ export function stepBattle(
         let sepX = 0;
         let sepZ = 0;
         for (const other of livingUnits) {
-          if (!other.alive || other === u) continue;
+          if (!other.alive || other === u || other.isFlying !== u.isFlying) continue;
           const ox = u.x - other.x;
           const oz = u.z - other.z;
           const od2 = ox * ox + oz * oz;
@@ -1397,9 +1552,9 @@ export function stepBattle(
         dirX += sepX;
         dirZ += sepZ;
 
-        // Tangential obstacle-avoidance steering so units smoothly walk around towers, castles, pillars & Obelisk
+        // Tangential obstacle-avoidance steering for buildings (and ground rocks/trees)
         const steerBlockers: Array<{ x: number; z: number; r: number }> = [
-          { x: map.obeliskPos.x, z: map.obeliskPos.z, r: 4.6 + u.radius },
+          { x: map.obeliskPos.x, z: map.obeliskPos.z, r: 4.5 + u.radius },
         ];
         for (const c of battle.castles) {
           if (c.alive) steerBlockers.push({ x: c.x, z: c.z, r: 5.4 + u.radius });
@@ -1407,8 +1562,10 @@ export function stepBattle(
         for (const t of battle.towers) {
           if (t.alive) steerBlockers.push({ x: t.x, z: t.z, r: 2.55 + u.radius });
         }
-        for (const obs of map.obstacles) {
-          steerBlockers.push({ x: obs.x, z: obs.z, r: obs.radius + u.radius + 0.85 });
+        if (!u.isFlying) {
+          for (const obs of map.obstacles) {
+            steerBlockers.push({ x: obs.x, z: obs.z, r: obs.radius + u.radius + 0.45 });
+          }
         }
 
         const bLen = Math.hypot(dirX, dirZ) || 1;
@@ -1419,22 +1576,21 @@ export function stepBattle(
           const ox = u.x - bl.x;
           const oz = u.z - bl.z;
           const od = Math.hypot(ox, oz) || 0.001;
-          const trigger = bl.r + 1.8;
+          const trigger = bl.r + 1.4;
           if (od >= trigger) continue;
           const nx = ox / od;
           const nz = oz / od;
           const toward = -(baseX * nx + baseZ * nz);
           if (toward <= 0.05) continue;
-          const strength = Math.min(1.6, ((trigger - od) / 1.8) * (0.7 + toward * 1.1));
-          // Choose tangent side aligned with current desired direction
+          const strength = Math.min(1.5, ((trigger - od) / 1.4) * (0.65 + toward * 1.0));
           let tx = -nz;
           let tz = nx;
           if (tx * baseX + tz * baseZ < 0) {
             tx = nz;
             tz = -nx;
           }
-          dirX += (nx * 0.85 + tx * 1.25) * strength;
-          dirZ += (nz * 0.85 + tz * 1.25) * strength;
+          dirX += (nx * 0.8 + tx * 1.2) * strength;
+          dirZ += (nz * 0.8 + tz * 1.2) * strength;
         }
 
         const norm = Math.hypot(dirX, dirZ) || 1;
@@ -1450,7 +1606,7 @@ export function stepBattle(
           !(u.rallyMode === 'siege' && u.rallyTimer > 0) &&
           !findFlankMeleeEscort(u, livingUnits, false)
         ) {
-          const safeDist = BALANCE.fortifications.towerRange + 1.5; // 13.0 > tower range 11.5
+          const safeDist = BALANCE.fortifications.towerRange + 1.5;
           for (const t of battle.towers) {
             if (!t.alive || t.playerId === u.playerId) continue;
             const tdx = u.x - t.x;
@@ -1464,7 +1620,7 @@ export function stepBattle(
         }
 
         u.facing = Math.atan2(u.vx, u.vz);
-        resolveObstaclesAndBounds(u, map, battle.towers, battle.castles);
+        resolveObstaclesAndBounds(u, map, battle.towers, battle.castles, navGrid);
       }
     } else {
       u.vx = 0;
@@ -1474,21 +1630,21 @@ export function stepBattle(
     if (isAttacking && activeTarget && u.atkTimer <= 0) {
       u.atkTimer = u.atkCooldown;
       u.attackSeq += 1;
-      performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map);
+      performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map, navGrid);
       if (u.doubleStrikeChance > 0 && rng.next() < u.doubleStrikeChance) {
-        performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map);
+        performUnitAttack(battle, u, activeTarget, livingUnits, players, playerMap, rng, map, navGrid);
       }
     }
   }
 
-  // 2 passes of hard unit-vs-unit overlap separation so heroes never stack inside each other
+  // 2 passes of hard unit-vs-unit overlap separation on SAME movement layer (flyers soar over ground jams!)
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < livingUnits.length; i++) {
       const a = livingUnits[i];
       if (!a.alive) continue;
       for (let j = i + 1; j < livingUnits.length; j++) {
         const b = livingUnits[j];
-        if (!b.alive) continue;
+        if (!b.alive || a.isFlying !== b.isFlying) continue;
         const dx = a.x - b.x;
         const dz = a.z - b.z;
         const minDist = (a.radius + b.radius) * 0.98;
@@ -1504,7 +1660,7 @@ export function stepBattle(
           b.z -= nz * overlap;
         }
       }
-      resolveObstaclesAndBounds(a, map, battle.towers, battle.castles);
+      resolveObstaclesAndBounds(a, map, battle.towers, battle.castles, navGrid);
     }
   }
 
@@ -1593,8 +1749,9 @@ export function stepBattle(
   }
 
   updateObelisk(battle, livingUnits, players, playerMap, dt, soleSurvivorId !== null);
+  updateMapObjects(battle, livingUnits, players, dt, soleSurvivorId !== null);
 
-  // Round termination check
+  // Round termination check (Update 0.01: NO forced 12s Siege Rush abort — attack castles until shield/time!)
   const aliveUnitPlayers = new Set<string>();
   for (const u of battle.units) if (u.alive) aliveUnitPlayers.add(u.playerId);
   const aliveCastles = battle.castles.filter((c) => c.alive);
@@ -1609,9 +1766,18 @@ export function stepBattle(
     battle.winnerSurvivorId = battle.obelisk.ownerPlayerId;
   } else if (aliveUnitPlayers.size === 1) {
     const survivor = [...aliveUnitPlayers][0];
-    const survivorNeedsCapture =
-      battle.obelisk.ownerPlayerId !== survivor &&
-      battle.units.some((u) => u.alive && u.playerId === survivor && u.route === 'center');
+    const survivorNeedsCapture = battle.units.some((u) => {
+      if (!u.alive || u.playerId !== survivor) return false;
+      for (let wi = u.waypointIndex; wi < u.waypoints.length; wi++) {
+        const wp = u.waypoints[wi];
+        if (wp.kind === 'obelisk' && battle.obelisk.ownerPlayerId !== survivor) return true;
+        if (wp.kind === 'map_object') {
+          const obj = battle.mapObjects.find((o) => o.id === wp.objectId);
+          if (obj && obj.ownerPlayerId !== survivor) return true;
+        }
+      }
+      return false;
+    });
     battle.obeliskFinishingCapture = survivorNeedsCapture;
 
     if (unshieldedOtherCastles(survivor).length === 0) {
@@ -1619,15 +1785,11 @@ export function stepBattle(
         battle.finished = true;
         battle.winnerSurvivorId = survivor;
       }
-    } else if (survivorNeedsCapture) {
-      // Wait for center units to finish capturing Obelisk before starting Siege Rush countdown
+    } else if (!survivorNeedsCapture) {
+      // Sprint toward unshielded enemy castles without aborting early!
+      battle.siegeRushTimer = Math.max(0, BALANCE.battleDurationSec - battle.elapsedSec);
     } else {
-      if (battle.siegeRushTimer === null) battle.siegeRushTimer = 12.0;
-      battle.siegeRushTimer -= dt;
-      if (battle.siegeRushTimer <= 0) {
-        battle.finished = true;
-        battle.winnerSurvivorId = survivor;
-      }
+      battle.siegeRushTimer = null;
     }
   } else {
     battle.siegeRushTimer = null;
@@ -1638,6 +1800,77 @@ export function stepBattle(
     battle.finished = true;
     battle.winnerSurvivorId =
       aliveUnitPlayers.size === 1 ? [...aliveUnitPlayers][0] : battle.obelisk.ownerPlayerId;
+  }
+}
+
+function updateMapObjects(
+  battle: BattleState,
+  livingUnits: UnitEntity[],
+  players: PlayerState[],
+  dt: number,
+  uncontestedFastCapture: boolean,
+): void {
+  const speedMult = uncontestedFastCapture ? 1.75 : 1.0;
+
+  for (const obj of battle.mapObjects) {
+    const r2 = obj.captureRadius * obj.captureRadius;
+    const present = new Set<string>();
+    for (const u of livingUnits) {
+      if (!u.alive) continue;
+      const dx = u.x - obj.x;
+      const dz = u.z - obj.z;
+      if (dx * dx + dz * dz <= r2) present.add(u.playerId);
+    }
+
+    if (present.size >= 2) {
+      obj.contested = true;
+      continue;
+    }
+    obj.contested = false;
+    if (present.size === 0) continue;
+
+    const pid = [...present][0];
+    if (obj.ownerPlayerId === pid) {
+      obj.capturingPlayerId = null;
+      obj.progress = 1;
+      continue;
+    }
+
+    if (obj.ownerPlayerId !== null && obj.ownerPlayerId !== pid) {
+      // Neutralize enemy-held object first at 1.4x speed
+      obj.progress = Math.max(0, obj.progress - (dt / BALANCE.mapObjectCaptureSec) * speedMult * 1.4);
+      obj.capturingPlayerId = pid;
+      if (obj.progress <= 0) {
+        obj.ownerPlayerId = null;
+        obj.capturedAtRound = null;
+      }
+      continue;
+    }
+
+    if (obj.capturingPlayerId === pid || obj.capturingPlayerId === null) {
+      obj.capturingPlayerId = pid;
+      obj.progress = Math.min(1, obj.progress + (dt / BALANCE.mapObjectCaptureSec) * speedMult);
+      if (obj.progress >= 1) {
+        obj.ownerPlayerId = pid;
+        obj.capturingPlayerId = null;
+        obj.capturedAtRound = battle.round;
+        const owner = players.find((p) => p.id === pid);
+        const def = MAP_OBJECT_MAP[obj.kind];
+        battle.vfxQueue.push({
+          type: 'object_captured',
+          playerId: pid,
+          playerIndex: owner?.playerIndex,
+          x: obj.x,
+          z: obj.z,
+          radius: obj.captureRadius,
+          color: owner?.color ?? def?.color ?? '#fbbf24',
+          text: `${def?.icon ?? '⚑'} ${def?.shortName ?? 'Объект'} захвачен!`,
+        });
+      }
+    } else {
+      obj.progress = Math.max(0, obj.progress - (dt / BALANCE.mapObjectCaptureSec) * speedMult * 1.4);
+      if (obj.progress <= 0) obj.capturingPlayerId = pid;
+    }
   }
 }
 
@@ -1783,59 +2016,123 @@ function findFlankMeleeEscort(
   return best;
 }
 
+function isWaypointComplete(
+  wp: WaypointTarget,
+  u: UnitEntity,
+  battle: BattleState,
+  guardReleased: boolean,
+): boolean {
+  if (wp.kind === 'obelisk') return battle.obelisk.ownerPlayerId === u.playerId;
+  if (wp.kind === 'map_object') {
+    const obj = battle.mapObjects.find((o) => o.id === wp.objectId);
+    return !obj || obj.ownerPlayerId === u.playerId;
+  }
+  if (wp.kind === 'castle') {
+    const c = battle.castles.find((ca) => ca.playerIndex === wp.playerIndex);
+    return !c || !c.alive || c.shieldActive;
+  }
+  if (wp.kind === 'guard') return guardReleased;
+  return true;
+}
+
+function getWaypointWorldPos(
+  u: UnitEntity,
+  wp: WaypointTarget | null,
+  map: ArenaMap,
+  castles: CastleEntity[],
+  mapObjects: MapObjectRuntimeState[],
+): Vec2 {
+  if (wp) {
+    if (wp.kind === 'obelisk') return map.obeliskPos;
+    if (wp.kind === 'map_object') {
+      const obj = mapObjects.find((o) => o.id === wp.objectId);
+      if (obj) return { x: obj.x, z: obj.z };
+    }
+    if (wp.kind === 'guard') {
+      const own = map.corners[u.playerIndex];
+      return { x: own.castlePos.x * 0.72, z: own.castlePos.z * 0.72 };
+    }
+    if (wp.kind === 'castle') {
+      const c = castles.find((ca) => ca.playerIndex === wp.playerIndex && ca.alive && !ca.shieldActive);
+      if (c) return { x: c.x, z: c.z };
+    }
+  }
+  // Fallback when all waypoints complete: nearest unshielded enemy castle
+  let nearest: CastleEntity | null = null;
+  let bestD = Infinity;
+  for (const c of castles) {
+    if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
+    const d = dist(u.x, u.z, c.x, c.z);
+    if (d < bestD) {
+      bestD = d;
+      nearest = c;
+    }
+  }
+  return nearest ? { x: nearest.x, z: nearest.z } : map.obeliskPos;
+}
+
 function selectTarget(
   u: UnitEntity,
   livingUnits: UnitEntity[],
   towers: TowerEntity[],
   castles: CastleEntity[],
   suddenDeathActive: boolean,
-  map: ArenaMap,
+  _map: ArenaMap,
+  navGrid: HexNavGrid,
+  activeWaypoint: WaypointTarget | null,
+  allWaypointsDone: boolean,
   isSiegeRush = false,
   finishingCapture = false,
-  guardReleased = false,
-  centerPushOut = false,
 ): SelectedTarget | null {
-  const isExplicitFlank = u.route === 'left' || u.route === 'right';
-  const isFlankRoute = isExplicitFlank && !suddenDeathActive && !isSiegeRush;
-  const preferredIdx = isExplicitFlank && !suddenDeathActive
-    ? u.route === 'left'
-      ? getNeighborIndices(u.playerIndex, map.playerCount).left
-      : getNeighborIndices(u.playerIndex, map.playerCount).right
-    : null;
+  const isCastleWp = activeWaypoint?.kind === 'castle';
+  const preferredIdx = isCastleWp ? activeWaypoint.playerIndex : null;
   const preferredActive =
     preferredIdx !== null &&
     castles.some((c) => c.playerIndex === preferredIdx && c.alive && !c.shieldActive);
+  const isMeleeGround = !u.isFlying && u.range <= 3.5;
 
-  // Target stickiness: keep hitting current alive enemy within reach unless assassin spots closer backline
+  const canEngageUnit = (e: UnitEntity, d: number): boolean => {
+    if (!isMeleeGround || allWaypointsDone || isSiegeRush) return true;
+    if (d <= u.range + e.radius + 0.6) return true;
+    return !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
+  };
+
+  // Target stickiness: keep fighting current alive enemy in skirmish radius until defeated
   if (u.targetId) {
     const existing = livingUnits.find((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId);
-    if (existing && dist(u.x, u.z, existing.x, existing.z) <= u.range + existing.radius + 1.4) {
-      const keep =
-        !u.prioritizeBackline ||
-        existing.classes.includes('ranged') ||
-        existing.classes.includes('mage') ||
-        !livingUnits.some(
-          (b) =>
-            b.alive &&
-            b.playerId !== u.playerId &&
-            (b.classes.includes('ranged') || b.classes.includes('mage')) &&
-            dist(u.x, u.z, b.x, b.z) <= u.range + 2.5,
-        );
-      if (keep) {
-        return { kind: 'unit', id: existing.id, x: existing.x, z: existing.z, extraRadius: existing.radius, unit: existing };
+    const stickyReach = allWaypointsDone ? 999 : Math.max(u.range + 3.0, 9.0);
+    if (existing) {
+      const ed = dist(u.x, u.z, existing.x, existing.z);
+      if (ed <= stickyReach && canEngageUnit(existing, ed)) {
+        const keep =
+          !u.prioritizeBackline ||
+          existing.classes.includes('ranged') ||
+          existing.classes.includes('mage') ||
+          !livingUnits.some(
+            (b) =>
+              b.alive &&
+              b.playerId !== u.playerId &&
+              (b.classes.includes('ranged') || b.classes.includes('mage')) &&
+              dist(u.x, u.z, b.x, b.z) <= u.range + 2.5,
+          );
+        if (keep) {
+          return { kind: 'unit', id: existing.id, x: existing.x, z: existing.z, extraRadius: existing.radius, unit: existing };
+        }
       }
     }
   }
 
-  // Map-wide aggro during Sudden Death, released guards, or owners pushing out from captured Obelisk
+  // Skirmish engagement radius:
+  // - All waypoints done -> hunt nearest enemy across the ENTIRE map (999)
+  // - Guard -> defend castle area (15.0)
+  // - Moving to WP1 / WP2 -> engage enemies within max(range + 1.5, meleeEngageRange = 5.0)
   const aggroRange =
-    suddenDeathActive || guardReleased || centerPushOut
+    allWaypointsDone || suddenDeathActive
       ? 999
-      : isFlankRoute
-        ? 12.0
-        : u.route === 'guard' && !isSiegeRush
-          ? 14.0
-          : 19.5;
+      : activeWaypoint?.kind === 'guard'
+        ? 15.0
+        : Math.max(u.range + 1.5, BALANCE.meleeEngageRange);
+
   let bestBack: UnitEntity | null = null;
   let bestBackD = aggroRange;
   let bestUnit: UnitEntity | null = null;
@@ -1844,7 +2141,13 @@ function selectTarget(
   for (const e of livingUnits) {
     if (!e.alive || e.playerId === u.playerId) continue;
     const d = dist(u.x, u.z, e.x, e.z);
-    if (u.prioritizeBackline && (e.classes.includes('ranged') || e.classes.includes('mage')) && d <= bestBackD) {
+    if (d > aggroRange) continue;
+    if (!canEngageUnit(e, d)) continue;
+    if (
+      u.prioritizeBackline &&
+      (e.classes.includes('ranged') || e.classes.includes('mage')) &&
+      d <= (allWaypointsDone ? 18.0 : bestBackD)
+    ) {
       bestBackD = d;
       bestBack = e;
     }
@@ -1857,21 +2160,21 @@ function selectTarget(
   if (bestBack) return { kind: 'unit', id: bestBack.id, x: bestBack.x, z: bestBack.z, extraRadius: bestBack.radius, unit: bestBack };
   if (bestUnit) return { kind: 'unit', id: bestUnit.id, x: bestUnit.x, z: bestUnit.z, extraRadius: bestUnit.radius, unit: bestUnit };
 
-  // Lone ranged flanker vs live enemy tower: refuse to suicide under the tower; pivot to rear-flank enemy army!
-  const loneRangedOnFlank =
-    isFlankRoute &&
+  // Lone ranged flanker vs live enemy tower: refuse to suicide under tower; pivot to rear-flank enemy army!
+  const loneRangedOnCastle =
+    isCastleWp &&
+    !isSiegeRush &&
     isSquishyRanged(u) &&
     !findFlankMeleeEscort(u, livingUnits, false);
   const liveNeighborTower =
     preferredIdx !== null &&
     towers.some((t) => t.alive && t.playerIndex === preferredIdx);
 
-  if (loneRangedOnFlank && liveNeighborTower) {
+  if (loneRangedOnCastle && liveNeighborTower) {
     let rearBest: UnitEntity | null = null;
-    let rearBestD = 44.0;
+    let rearBestD = 50.0;
     for (const e of livingUnits) {
       if (!e.alive || e.playerId === u.playerId) continue;
-      // Prefer enemies fighting away from live enemy tower kill-zones
       const inEnemyTowerZone = towers.some(
         (t) => t.alive && t.playerId !== u.playerId && dist(e.x, e.z, t.x, t.z) <= 9.5,
       );
@@ -1887,17 +2190,20 @@ function selectTarget(
     return null;
   }
 
-  const structureAggro = isSiegeRush
-    ? 95
-    : finishingCapture && u.route === 'center'
-      ? 0
-      : u.route === 'guard' && !suddenDeathActive && !guardReleased
+  // Structure targeting:
+  // - If all waypoints done (and no alive enemies remain) OR Siege Rush -> nearest unshielded enemy castle (and towers in path)
+  // - If current WP is a castle -> engage that castle's towers/castle
+  // - Otherwise (moving to object/obelisk/guard) -> don't detour into castles
+  const structureAggro =
+    allWaypointsDone || isSiegeRush
+      ? 140
+      : finishingCapture && (activeWaypoint?.kind === 'obelisk' || activeWaypoint?.kind === 'map_object')
         ? 0
-        : u.route === 'center' && !suddenDeathActive
-          ? 10
-          : isFlankRoute
-            ? 22
-            : 85;
+        : activeWaypoint?.kind === 'castle'
+          ? 34
+          : 0;
+
+  if (structureAggro <= 0) return null;
 
   let bestTower: TowerEntity | null = null;
   let bestTowerD = structureAggro;
@@ -1923,79 +2229,13 @@ function selectTarget(
     }
   }
 
-  if (bestTower && bestTowerD < bestCastleD + 5) {
+  if (bestTower && bestTowerD < bestCastleD + 6) {
     return { kind: 'tower', id: bestTower.id, x: bestTower.x, z: bestTower.z, extraRadius: 2.55, tower: bestTower };
   }
   if (bestCastle) {
     return { kind: 'castle', id: bestCastle.id, x: bestCastle.x, z: bestCastle.z, extraRadius: 5.45, castle: bestCastle };
   }
   return null;
-}
-
-function getRouteWaypoint(
-  u: UnitEntity,
-  map: ArenaMap,
-  castles: CastleEntity[],
-  suddenDeathActive: boolean,
-  isSiegeRush = false,
-  guardReleased = false,
-): Vec2 {
-  if (isSiegeRush) {
-    // Respect explicit left/right flank route during Siege Rush if that neighbor is still unshielded!
-    if (u.route === 'left' || u.route === 'right') {
-      const { left, right } = getNeighborIndices(u.playerIndex, map.playerCount);
-      const targetIdx = u.route === 'left' ? left : right;
-      const flankCastle = castles.find((c) => c.playerIndex === targetIdx && c.alive && !c.shieldActive);
-      if (flankCastle) return { x: flankCastle.x, z: flankCastle.z };
-    }
-    let nearest: CastleEntity | null = null;
-    let bestD = Infinity;
-    for (const c of castles) {
-      if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
-      const d = dist(u.x, u.z, c.x, c.z);
-      if (d < bestD) {
-        bestD = d;
-        nearest = c;
-      }
-    }
-    return nearest ? { x: nearest.x, z: nearest.z } : map.obeliskPos;
-  }
-  if (suddenDeathActive || guardReleased || u.route === 'center') return map.obeliskPos;
-  if (u.route === 'guard') {
-    const own = map.corners[u.playerIndex];
-    return { x: own.castlePos.x * 0.72, z: own.castlePos.z * 0.72 };
-  }
-  const { left, right } = getNeighborIndices(u.playerIndex, map.playerCount);
-  const targetIdx = u.route === 'left' ? left : right;
-  const targetCastle = castles.find((c) => c.playerIndex === targetIdx && c.alive && !c.shieldActive);
-  if (!targetCastle) return map.obeliskPos;
-
-  // Curved outer flank waypoint while far from target castle so flanking squads bypass the center brawl!
-  const dToCastle = dist(u.x, u.z, targetCastle.x, targetCastle.z);
-  if (dToCastle > 19) {
-    const own = map.corners[u.playerIndex].castlePos;
-    const midX = (own.x + targetCastle.x) * 0.5;
-    const midZ = (own.z + targetCastle.z) * 0.5;
-    const midLen = Math.hypot(midX, midZ);
-    let arcX: number;
-    let arcZ: number;
-    if (midLen < 1.0) {
-      // 1v1 opposite castles: curve left or right perpendicularly around the Obelisk
-      const dx = targetCastle.x - own.x;
-      const dz = targetCastle.z - own.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const side = u.route === 'left' ? 1 : -1;
-      arcX = (dz / len) * side * 26.5;
-      arcZ = (-dx / len) * side * 26.5;
-    } else {
-      arcX = (midX / midLen) * 26.5;
-      arcZ = (midZ / midLen) * 26.5;
-    }
-    if (dist(u.x, u.z, arcX, arcZ) > 6.5 && dist(u.x, u.z, targetCastle.x, targetCastle.z) > dist(arcX, arcZ, targetCastle.x, targetCastle.z)) {
-      return { x: arcX, z: arcZ };
-    }
-  }
-  return { x: targetCastle.x, z: targetCastle.z };
 }
 
 function performUnitAttack(
@@ -2007,6 +2247,7 @@ function performUnitAttack(
   playerMap: Map<string, PlayerState>,
   rng: SeededRng,
   map?: ArenaMap,
+  navGrid?: HexNavGrid,
 ): void {
   const isCrit = u.critChance > 0 && rng.next() < u.critChance;
   const hornSiege = u.rallyMode === 'siege' && u.rallyTimer > 0 ? BALANCE.hornSiegeDmgBonus : 0;
@@ -2093,7 +2334,7 @@ function performUnitAttack(
       const d = Math.hypot(dx, dz) || 1;
       tu.x += (dx / d) * u.knockbackOnHit;
       tu.z += (dz / d) * u.knockbackOnHit;
-      if (map) resolveObstaclesAndBounds(tu, map, battle.towers, battle.castles);
+      if (map) resolveObstaclesAndBounds(tu, map, battle.towers, battle.castles, navGrid);
     }
     if (u.poisonDps > 0 && tu.alive) {
       tu.poisonDotDps = Math.max(tu.poisonDotDps, u.poisonDps);
@@ -2118,7 +2359,7 @@ function performUnitAttack(
       }
     }
   } else if (target.kind === 'tower' && target.tower && target.tower.alive) {
-    const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
+    const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
     target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + hornSiege + obSiege) * summonMult);
     if (target.tower.hp <= 0) {
@@ -2126,7 +2367,7 @@ function performUnitAttack(
       battle.vfxQueue.push({ type: 'explosion', x: target.tower.x, z: target.tower.z, radius: 3.5, color: '#f97316' });
     }
   } else if (target.kind === 'castle' && target.castle && target.castle.alive) {
-    const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? 0.3 : 0;
+    const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
     applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + hornSiege + obSiege) * 0.06 * summonMult);
   }
@@ -2146,7 +2387,7 @@ function resolveProjectileImpact(
   if (p.targetKind === 'tower') {
     const t = battle.towers.find((tw) => tw.id === p.targetId);
     if (t && t.alive) {
-      const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? 0.3 : 0;
+      const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? BALANCE.obeliskSiegeBonus : 0;
       const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
       t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege) * summonMult);
       if (t.hp <= 0) {
@@ -2159,7 +2400,7 @@ function resolveProjectileImpact(
 
   if (p.targetKind === 'castle') {
     const c = battle.castles.find((ca) => ca.id === p.targetId);
-    const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? 0.3 : 0;
+    const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
     if (c && c.alive) {
       applyDamageToCastle(battle, c, p.damage * (1 + p.siegeBonus + obSiege) * 0.06 * summonMult);
@@ -2438,11 +2679,20 @@ function spawnSummon(
 
   const ox = rng ? rng.range(-1.8, 1.8) : 0.9;
   const oz = rng ? rng.range(-1.8, 1.8) : -0.9;
+  const hasCarpet = battle.mapObjects.some((o) => o.kind === 'magic_carpet' && o.ownerPlayerId === source.playerId);
+  const summonBaseMove = kind === 'imp' ? 'flying' : 'ground';
   const unit: UnitEntity = {
     ...source,
     id: `sum_${battle.units.length}_${Math.round(battle.elapsedSec * 20)}`,
     role: 'summon',
     summonKind: kind,
+    baseMovementType: summonBaseMove,
+    isFlying: summonBaseMove === 'flying' || hasCarpet,
+    waypoints: source.waypoints.map((w) => ({ ...w })),
+    waypointIndex: source.waypointIndex,
+    cachedPath: undefined,
+    cachedPathGoalKey: undefined,
+    cachedPathRepathTimer: 0,
     star: 1,
     x: source.x + ox,
     z: source.z + oz,
@@ -2548,6 +2798,7 @@ function resolveObstaclesAndBounds(
   map: ArenaMap,
   towers: TowerEntity[] = [],
   castles: CastleEntity[] = [],
+  navGrid?: HexNavGrid,
 ): void {
   // Keep units outside the central stone Obelisk altar (step1 radius 3.85 + stele corners)
   {
@@ -2581,7 +2832,7 @@ function resolveObstaclesAndBounds(
     }
   }
 
-  // Keep units outside ALIVE Defensive Towers only (no ghost collision for destroyed/unbuilt towers!)
+  // Keep units outside ALIVE Defensive Towers only
   for (const t of towers) {
     if (!t.alive) continue;
     const tdx = u.x - t.x;
@@ -2597,34 +2848,35 @@ function resolveObstaclesAndBounds(
     }
   }
 
-  // Keep units cleanly outside rocks, pillars, and trees
-  for (const obs of map.obstacles) {
-    const dx = u.x - obs.x;
-    const dz = u.z - obs.z;
-    const minDist = obs.radius + u.radius + 0.5;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > 0.0001 && d2 < minDist * minDist) {
-      const d = Math.sqrt(d2);
-      u.x = obs.x + (dx / d) * minDist;
-      u.z = obs.z + (dz / d) * minDist;
+  // Flying units ignore rivers, rocks, and trees! Ground units stay on passable land/bridges.
+  if (!u.isFlying) {
+    for (const obs of map.obstacles) {
+      const dx = u.x - obs.x;
+      const dz = u.z - obs.z;
+      const minDist = obs.radius + u.radius + 0.15;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 0.0001 && d2 < minDist * minDist) {
+        const d = Math.sqrt(d2);
+        u.x = obs.x + (dx / d) * minDist;
+        u.z = obs.z + (dz / d) * minDist;
+      }
     }
-  }
 
-  // Clamp against triangular plateau flat edges for 3-player map (unless near a castle bastion)
-  if (map.playerCount === 3) {
-    const nearCastle = map.corners.some(
-      (c) => Math.hypot(u.x - c.castlePos.x, u.z - c.castlePos.z) <= 9.0,
-    );
-    if (!nearCastle) {
-      for (let k = 0; k < 3; k++) {
-        const a = Math.PI / 2 + Math.PI / 3 + (k * 2 * Math.PI) / 3;
-        const nx = Math.cos(a);
-        const nz = Math.sin(a);
-        const proj = u.x * nx + u.z * nz;
-        const maxProj = 27.0;
-        if (proj > maxProj) {
-          u.x -= (proj - maxProj) * nx;
-          u.z -= (proj - maxProj) * nz;
+    const grid = navGrid ?? getNavGrid(map);
+    const tile = grid.getTileAtWorld(u.x, u.z);
+    if (!isGroundPassableTile(tile)) {
+      const safe = grid.findNearestPassableHex(u.x, u.z);
+      if (safe) {
+        const dx = safe.x - u.x;
+        const dz = safe.z - u.z;
+        const d = Math.hypot(dx, dz) || 1;
+        // Pull briskly onto the safe passable bank/bridge hex
+        const step = Math.min(d, Math.max(0.35, d * 0.65));
+        u.x += (dx / d) * step;
+        u.z += (dz / d) * step;
+        if (!isGroundPassableTile(grid.getTileAtWorld(u.x, u.z))) {
+          u.x = safe.x;
+          u.z = safe.z;
         }
       }
     }
@@ -2665,6 +2917,15 @@ export function buildBattleFrame(battle: BattleState): BattleFrame {
       progress: Math.round(battle.obelisk.progress * 100) / 100,
       contested: battle.obelisk.contested,
     },
+    mapObjects: battle.mapObjects.map((o) => ({
+      id: o.id,
+      kind: o.kind,
+      ownerPlayerId: o.ownerPlayerId,
+      capturingPlayerId: o.capturingPlayerId,
+      progress: Math.round(o.progress * 100) / 100,
+      contested: o.contested,
+      capturedAtRound: o.capturedAtRound,
+    })),
     units: battle.units
       .filter((u) => u.alive)
       .map((u) => ({
@@ -2681,6 +2942,7 @@ export function buildBattleFrame(battle: BattleState): BattleFrame {
         classId: u.primaryClass,
         role: u.role,
         summonKind: u.summonKind,
+        isFlying: u.isFlying,
         x: Math.round(u.x * 100) / 100,
         z: Math.round(u.z * 100) / 100,
         facing: Math.round(u.facing * 100) / 100,

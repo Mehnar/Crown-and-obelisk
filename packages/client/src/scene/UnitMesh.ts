@@ -22,6 +22,7 @@ interface UnitVisual {
   colorHex: string;
   hasItem: boolean;
   isSummon: boolean;
+  isFlying: boolean;
   lastAttackSeq: number;
   attackTimer: number;
   attackDur: number;
@@ -39,6 +40,7 @@ interface PlanningRigMeta {
   rig: CharacterRig;
   playerIndex: number;
   heroUid: string;
+  isFlying: boolean;
   danceTimer: number;
   activeDance: THREE.AnimationAction | null;
 }
@@ -145,7 +147,12 @@ export class UnitManager {
     if (slot) g.position.set(slot.x, 0, slot.z);
   }
 
-  public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
+  public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUids: Set<string>): void {
+    const carpetOwners = new Set<string>();
+    for (const mo of snapshot.mapObjectStates ?? []) {
+      if (mo.kind === 'magic_carpet' && mo.ownerPlayerId) carpetOwners.add(mo.ownerPlayerId);
+    }
+    const selKey = [...selectedHeroUids].sort().join(',');
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
       .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
@@ -155,7 +162,7 @@ export class UnitManager {
       .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}:${g.tier2Branch ?? ''}:${g.tier3Branch ?? ''}:${g.artifactId ?? ''}`).join(',')}]`)
       .join(';');
     this.selfPlayerId = snapshot.self.id;
-    const key = `${snapshot.round}|${selectedHeroUid ?? ''}|${selfPart}|${enemyPart}`;
+    const key = `${snapshot.round}|${selKey}|${[...carpetOwners].sort().join(',')}|${selfPart}|${enemyPart}`;
     if (key === this.lastPlanningKey) {
       this.planningGroup.visible = true;
       return;
@@ -171,6 +178,7 @@ export class UnitManager {
     this.pickablePlanningAll = [];
 
     const selfCorner = snapshot.map.corners[snapshot.self.playerIndex];
+    const selfHasCarpet = carpetOwners.has(snapshot.self.id);
     if (selfCorner) {
       for (const h of snapshot.self.heroes) {
         if (h.slotIndex === null) continue;
@@ -182,7 +190,7 @@ export class UnitManager {
         hg.position.set(slot.x, 0, slot.z);
         hg.rotation.y = Math.atan2(-slot.x, -slot.z);
 
-        const isSelected = h.uid === selectedHeroUid;
+        const isSelected = selectedHeroUids.has(h.uid);
         const rig = buildCharacterRig({
           heroDefId: def.id,
           classId: def.classes[0],
@@ -200,6 +208,7 @@ export class UnitManager {
           rig,
           playerIndex: snapshot.self.playerIndex,
           heroUid: h.uid,
+          isFlying: def.movementType === 'flying' || selfHasCarpet,
           danceTimer: 0,
           activeDance: null,
         });
@@ -300,6 +309,7 @@ export class UnitManager {
           rig,
           playerIndex: enemy.playerIndex,
           heroUid: gh.uid,
+          isFlying: def.movementType === 'flying' || carpetOwners.has(enemy.id),
           danceTimer: 0,
           activeDance: null,
         });
@@ -419,6 +429,7 @@ export class UnitManager {
           colorHex,
           hasItem,
           isSummon: isSum,
+          isFlying: u.isFlying,
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
           attackDur: 0.34,
@@ -443,6 +454,7 @@ export class UnitManager {
       vis.targetPos.set(u.x, 0, u.z);
       vis.targetFacing = u.facing;
       vis.stunned = u.stunned;
+      vis.isFlying = u.isFlying;
 
       if (vis.collider) {
         const info: InspectedUnitInfo = {
@@ -537,6 +549,8 @@ export class UnitManager {
         }
         if (rig.isCustomModel && rig.mixer) {
           rig.mixer.update(dt);
+          const flyHover = meta.isFlying && !rig.isFloating ? 0.82 + Math.sin(timeSec * 2.5 + i * 0.8) * 0.14 : 0;
+          rig.root.position.y = flyHover;
           if (rig.leftWing && rig.rightWing) {
             const flap = Math.sin(timeSec * 3.4 + i * 0.7) * 0.15;
             rig.leftWing.rotation.z = flap;
@@ -544,6 +558,7 @@ export class UnitManager {
           }
         } else {
           animateRigIdle(rig, timeSec, i * 0.7);
+          rig.root.position.y = meta.isFlying && !rig.isFloating ? 0.78 + Math.sin(timeSec * 2.5 + i * 0.8) * 0.14 : 0;
         }
       }
     }
@@ -577,6 +592,9 @@ export class UnitManager {
           switchCustomClip(vis.rig, nextClip);
         }
         vis.rig.mixer.update(dt);
+        if (vis.isFlying && !vis.rig.isFloating) {
+          vis.rig.root.position.y = 0.82 + Math.sin(timeSec * 3.4 + vis.animSeed) * 0.14;
+        }
         if (vis.rig.leftWing && vis.rig.rightWing) {
           const flap = Math.sin(timeSec * (vis.moveAmount > 0.2 ? 8.5 : 3.8) + vis.animSeed) * (vis.moveAmount > 0.2 ? 0.35 : 0.16);
           vis.rig.leftWing.rotation.z = flap;

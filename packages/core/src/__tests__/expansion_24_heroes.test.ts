@@ -110,19 +110,31 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(HERO_MAP.light_titan.stats).toMatchObject({ hp: 560, damage: 72, armor: 20, range: 12.5, speed: 3.8, atkCooldown: 1.1, aoeRadius: 1.8, siegeBonus: 0.5 });
     expect(HERO_MAP.light_angel.tier).toBe(3);
     expect(HERO_MAP.light_angel.cost).toBe(3);
-    expect(HERO_MAP.light_angel.stats).toMatchObject({ hp: 410, damage: 35, armor: 16, range: 1.9, speed: 5.2, atkCooldown: 1.0 });
+    expect(HERO_MAP.light_angel.movementType).toBe('flying');
+    expect(HERO_MAP.light_angel.stats).toMatchObject({ hp: 355, damage: 35, armor: 12, range: 1.9, speed: 5.2, atkCooldown: 1.0 });
     expect(HERO_MAP.dark_devil.tier).toBe(4);
     expect(HERO_MAP.dark_devil.cost).toBe(4);
-    expect(HERO_MAP.dark_devil.stats).toMatchObject({ hp: 460, damage: 48, armor: 18, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
+    expect(HERO_MAP.dark_devil.movementType).toBe('flying');
+    expect(HERO_MAP.dark_devil.stats).toMatchObject({ hp: 395, damage: 48, armor: 14, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
     expect(HERO_MAP.dark_efreet.tier).toBe(2);
     expect(HERO_MAP.dark_efreet.cost).toBe(2);
-    expect(HERO_MAP.dark_efreet.stats).toMatchObject({ hp: 320, damage: 32, armor: 11, range: 1.8, speed: 5.2, atkCooldown: 1.0 });
+    expect(HERO_MAP.dark_efreet.movementType).toBe('flying');
+    expect(HERO_MAP.dark_efreet.stats).toMatchObject({ hp: 275, damage: 32, armor: 7, range: 1.8, speed: 5.2, atkCooldown: 1.0 });
     expect(HERO_MAP.undead_death_knight.tier).toBe(3);
     expect(HERO_MAP.undead_death_knight.cost).toBe(3);
+    expect(HERO_MAP.undead_death_knight.movementType).toBe('ground');
     expect(HERO_MAP.undead_death_knight.stats).toMatchObject({ hp: 420, damage: 46, armor: 16, range: 2.0, speed: 5.0, atkCooldown: 1.05 });
     expect(HERO_MAP.undead_wraith.tier).toBe(5);
     expect(HERO_MAP.undead_wraith.cost).toBe(5);
-    expect(HERO_MAP.undead_wraith.stats).toMatchObject({ hp: 720, damage: 38, armor: 26, range: 2.0, speed: 3.8, atkCooldown: 1.2 });
+    expect(HERO_MAP.undead_wraith.movementType).toBe('flying');
+    expect(HERO_MAP.undead_wraith.stats).toMatchObject({ hp: 620, damage: 38, armor: 22, range: 2.0, speed: 3.8, atkCooldown: 1.2 });
+
+    // Confirm flying / ground balance: exactly 9 flying (3 per faction) & 15 ground (5 per faction)
+    const flyingByFaction: Record<FactionId, number> = { light: 0, dark: 0, undead: 0 };
+    for (const h of HEROES) {
+      if (h.movementType === 'flying') flyingByFaction[h.faction] += 1;
+    }
+    expect(flyingByFaction).toEqual({ light: 3, dark: 3, undead: 3 });
 
     // Confirm dark_devil and dark_efreet belong strictly to 'dark'
     expect(HERO_MAP.dark_devil.faction).toBe('dark');
@@ -443,7 +455,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     const lAlly = battle.units.find((u) => u.heroUid === 'lAlly')!;
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
 
-    expect(w1.maxHp).toBe(Math.round(720 * BALANCE.starHpMult[3] * 1.35 * 1.5));
+    expect(w1.maxHp).toBe(Math.round(620 * BALANCE.starHpMult[3] * 1.35 * 1.5));
     expect(w1.auraRadius).toBeCloseTo(6.5, 3);
     expect(w1.auraArmor).toBe(8);
 

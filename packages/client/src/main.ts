@@ -1,8 +1,10 @@
 import './ui/styles.css';
 import { BALANCE, SPELL_BY_FACTION } from '@crown/data';
+import type { WaypointTarget } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
+import { preloadEnvModels } from './scene/EnvModelLoader.js';
 import { preloadManifestModels } from './scene/ModelLoader.js';
 import { generateHeroPortraits, refreshHeroPortraits } from './scene/PortraitRenderer.js';
 import { SceneManager } from './scene/SceneManager.js';
@@ -25,7 +27,8 @@ const heroHoverTag = new HeroHoverTag(heroPortraits);
 
 let currentLobby: LobbyState | null = null;
 let currentSnapshot: ClientSnapshot | null = null;
-let selectedHeroUid: string | null = null;
+let selectedHeroUids = new Set<string>();
+let appendWaypointMode = false;
 let inspectedUnit: InspectedUnitInfo | null = null;
 let activeBattleTargetMode: 'horn' | 'spell' | null = null;
 let cameraCenteredForPlayer = false;
@@ -44,10 +47,48 @@ const targetPreviewEl = document.createElement('div');
 targetPreviewEl.className = 'horn-cursor-tip';
 targetPreviewEl.style.display = 'none';
 
+const mapObjTipEl = document.createElement('div');
+mapObjTipEl.className = 'map-obj-tip';
+mapObjTipEl.style.display = 'none';
+
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
 hintBar.textContent =
-  'WASD: Камера / Маршрут героя • ПКМ по герою: В резерв • ПКМ по карте: Маршрут • Q/E: Поворот • C: Замок • T: Танец • Space: Обелиск • R: Реролл • F: Ратуша • B: Резерв • X: Продать • G: Готов • Tab: Эволюция';
+  'ЛКМ-рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • WASD/ПКМ-драг: Камера • ПКМ по герою: В резерв • Q/E: Поворот • C: Замок • Space: Обелиск • R: Реролл • F: Ратуша • G: Готов';
+
+function sameWp(a: WaypointTarget, b: WaypointTarget): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
+  if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
+  return true;
+}
+
+function getSingleSelectedUid(): string | null {
+  return selectedHeroUids.size === 1 ? [...selectedHeroUids][0] : null;
+}
+
+function applyWaypointOrder(target: WaypointTarget, appendSecond: boolean): void {
+  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || selectedHeroUids.size === 0) return;
+  const uids = [...selectedHeroUids].filter((uid) => currentSnapshot!.self.heroes.some((h) => h.uid === uid));
+  if (uids.length === 0) return;
+
+  if (appendSecond) {
+    const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
+    const baseFirst: WaypointTarget =
+      firstHero?.waypoints && firstHero.waypoints.length > 0 ? firstHero.waypoints[0] : { kind: 'obelisk' };
+    const nextWps: WaypointTarget[] = sameWp(baseFirst, target) ? [baseFirst] : [baseFirst, target];
+    appendWaypointMode = false;
+    scene.setAppendWaypointMode(false);
+    sound.click();
+    net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: nextWps });
+  } else {
+    appendWaypointMode = false;
+    scene.setAppendWaypointMode(false);
+    sound.click();
+    net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: [target] });
+  }
+  syncHud();
+}
 
 function isBlockedBenchPlacement(heroUid: string, slotIndex: number): boolean {
   if (!currentSnapshot) return false;
@@ -55,7 +96,7 @@ function isBlockedBenchPlacement(heroUid: string, slotIndex: number): boolean {
   if (!hero || hero.slotIndex !== null) return false;
   const occupied = currentSnapshot.self.heroes.some((h) => h.slotIndex === slotIndex);
   if (occupied) return false;
-  const hardCap = BALANCE.townHall.maxUnits[currentSnapshot.self.townHallLevel] ?? 3;
+  const hardCap = BALANCE.townHall.maxUnits[currentSnapshot.self.townHallLevel] ?? 4;
   const fieldCount = currentSnapshot.self.heroes.filter((h) => h.slotIndex !== null).length;
   return fieldCount >= hardCap;
 }
@@ -71,16 +112,37 @@ function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): voi
 function syncHud(): void {
   if (!currentSnapshot) return;
   battleHud.setMeterSuppressed(Boolean(inspectedUnit) && currentSnapshot.phase === 'BATTLE');
-  planningHud.update(currentSnapshot, selectedHeroUid, inspectedUnit);
+  planningHud.update(currentSnapshot, selectedHeroUids, inspectedUnit, appendWaypointMode);
 }
 
 const scene = new SceneManager(canvasRoot, {
   onSelectHero(uid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    selectedHeroUid = uid;
+    selectedHeroUids = uid ? new Set([uid]) : new Set();
+    appendWaypointMode = false;
+    scene.setAppendWaypointMode(false);
     if (uid) inspectedUnit = null;
     sound.click();
-    scene.applySnapshot(currentSnapshot, selectedHeroUid);
+    scene.applySnapshot(currentSnapshot, selectedHeroUids);
+    syncHud();
+  },
+  onSelectHeroes(uids, additive) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    if (additive) {
+      const next = new Set(selectedHeroUids);
+      for (const id of uids) {
+        if (next.has(id) && uids.length === 1) next.delete(id);
+        else next.add(id);
+      }
+      selectedHeroUids = next;
+    } else {
+      selectedHeroUids = new Set(uids);
+    }
+    appendWaypointMode = false;
+    scene.setAppendWaypointMode(false);
+    if (selectedHeroUids.size > 0) inspectedUnit = null;
+    sound.click();
+    scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
   },
   onHoverUnit(info, sx, sy) {
@@ -90,36 +152,50 @@ const scene = new SceneManager(canvasRoot, {
       heroHoverTag.hide();
     }
   },
+  onHoverMapObject(info, sx, sy) {
+    if (!info || !currentSnapshot || currentSnapshot.phase !== 'PLANNING') {
+      mapObjTipEl.style.display = 'none';
+      return;
+    }
+    const ownerLine = info.ownerName
+      ? `<div class="mot-owner" style="color:${info.ownerColor ?? '#fbbf24'}">Владелец: ${info.ownerName}</div>`
+      : `<div class="mot-owner" style="color:#94a3b8">Нейтральный объект</div>`;
+    mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${selectedHeroUids.size > 0 ? '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>' : ''}`;
+    mapObjTipEl.style.display = 'flex';
+    mapObjTipEl.style.left = `${Math.round(Math.min(window.innerWidth - 260, sx + 16))}px`;
+    mapObjTipEl.style.top = `${Math.round(Math.max(12, sy - 18))}px`;
+  },
   onInspectUnit(info) {
     inspectedUnit = info;
     if (info && !info.isEnemy && currentSnapshot?.phase === 'PLANNING') {
-      selectedHeroUid = info.heroUid;
+      selectedHeroUids = new Set([info.heroUid]);
       inspectedUnit = null;
     } else if (info) {
-      selectedHeroUid = null;
+      selectedHeroUids.clear();
     }
     if (currentSnapshot) {
-      scene.applySnapshot(currentSnapshot, selectedHeroUid);
+      scene.applySnapshot(currentSnapshot, selectedHeroUids);
       syncHud();
     }
   },
   onPlaceHero(heroUid, slotIndex) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    selectedHeroUid = heroUid;
+    selectedHeroUids = new Set([heroUid]);
     inspectedUnit = null;
     sound.click();
     net.sendPlanning({ type: 'place_hero', heroUid, slotIndex });
   },
   onClickSlot(slotIndex) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    if (selectedHeroUid) {
-      if (isBlockedBenchPlacement(selectedHeroUid, slotIndex)) {
+    const single = getSingleSelectedUid();
+    if (single) {
+      if (isBlockedBenchPlacement(single, slotIndex)) {
         sound.click();
         planningHud.triggerFieldFullWarning();
         return;
       }
       sound.click();
-      net.sendPlanning({ type: 'place_hero', heroUid: selectedHeroUid, slotIndex });
+      net.sendPlanning({ type: 'place_hero', heroUid: single, slotIndex });
     }
   },
   onClickGround(x, z, target) {
@@ -151,38 +227,14 @@ const scene = new SceneManager(canvasRoot, {
     targetPreviewEl.style.left = `${Math.round(left)}px`;
     targetPreviewEl.style.top = `${Math.round(top)}px`;
   },
-  onRightClickGround(x, z) {
-    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !selectedHeroUid) return;
-    const corner = currentSnapshot.map.corners[currentSnapshot.self.playerIndex];
-    if (!corner) return;
-    const n = currentSnapshot.map.playerCount;
-    const leftIdx = (currentSnapshot.self.playerIndex + 1) % n;
-    const rightIdx = n === 2 ? leftIdx : (currentSnapshot.self.playerIndex - 1 + n) % n;
-    const distObelisk = Math.hypot(x, z);
-    const candidates: Array<{ route: 'center' | 'left' | 'right' | 'guard'; d: number }> = [
-      { route: 'center', d: distObelisk <= 11 ? distObelisk * 0.55 : distObelisk },
-      { route: 'guard', d: Math.hypot(x - corner.castlePos.x, z - corner.castlePos.z) },
-      {
-        route: 'left',
-        d: Math.hypot(x - currentSnapshot.map.corners[leftIdx].castlePos.x, z - currentSnapshot.map.corners[leftIdx].castlePos.z),
-      },
-    ];
-    if (n >= 3) {
-      candidates.push({
-        route: 'right',
-        d: Math.hypot(x - currentSnapshot.map.corners[rightIdx].castlePos.x, z - currentSnapshot.map.corners[rightIdx].castlePos.z),
-      });
-    }
-    candidates.sort((a, b) => a.d - b.d);
-    const chosen = candidates[0].route;
-    sound.click();
-    net.sendPlanning({ type: 'set_route', heroUid: selectedHeroUid, route: chosen });
+  onRightClickWaypoint(target, appendSecond) {
+    applyWaypointOrder(target, appendSecond);
   },
   onRightClickHero(heroUid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
-    if (selectedHeroUid === heroUid) selectedHeroUid = null;
+    selectedHeroUids.delete(heroUid);
   },
   onFieldDragState(heroUid, overBench) {
     planningHud.setBenchDropState(Boolean(heroUid), overBench);
@@ -191,7 +243,7 @@ const scene = new SceneManager(canvasRoot, {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
-    if (selectedHeroUid === heroUid) selectedHeroUid = null;
+    selectedHeroUids.delete(heroUid);
   },
 });
 
@@ -212,7 +264,8 @@ function leaveToMainMenu(skipConfirm = false): void {
   net.leaveRoom();
   currentLobby = null;
   currentSnapshot = null;
-  selectedHeroUid = null;
+  selectedHeroUids.clear();
+  appendWaypointMode = false;
   inspectedUnit = null;
   activeBattleTargetMode = null;
   cameraCenteredForPlayer = false;
@@ -223,6 +276,7 @@ function leaveToMainMenu(skipConfirm = false): void {
 
   popover.hide();
   heroHoverTag.hide();
+  mapObjTipEl.style.display = 'none';
   onboarding.close();
   planningHud.hideAll();
   battleHud.hideAll();
@@ -286,12 +340,42 @@ const planningHud = new PlanningHUD(
       net.sendPlanning(cmd);
     },
     onSelectHero(uid) {
-      selectedHeroUid = uid;
+      selectedHeroUids = uid ? new Set([uid]) : new Set();
+      appendWaypointMode = false;
+      scene.setAppendWaypointMode(false);
       if (uid) inspectedUnit = null;
       if (currentSnapshot) {
-        scene.applySnapshot(currentSnapshot, selectedHeroUid);
+        scene.applySnapshot(currentSnapshot, selectedHeroUids);
         syncHud();
       }
+    },
+    onSelectHeroes(uids) {
+      selectedHeroUids = new Set(uids);
+      appendWaypointMode = false;
+      scene.setAppendWaypointMode(false);
+      if (currentSnapshot) {
+        scene.applySnapshot(currentSnapshot, selectedHeroUids);
+        syncHud();
+      }
+    },
+    onToggleAppendWaypoint(active) {
+      appendWaypointMode = active;
+      scene.setAppendWaypointMode(active);
+      syncHud();
+    },
+    onAssignWaypoint(target, appendSecond) {
+      applyWaypointOrder(target, appendSecond);
+    },
+    onClearSecondWaypoint() {
+      if (!currentSnapshot || selectedHeroUids.size === 0) return;
+      const uids = [...selectedHeroUids];
+      const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
+      const baseFirst: WaypointTarget =
+        firstHero?.waypoints && firstHero.waypoints.length > 0 ? firstHero.waypoints[0] : { kind: 'obelisk' };
+      appendWaypointMode = false;
+      scene.setAppendWaypointMode(false);
+      sound.click();
+      net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: [baseFirst] });
     },
     onClearInspect() {
       inspectedUnit = null;
@@ -317,7 +401,7 @@ const planningHud = new PlanningHUD(
     onBenchDragMove(heroUid, clientX, clientY) {
       const res = scene.previewBenchDrag(clientX, clientY, Boolean(heroUid));
       if (!heroUid && currentSnapshot) {
-        scene.applySnapshot(currentSnapshot, selectedHeroUid);
+        scene.applySnapshot(currentSnapshot, selectedHeroUids);
       }
       return res;
     },
@@ -328,7 +412,7 @@ const planningHud = new PlanningHUD(
         planningHud.triggerFieldFullWarning();
         return;
       }
-      selectedHeroUid = heroUid;
+      selectedHeroUids = new Set([heroUid]);
       inspectedUnit = null;
       sound.click();
       net.sendPlanning({ type: 'place_hero', heroUid, slotIndex });
@@ -409,6 +493,7 @@ uiRoot.appendChild(artifactModal.getElement());
 uiRoot.appendChild(onboarding.getElement());
 uiRoot.appendChild(popover.getElement());
 uiRoot.appendChild(targetPreviewEl);
+uiRoot.appendChild(mapObjTipEl);
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
 
@@ -432,30 +517,22 @@ window.addEventListener('keydown', (e) => {
       setTargeting(null);
       return;
     }
-    if (selectedHeroUid || inspectedUnit) {
-      selectedHeroUid = null;
+    if (appendWaypointMode) {
+      appendWaypointMode = false;
+      scene.setAppendWaypointMode(false);
+      syncHud();
+      return;
+    }
+    if (selectedHeroUids.size > 0 || inspectedUnit) {
+      selectedHeroUids.clear();
       inspectedUnit = null;
-      scene.applySnapshot(currentSnapshot, null);
+      scene.applySnapshot(currentSnapshot, selectedHeroUids);
       syncHud();
     }
     return;
   }
 
   if (currentSnapshot.phase === 'PLANNING' && currentSnapshot.self.alive) {
-    if (selectedHeroUid && (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyS')) {
-      const routeByKey: Record<string, 'center' | 'left' | 'right' | 'guard'> = {
-        KeyW: 'center',
-        KeyA: 'left',
-        KeyD: 'right',
-        KeyS: 'guard',
-      };
-      const route = routeByKey[e.code];
-      if (route) {
-        sound.click();
-        net.sendPlanning({ type: 'set_route', heroUid: selectedHeroUid, route });
-      }
-      return;
-    }
     if (e.code === 'KeyR') {
       sound.click();
       net.sendPlanning({ type: 'reroll_shop' });
@@ -471,19 +548,20 @@ window.addEventListener('keydown', (e) => {
       net.sendPlanning({ type: 'set_ready', ready: !currentSnapshot.self.ready });
       return;
     }
-    if (e.code === 'KeyB' && selectedHeroUid) {
-      const h = currentSnapshot.self.heroes.find((it) => it.uid === selectedHeroUid);
+    const singleSel = getSingleSelectedUid();
+    if (e.code === 'KeyB' && singleSel) {
+      const h = currentSnapshot.self.heroes.find((it) => it.uid === singleSel);
       if (h && h.slotIndex !== null) {
         sound.click();
         net.sendPlanning({ type: 'move_to_bench', heroUid: h.uid });
       }
       return;
     }
-    if ((e.code === 'KeyX' || e.code === 'Delete' || e.code === 'Backspace') && selectedHeroUid) {
+    if ((e.code === 'KeyX' || e.code === 'Delete' || e.code === 'Backspace') && singleSel) {
       e.preventDefault();
       sound.coin();
-      net.sendPlanning({ type: 'sell_hero', heroUid: selectedHeroUid });
-      selectedHeroUid = null;
+      net.sendPlanning({ type: 'sell_hero', heroUid: singleSel });
+      selectedHeroUids.delete(singleSel);
       syncHud();
       return;
     }
@@ -493,12 +571,12 @@ window.addEventListener('keydown', (e) => {
         (h) => (h.star >= 2 && !h.tier2Branch) || (h.star >= 3 && !h.tier3Branch),
       );
       if (evos.length > 0) {
-        const curIdx = evos.findIndex((h) => h.uid === selectedHeroUid);
+        const curIdx = singleSel ? evos.findIndex((h) => h.uid === singleSel) : -1;
         const next = evos[(curIdx + 1) % evos.length];
-        selectedHeroUid = next.uid;
+        selectedHeroUids = new Set([next.uid]);
         inspectedUnit = null;
         sound.click();
-        scene.applySnapshot(currentSnapshot, selectedHeroUid);
+        scene.applySnapshot(currentSnapshot, selectedHeroUids);
         syncHud();
       }
       return;
@@ -582,9 +660,12 @@ net.onMessage((msg) => {
     if (prevPhase !== currentSnapshot.phase) {
       popover.hide();
       heroHoverTag.hide();
+      mapObjTipEl.style.display = 'none';
       inspectedUnit = null;
       if (currentSnapshot.phase === 'BATTLE') {
-        selectedHeroUid = null;
+        selectedHeroUids.clear();
+        appendWaypointMode = false;
+        scene.setAppendWaypointMode(false);
         onboarding.close();
         battleHud.clearLogs();
         sound.horn();
@@ -613,14 +694,16 @@ net.onMessage((msg) => {
           ((mergedHero.star >= 2 && !mergedHero.tier2Branch) ||
             (mergedHero.star >= 3 && !mergedHero.tier3Branch))
         ) {
-          selectedHeroUid = mergedHero.uid;
+          selectedHeroUids = new Set([mergedHero.uid]);
           inspectedUnit = null;
         }
       }
     }
 
-    if (selectedHeroUid && !currentSnapshot.self.heroes.some((h) => h.uid === selectedHeroUid)) {
-      selectedHeroUid = null;
+    for (const uid of [...selectedHeroUids]) {
+      if (!currentSnapshot.self.heroes.some((h) => h.uid === uid)) {
+        selectedHeroUids.delete(uid);
+      }
     }
 
     if (
@@ -635,7 +718,7 @@ net.onMessage((msg) => {
       onboarding.showOffer();
     }
 
-    scene.applySnapshot(currentSnapshot, selectedHeroUid);
+    scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
     battleHud.updateFromSnapshot(currentSnapshot);
     syncArtifactModal();
@@ -678,6 +761,9 @@ net.onMessage((msg) => {
       } else if (ev.type === 'player_eliminated') {
         sound.boom();
         battleHud.pushLog(`🔥 Замок разрушен!`);
+      } else if (ev.type === 'object_captured' && ev.text) {
+        sound.coin();
+        battleHud.pushLog(ev.text);
       } else if (ev.type === 'gold_gain' && ev.playerId === currentSnapshot.self.id) {
         sound.coin();
         battleHud.pushLog(`🪙 Обелиск принёс ${ev.text}`);
@@ -700,7 +786,13 @@ net.connect();
 preloadManifestModels().then((loadedIds) => {
   if (loadedIds.length === 0) return;
   refreshHeroPortraits(heroPortraits, loadedIds);
-  scene.refreshCustomModels(selectedHeroUid);
+  scene.refreshCustomModels(selectedHeroUids);
   planningHud.invalidate();
   syncHud();
 });
+
+preloadEnvModels().then((loadedIds) => {
+  if (loadedIds.length === 0) return;
+  scene.refreshEnvironmentModels();
+});
+

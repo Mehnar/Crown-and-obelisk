@@ -5,12 +5,13 @@ import {
   FACTION_NAMES,
   HEROES,
   HERO_MAP,
+  MAP_OBJECT_MAP,
   ROUTE_NAMES,
   SPELL_BY_FACTION,
   SYNERGY_MAP,
   TIER_COLORS,
 } from '@crown/data';
-import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, RouteId, StarLevel } from '@crown/data';
+import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, StarLevel, WaypointTarget } from '@crown/data';
 import type {
   BattleFrame,
   ClientSnapshot,
@@ -24,6 +25,10 @@ import type { HoverPopover } from './Popover.js';
 export interface PlanningCallbacks {
   onCommand: (cmd: PlanningCommand) => void;
   onSelectHero: (uid: string | null) => void;
+  onSelectHeroes?: (uids: string[]) => void;
+  onToggleAppendWaypoint?: (active: boolean) => void;
+  onAssignWaypoint?: (target: WaypointTarget, appendSecond: boolean) => void;
+  onClearSecondWaypoint?: () => void;
   onClearInspect: () => void;
   onToggleMute: () => void;
   onFocusCastle: () => void;
@@ -33,6 +38,18 @@ export interface PlanningCallbacks {
   onBenchDragMove?: (heroUid: string | null, clientX: number, clientY: number) => { slotIndex: number | null; occupied: boolean; blocked: boolean };
   onBenchDragDrop?: (heroUid: string, slotIndex: number) => void;
   isMuted: () => boolean;
+}
+
+function formatWaypointLabel(wp: WaypointTarget, snapshot: ClientSnapshot): string {
+  if (wp.kind === 'obelisk') return '🔷 Обелиск';
+  if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'map_object') {
+    const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
+    const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
+    return `${def?.icon ?? '⚑'} ${def?.shortName ?? 'Объект'}`;
+  }
+  const p = snapshot.players.find((pl) => pl.playerIndex === wp.playerIndex);
+  return `🏰 ${p?.name ?? `Замок ${wp.playerIndex + 1}`}`;
 }
 
 function needsEvolutionChoice(h: HeroInstance): boolean {
@@ -74,6 +91,7 @@ interface HeroLiveStats {
 function isSquishyRangedDef(def: HeroDef): boolean {
   return def.stats.range > 3.5 && !def.classes.includes('siege') && !def.classes.includes('tank');
 }
+void isSquishyRangedDef;
 
 function applyBranchPreview(acc: {
   hpMult: number;
@@ -210,6 +228,17 @@ function computeHeroLiveStats(
         if (fx.eliteDmgMult) dmgMult *= 1 + fx.eliteDmgMult;
       }
     }
+
+    // Include live bonuses from owned neutral map objects!
+    for (const mo of snapshot.mapObjectStates ?? []) {
+      if (mo.ownerPlayerId !== snapshot.self.id) continue;
+      if (mo.kind === 'barracks') {
+        acc.armorAdd += BALANCE.barracksArmorBonus;
+        dmgMult *= 1 + BALANCE.barracksDmgMult;
+      } else if (mo.kind === 'stables' && def.movementType === 'ground') {
+        acc.speedMult *= 1 + BALANCE.stablesGroundSpeedMult;
+      }
+    }
   }
 
   const hp = Math.round(baseHp * acc.hpMult * (1 + hpBonus));
@@ -253,6 +282,8 @@ export class PlanningHUD {
   private fieldFullWarningUntil = 0;
   private fieldFullWarningTimer: number | null = null;
   private lastSelectedHeroUid: string | null = null;
+  private selectedHeroUids = new Set<string>();
+  private appendWaypointMode = false;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -425,20 +456,26 @@ export class PlanningHUD {
 
   public update(
     snapshot: ClientSnapshot,
-    selectedHeroUid: string | null,
+    selectedHeroUids: Set<string>,
     inspectedUnit: InspectedUnitInfo | null = null,
+    appendWaypointMode = false,
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
     this.lastSnapshot = snapshot;
-    this.lastSelectedHeroUid = selectedHeroUid;
+    this.selectedHeroUids = new Set(selectedHeroUids);
+    this.appendWaypointMode = appendWaypointMode;
+    const singleUid = selectedHeroUids.size === 1 ? [...selectedHeroUids][0] : null;
+    this.lastSelectedHeroUid = singleUid;
     this.renderTopBar(snapshot);
     this.renderLeftRail(snapshot);
 
     if (isPlanning) {
       this.bottomEl.style.display = 'flex';
-      this.renderBottomDock(snapshot, selectedHeroUid);
-      if (selectedHeroUid) {
-        this.renderInspector(snapshot, selectedHeroUid);
+      this.renderBottomDock(snapshot, singleUid);
+      if (selectedHeroUids.size > 1) {
+        this.renderSquadInspector(snapshot, selectedHeroUids);
+      } else if (singleUid) {
+        this.renderInspector(snapshot, singleUid);
       } else if (inspectedUnit) {
         this.renderReadonlyInspector(snapshot, inspectedUnit);
       } else {
@@ -465,6 +502,24 @@ export class PlanningHUD {
     for (const c of frame.castles) {
       const hpEl = this.topEl.querySelector(`[data-player-hp="${c.playerIndex}"]`);
       if (hpEl) hpEl.textContent = `❤ ${Math.max(0, Math.round(c.hp))}`;
+    }
+    if (frame.mapObjects && this.lastSnapshot) {
+      const selfId = this.lastSnapshot.self.id;
+      for (const mo of frame.mapObjects) {
+        const row = this.leftEl.querySelector(`[data-obj-assign="${mo.id}"] .obj-owner`) as HTMLElement | null;
+        if (!row) continue;
+        const owner = mo.ownerPlayerId ? this.lastSnapshot.players.find((pl) => pl.id === mo.ownerPlayerId) : null;
+        const dotColor = mo.contested ? '#f59e0b' : owner?.color ?? '#475569';
+        const label = mo.contested
+          ? 'Спорн.'
+          : owner
+            ? owner.id === selfId
+              ? 'Ваш'
+              : owner.name.slice(0, 8)
+            : 'Нейтр.';
+        row.style.color = mo.contested ? '#fbbf24' : owner ? owner.color : '#94a3b8';
+        row.innerHTML = `<span class="color-dot" style="background:${dotColor};margin-right:0;width:7px;height:7px;"></span> ${label}`;
+      }
     }
   }
 
@@ -583,13 +638,39 @@ export class PlanningHUD {
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
     const pendingEvos = p.heroes.filter(needsEvolutionChoice);
 
+    const mapObjSig = (snapshot.mapObjectStates ?? []).map((o) => `${o.id}:${o.ownerPlayerId ?? ''}`).join(',');
     const newKey =
-      `${snapshot.phase}|${fieldCount}|${maxUnits}|${dominantSpell.id}|${pendingEvos.map((h) => `${h.uid}:${h.star}`).join(',')}|` +
+      `${snapshot.phase}|${fieldCount}|${maxUnits}|${dominantSpell.id}|${this.selectedHeroUids.size}|${this.appendWaypointMode ? 1 : 0}|${mapObjSig}|${pendingEvos.map((h) => `${h.uid}:${h.star}`).join(',')}|` +
       synList.map((s) => `${s.id}:${s.count}:${s.activeTierCount ?? 0}:${s.nextTierCount}`).join(',') +
       `|${p.doctrines.join(',')}|${p.itemInventory.join(',')}`;
     if (newKey === this.leftKey) return;
     this.leftKey = newKey;
     this.popover.hide();
+
+    const mapObjStates = snapshot.mapObjectStates ?? [];
+    const mapObjectsHtml =
+      mapObjStates.length > 0
+        ? `<div class="panel side-box obj-panel">
+            <div class="side-title">🗺 Объекты карты (${mapObjStates.length})</div>
+            <div class="obj-list">
+              ${mapObjStates
+                .map((mo) => {
+                  const def = MAP_OBJECT_MAP[mo.kind];
+                  const owner = mo.ownerPlayerId ? snapshot.players.find((pl) => pl.id === mo.ownerPlayerId) : null;
+                  const dotColor = owner?.color ?? '#475569';
+                  return `<button class="obj-row ${this.selectedHeroUids.size > 0 && snapshot.phase === 'PLANNING' ? 'clickable' : ''}" data-obj-assign="${mo.id}" title="${def?.description ?? ''}">
+                    <span class="obj-ico">${def?.icon ?? '⚑'}</span>
+                    <span class="obj-name">${def?.shortName ?? mo.kind}</span>
+                    <span class="obj-owner" style="color:${owner ? owner.color : '#94a3b8'}">
+                      <span class="color-dot" style="background:${dotColor};margin-right:0;width:7px;height:7px;"></span>
+                      ${owner ? (owner.id === p.id ? 'Ваш' : owner.name.slice(0, 8)) : 'Нейтр.'}
+                    </span>
+                  </button>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
 
     this.leftEl.innerHTML = `
       ${
@@ -602,6 +683,7 @@ export class PlanningHUD {
       `
           : ''
       }
+      ${mapObjectsHtml}
 
       <div class="panel side-box syn-panel">
         <div class="syn-panel-head">
@@ -700,6 +782,13 @@ export class PlanningHUD {
 
     this.leftEl.querySelector('#co-next-evo')?.addEventListener('click', () => {
       if (pendingEvos[0]) this.cb.onSelectHero(pendingEvos[0].uid);
+    });
+
+    this.leftEl.querySelectorAll<HTMLButtonElement>('[data-obj-assign]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.selectedHeroUids.size === 0 || snapshot.phase !== 'PLANNING') return;
+        this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: btn.dataset.objAssign! }, this.appendWaypointMode);
+      });
     });
 
     // Instant hover popovers on synergies showing all tiers + roster!
@@ -911,6 +1000,133 @@ export class PlanningHUD {
     });
   }
 
+  private renderWaypointButtonsHtml(snapshot: ClientSnapshot, currentWps: WaypointTarget[]): string {
+    const wp1 = currentWps[0] ?? { kind: 'obelisk' };
+    const wp2 = currentWps[1] ?? null;
+    const enemies = snapshot.players.filter((pl) => pl.alive && pl.id !== snapshot.self.id);
+    const objects = snapshot.map.mapObjects ?? [];
+
+    return `
+      <div class="route-compass-box wp-box">
+        <div class="side-title" style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
+          <span>Приказы (бесплатно)</span>
+          <span style="font-size:9.5px;color:var(--text-muted);font-weight:700;">ПКМ ① • Shift+ПКМ ②</span>
+        </div>
+        <div class="wp-chips-row">
+          <span class="wp-chip wp-1"><strong>①</strong> ${formatWaypointLabel(wp1, snapshot)}</span>
+          ${
+            wp2
+              ? `<span class="wp-chip wp-2"><strong>②</strong> ${formatWaypointLabel(wp2, snapshot)} <button class="wp-clear-btn" data-wp-clear-2 title="Убрать 2-ю точку">✕</button></span>`
+              : `<button class="btn btn-sm wp-add-btn ${this.appendWaypointMode ? 'btn-active' : ''}" data-wp-toggle-2>
+                  ${this.appendWaypointMode ? 'Кликните цель ②...' : '+ 2-я точка ②'}
+                </button>`
+          }
+        </div>
+        <div class="wp-quick-grid">
+          <button class="btn btn-sm wp-target-btn" data-wp-kind="obelisk">🔷 Обелиск</button>
+          <button class="btn btn-sm wp-target-btn" data-wp-kind="guard">🛡 Охрана</button>
+          ${objects
+            .map((o) => {
+              const def = MAP_OBJECT_MAP[o.kind];
+              return `<button class="btn btn-sm wp-target-btn" data-wp-kind="map_object" data-wp-obj="${o.id}" title="${def?.description ?? ''}">${def?.icon ?? '⚑'} ${def?.shortName ?? o.kind}</button>`;
+            })
+            .join('')}
+          ${enemies
+            .map(
+              (en) =>
+                `<button class="btn btn-sm wp-target-btn" data-wp-kind="castle" data-wp-player="${en.playerIndex}" style="border-color:${en.color}88">🏰 ${en.name.slice(0, 8)}</button>`,
+            )
+            .join('')}
+        </div>
+        <div class="route-hint">${
+          this.appendWaypointMode
+            ? 'Выберите 2-ю точку (кнопкой выше или ПКМ по карте)'
+            : 'После точек: ближайший враг → ближайший замок → второй замок'
+        }</div>
+      </div>
+    `;
+  }
+
+  private bindWaypointButtons(container: HTMLElement): void {
+    container.querySelector('[data-wp-toggle-2]')?.addEventListener('click', () => {
+      this.cb.onToggleAppendWaypoint?.(!this.appendWaypointMode);
+    });
+    container.querySelector('[data-wp-clear-2]')?.addEventListener('click', () => {
+      this.cb.onClearSecondWaypoint?.();
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-wp-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.wpKind;
+        let target: WaypointTarget = { kind: 'obelisk' };
+        if (kind === 'guard') target = { kind: 'guard' };
+        else if (kind === 'map_object' && btn.dataset.wpObj) target = { kind: 'map_object', objectId: btn.dataset.wpObj };
+        else if (kind === 'castle' && btn.dataset.wpPlayer !== undefined) {
+          target = { kind: 'castle', playerIndex: Number(btn.dataset.wpPlayer) };
+        }
+        this.cb.onAssignWaypoint?.(target, this.appendWaypointMode);
+      });
+    });
+  }
+
+  private renderSquadInspector(snapshot: ClientSnapshot, selectedUids: Set<string>): void {
+    const heroes = snapshot.self.heroes.filter((h) => selectedUids.has(h.uid) && h.slotIndex !== null);
+    if (heroes.length <= 1) {
+      if (heroes.length === 1) this.renderInspector(snapshot, heroes[0].uid);
+      else {
+        this.inspectorKey = '';
+        this.rightEl.style.display = 'none';
+      }
+      return;
+    }
+
+    const ownsCarpet = (snapshot.mapObjectStates ?? []).some(
+      (o) => o.kind === 'magic_carpet' && o.ownerPlayerId === snapshot.self.id,
+    );
+    const flyCount = heroes.filter((h) => HERO_MAP[h.defId]?.movementType === 'flying' || ownsCarpet).length;
+    const groundCount = heroes.length - flyCount;
+    const firstWps = heroes[0].waypoints?.length ? heroes[0].waypoints : [{ kind: 'obelisk' as const }];
+    const newKey = `squad|${[...selectedUids].sort().join(',')}|${this.appendWaypointMode ? 1 : 0}|${JSON.stringify(firstWps)}|${ownsCarpet ? 1 : 0}|${(snapshot.mapObjectStates ?? []).map((o) => o.ownerPlayerId ?? '').join(',')}`;
+    this.rightEl.style.display = 'flex';
+    if (newKey === this.inspectorKey) return;
+    this.inspectorKey = newKey;
+
+    this.rightEl.innerHTML = `
+      <div class="inspector-head">
+        <div>
+          <strong style="font-size:15px;color:var(--gold);">Отряд (${heroes.length} героев)</strong>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+            🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.
+          </div>
+        </div>
+        <button id="co-close-insp" class="btn btn-sm" title="Снять выделение (Esc)">✕</button>
+      </div>
+
+      <div class="squad-portraits">
+        ${heroes
+          .map((h) => {
+            const d = HERO_MAP[h.defId];
+            if (!d) return '';
+            const isFly = d.movementType === 'flying' || ownsCarpet;
+            return `<button class="squad-mini" data-pick-single="${h.uid}" title="${d.name} (${isFly ? 'Летающий' : 'Пеший'})">
+              ${this.portraitHtml(d.id, d.faction, 'roster-portrait', 20)}
+              <span class="squad-mini-move">${isFly ? '🪽' : '🥾'}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>
+
+      ${this.renderWaypointButtonsHtml(snapshot, firstWps)}
+
+      <div class="muted-note" style="text-align:center;">Кликните на портрет выше, чтобы открыть эволюции и предмет героя</div>
+    `;
+
+    this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-pick-single]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onSelectHero(btn.dataset.pickSingle!));
+    });
+    this.bindWaypointButtons(this.rightEl);
+  }
+
   private renderInspector(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
     const hero = snapshot.self.heroes.find((h) => h.uid === selectedHeroUid);
     if (!hero) {
@@ -928,61 +1144,31 @@ export class PlanningHUD {
     const fieldHeroes = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
       .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
-    const n = snapshot.map.playerCount;
-    const leftIdx = (snapshot.self.playerIndex + 1) % n;
-    const rightIdx = n === 2 ? leftIdx : (snapshot.self.playerIndex - 1 + n) % n;
-    const leftNeighbor = snapshot.players.find((pl) => pl.playerIndex === leftIdx);
-    const rightNeighbor = snapshot.players.find((pl) => pl.playerIndex === rightIdx);
-
-    const routeSigs = fieldHeroes.map((h) => `${h.uid}:${h.route}`).join(',');
-    const neighborSig = `${leftNeighbor?.hp ?? 0}|${leftNeighbor?.alive ? 1 : 0}|${rightNeighbor?.hp ?? 0}|${rightNeighbor?.alive ? 1 : 0}`;
     const synSig = `${snapshot.self.doctrines.join(',')}|${snapshot.self.synergies.activeList.map((a) => `${a.id}:${a.activeTierCount ?? 0}`).join(',')}`;
+    const objSig = (snapshot.mapObjectStates ?? []).map((o) => `${o.id}:${o.ownerPlayerId ?? ''}`).join(',');
+    const heroWps: WaypointTarget[] = hero.waypoints?.length ? hero.waypoints.slice(0, 2) : [{ kind: 'obelisk' }];
 
     const newKey =
-      `own|${hero.uid}|${hero.star}|${hero.slotIndex ?? 'b'}|${hero.route}|` +
+      `own|${hero.uid}|${hero.star}|${hero.slotIndex ?? 'b'}|${JSON.stringify(heroWps)}|${this.appendWaypointMode ? 1 : 0}|` +
       `${hero.tier2Branch ?? ''}|${hero.tier3Branch ?? ''}|${hero.artifactId ?? ''}|` +
-      `${snapshot.self.gold}|${snapshot.self.freeRepositionsLeft}|${snapshot.self.itemInventory.join(',')}|` +
-      `${routeSigs}|${neighborSig}|${synSig}`;
+      `${snapshot.self.gold}|${snapshot.self.itemInventory.join(',')}|${synSig}|${objSig}`;
     this.rightEl.style.display = 'flex';
     if (newKey === this.inspectorKey) return;
     this.inspectorKey = newKey;
 
+    const ownsCarpet = (snapshot.mapObjectStates ?? []).some(
+      (o) => o.kind === 'magic_carpet' && o.ownerPlayerId === snapshot.self.id,
+    );
+    const isEffectivelyFlying = def.movementType === 'flying' || ownsCarpet;
     const tierColor = TIER_COLORS[def.tier];
     const live = computeHeroLiveStats(def, hero.star, hero.tier2Branch, hero.tier3Branch, hero.artifactId, snapshot, true);
     const refund = Math.max(1, Math.floor(hero.investedGold * BALANCE.sellRefundRatio));
     const equippedArt = hero.artifactId ? ARTIFACT_MAP[hero.artifactId] : null;
-    const isOldFieldHero = !hero.purchasedThisRound && hero.slotIndex !== null;
-    const routeCostLabel =
-      isOldFieldHero && snapshot.self.freeRepositionsLeft <= 0 ? ` (${BALANCE.extraRepositionCost}g)` : '';
     const hasEvoChoice = needsEvolutionChoice(hero);
 
-    // Quick roster strip index for ◀ / ▶ switching
     const curRosterIdx = fieldHeroes.findIndex((h) => h.uid === hero.uid);
     const prevHero = fieldHeroes.length > 1 ? fieldHeroes[(curRosterIdx - 1 + fieldHeroes.length) % fieldHeroes.length] : null;
     const nextHero = fieldHeroes.length > 1 ? fieldHeroes[(curRosterIdx + 1) % fieldHeroes.length] : null;
-
-    // Live tactical hint matching packages/core/src/combat.ts AI
-    let tacticalHint = '🔷 Захват Обелиска (+2g и бафф армии), затем Штурм замков';
-    if (hero.route === 'guard') {
-      tacticalHint = '🛡 Оборона у своих башен, затем подключение к Штурму';
-    } else if (hero.route === 'left' || hero.route === 'right') {
-      const targetName = hero.route === 'left' ? (leftNeighbor?.name ?? 'соседа') : (rightNeighbor?.name ?? 'соседа');
-      if (isSquishyRangedDef(def)) {
-        const escort = fieldHeroes.find((ally) => {
-          if (ally.uid === hero.uid || ally.route !== hero.route) return false;
-          const ad = HERO_MAP[ally.defId];
-          return ad && (ad.stats.range <= 3.5 || ad.classes.includes('tank'));
-        });
-        if (escort) {
-          const eName = HERO_MAP[escort.defId]?.name ?? 'танком';
-          tacticalHint = `🛡 Эскорт за ${eName}: пойдёт вторым на башню`;
-        } else {
-          tacticalHint = '🎯 Соло-стрелок: бой на фланге или обход башни в тыл';
-        }
-      } else {
-        tacticalHint = `⚔ Фланговый рейд по внешней дуге на ${targetName}`;
-      }
-    }
 
     const evoHtml = `
       ${this.renderEvolutionBlock(hero, 2, def.tier2A, def.tier2B, hero.tier2Branch)}
@@ -1000,9 +1186,10 @@ export class PlanningHUD {
                     const fd = HERO_MAP[fh.defId];
                     if (!fd) return '';
                     const isCur = fh.uid === hero.uid;
+                    const firstWp = fh.waypoints?.[0];
                     const rDot =
-                      fh.route === 'center' ? '#38bdf8' : fh.route === 'left' ? '#f97316' : fh.route === 'right' ? '#e879f9' : '#4ade80';
-                    return `<button class="roster-pill ${isCur ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name} (${ROUTE_NAMES[fh.route]})">
+                      firstWp?.kind === 'map_object' ? '#fbbf24' : firstWp?.kind === 'castle' ? '#f97316' : firstWp?.kind === 'guard' ? '#4ade80' : '#38bdf8';
+                    return `<button class="roster-pill ${isCur ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name}">
                       ${this.portraitHtml(fd.id, fd.faction, 'roster-portrait', 18)}
                       <span class="roster-route-dot" style="background:${rDot}"></span>
                     </button>`;
@@ -1025,7 +1212,7 @@ export class PlanningHUD {
               ${mergeStars(hero.star)}
             </div>
             <div style="font-size:11px;color:${tierColor};font-weight:800;margin-top:1px;">
-              Тир ${def.tier} • ${def.cost}g
+              Тир ${def.tier} • ${def.cost}g • <span class="move-inline ${isEffectivelyFlying ? 'is-fly' : 'is-ground'}">${isEffectivelyFlying ? (def.movementType === 'ground' ? '🪽 Полёт (Ковёр)' : '🪽 Летающий') : '🥾 Пеший'}</span>
             </div>
             <div class="inspector-tags">
               <span class="tag-pill">${factionIcon(def.faction, 13)} ${FACTION_NAMES[def.faction]}</span>
@@ -1051,33 +1238,7 @@ export class PlanningHUD {
 
       ${hasEvoChoice ? evoHtml : ''}
 
-      <div class="route-compass-box">
-        <div class="side-title" style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
-          <span>Маршрут${routeCostLabel}</span>
-          <span style="font-size:10px;color:var(--text-muted);font-weight:600;">ПКМ / WASD</span>
-        </div>
-        <div class="route-compass">
-          <button class="btn btn-sm route-btn route-center ${hero.route === 'center' ? 'btn-active' : ''}" data-route="center">
-            <span class="kbd">W</span> 🔷 Обелиск
-          </button>
-          <div class="route-mid-row">
-            <button class="btn btn-sm route-btn route-neighbor route-left ${hero.route === 'left' ? 'btn-active' : ''}"
-              data-route="left" style="--neighbor-color:${leftNeighbor?.color ?? '#f97316'}">
-              <span class="route-neighbor-top"><span class="kbd">A</span> ← <span class="route-neighbor-name">${n === 2 ? 'Левый фланг' : (leftNeighbor?.name ?? 'Лево')}</span></span>
-              ${leftNeighbor ? `<small class="route-neighbor-hp">❤ ${leftNeighbor.hp}</small>` : ''}
-            </button>
-            <button class="btn btn-sm route-btn route-neighbor route-right ${hero.route === 'right' ? 'btn-active' : ''}"
-              data-route="right" style="--neighbor-color:${rightNeighbor?.color ?? '#e879f9'}">
-              <span class="route-neighbor-top"><span class="kbd">D</span> <span class="route-neighbor-name">${n === 2 ? 'Правый фланг' : (rightNeighbor?.name ?? 'Право')}</span> →</span>
-              ${rightNeighbor ? `<small class="route-neighbor-hp">❤ ${rightNeighbor.hp}</small>` : ''}
-            </button>
-          </div>
-          <button class="btn btn-sm route-btn route-guard ${hero.route === 'guard' ? 'btn-active' : ''}" data-route="guard">
-            <span class="kbd">S</span> 🛡 Охрана замка
-          </button>
-        </div>
-        <div class="route-hint">${tacticalHint}</div>
-      </div>
+      ${this.renderWaypointButtonsHtml(snapshot, heroWps)}
 
       ${
         !hasEvoChoice
@@ -1119,7 +1280,7 @@ export class PlanningHUD {
         ${
           hero.slotIndex !== null
             ? `<button id="co-to-bench" class="btn btn-sm btn-kbd-row" style="flex:1;"><span>В резерв</span><span class="kbd">B</span></button>`
-            : `<span style="font-size:11px;color:var(--gold);flex:1;align-self:center;">Кликни / перетащи на 4×3</span>`
+            : `<span style="font-size:11px;color:var(--gold);flex:1;align-self:center;">Кликни / перетащи на 5×3</span>`
         }
         <button id="co-sell" class="btn btn-sm btn-danger btn-kbd-row" style="flex:1;"><span>+${refund}g</span><span class="kbd">X</span></button>
       </div>
@@ -1132,11 +1293,7 @@ export class PlanningHUD {
         if (uid) this.cb.onSelectHero(uid);
       });
     });
-    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
-      btn.addEventListener('click', () =>
-        this.cb.onCommand({ type: 'set_route', heroUid: hero.uid, route: btn.dataset.route as RouteId }),
-      );
-    });
+    this.bindWaypointButtons(this.rightEl);
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-evo-branch]').forEach((btn) => {
       btn.addEventListener('click', () =>
         this.cb.onCommand({
@@ -1255,7 +1412,7 @@ export class PlanningHUD {
           <span>Гильдия Lv${p.guildLevel} (×${BALANCE.guild.spellPowerMult[p.guildLevel]})</span>
           <span style="color:var(--gold)">${guildCost !== undefined ? `${guildCost}g` : 'MAX'}</span>
         </button>
-        <div class="dock-meta-line">Перестановок бесплатно: <strong>${p.freeRepositionsLeft}</strong></div>
+        <div class="dock-meta-line">Перестановка и приказы: <strong style="color:#4ade80">Бесплатно</strong></div>
       </div>
 
       <div class="dock-center">
@@ -1356,6 +1513,7 @@ export class PlanningHUD {
                     <div class="shop-portrait-box" style="background:radial-gradient(circle at 50% 60%, ${tierColor}33, rgba(10,15,24,0.8))">
                       ${this.portraitHtml(def.id, def.faction, 'hero-portrait', 34)}
                       <span class="shop-price">${def.cost}g</span>
+                      <span class="shop-move-badge ${def.movementType === 'flying' ? 'is-fly' : 'is-ground'}" title="${def.movementType === 'flying' ? 'Летающий: игнорирует реку, скалы и деревья' : 'Пеший: ходит по мостам'}">${def.movementType === 'flying' ? '🪽' : '🥾'}</span>
                       ${mergeBadge || synBadge}
                     </div>
                     <div class="shop-minimal-foot">
@@ -1420,7 +1578,7 @@ export class PlanningHUD {
             <div class="pop-head">
               <div>
                 <div style="font-size:15px;font-weight:800;color:${TIER_COLORS[def.tier]}">${def.name}</div>
-                <div class="pop-sub">${factionIcon(def.faction, 14)} ${FACTION_NAMES[def.faction]} • ${def.classes.map((c) => `${classIcon(c, 13)} ${CLASS_NAMES[c]}`).join(' / ')}</div>
+                <div class="pop-sub">${factionIcon(def.faction, 14)} ${FACTION_NAMES[def.faction]} • ${def.classes.map((c) => `${classIcon(c, 13)} ${CLASS_NAMES[c]}`).join(' / ')} • ${def.movementType === 'flying' ? '🪽 Летающий' : '🥾 Пеший'}</div>
               </div>
               <span class="pop-chip">${def.cost}g</span>
             </div>
@@ -1457,7 +1615,7 @@ export class PlanningHUD {
         let extra = '';
         if (kind === 'th') {
           title = `Ратуша (Lv${p.townHallLevel})`;
-          body = 'Увеличивает лимит героев на поле (3 → 8), доход золота каждый раунд (+0..+5g) и шанс выпадения редких героев (2g–5g) в магазине.';
+          body = 'Увеличивает лимит героев на поле (4 → 9), доход золота каждый раунд (+0..+5g) и шанс выпадения редких героев (2g–5g) в магазине.';
           extra = 'Горячая клавиша: <span class="kbd">F</span>';
         } else if (kind === 'fort') {
           const fc = BALANCE.fortifications;

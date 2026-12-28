@@ -174,38 +174,46 @@ export class EffectsManager {
   public spawnEvent(ev: VfxEvent): void {
     const color = ev.color ? new THREE.Color(ev.color) : new THREE.Color(0xfbbf24);
 
-    if (ev.type === 'obelisk_lightning' && ev.targetX !== undefined && ev.targetZ !== undefined) {
+    if ((ev.type === 'obelisk_lightning' || ev.type === 'shard_strike') && ev.targetX !== undefined && ev.targetZ !== undefined) {
       // Multi-segment jagged lightning bolt!
       const pts: THREE.Vector3[] = [];
-      const start = new THREE.Vector3(ev.x, 5.2, ev.z);
+      const start = new THREE.Vector3(ev.x, ev.type === 'shard_strike' ? 4.8 : 5.6, ev.z);
       const end = new THREE.Vector3(ev.targetX, 6.2, ev.targetZ);
-      const segs = 9;
+      const segs = 10;
       for (let i = 0; i <= segs; i++) {
         const t = i / segs;
         const p = new THREE.Vector3().lerpVectors(start, end, t);
         if (i > 0 && i < segs) {
-          p.x += (Math.random() - 0.5) * 2.2;
-          p.y += Math.sin(t * Math.PI) * 3.0 + (Math.random() - 0.5) * 1.4;
-          p.z += (Math.random() - 0.5) * 2.2;
+          p.x += (Math.random() - 0.5) * 2.4;
+          p.y += Math.sin(t * Math.PI) * 3.2 + (Math.random() - 0.5) * 1.4;
+          p.z += (Math.random() - 0.5) * 2.4;
         }
         pts.push(p);
       }
       const curve = new THREE.CatmullRomCurve3(pts);
+      const boltColor = ev.color ? new THREE.Color(ev.color) : new THREE.Color(0x7dd3fc);
       const beam = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 18, 0.28, 6, false),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }),
+        new THREE.TubeGeometry(curve, 20, ev.type === 'shard_strike' ? 0.24 : 0.3, 6, false),
+        new THREE.MeshBasicMaterial({ color: boltColor, transparent: true, opacity: 1 }),
       );
       this.group.add(beam);
       this.transients.push({
         obj: beam,
-        life: 0.45,
-        maxLife: 0.45,
+        life: 0.52,
+        maxLife: 0.52,
         update: (t, obj) => {
           ((obj as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 1 - t;
         },
       });
-      this.spawnBurst(ev.targetX, 4.5, ev.targetZ, ev.color ?? '#38bdf8', 10, 7, 10, 0.5);
-      this.onScreenShake?.(0.45);
+      this.spawnBurst(ev.targetX, 4.5, ev.targetZ, ev.color ?? '#7dd3fc', 12, 7.5, 10, 0.55);
+      this.spawnRing(ev.targetX, ev.targetZ, 4.2, boltColor, 0.5);
+      this.onScreenShake?.(ev.type === 'shard_strike' ? 0.35 : 0.45);
+    } else if (ev.type === 'object_captured') {
+      const capColor = ev.color ? new THREE.Color(ev.color) : new THREE.Color(0xfbbf24);
+      this.spawnRing(ev.x, ev.z, 6.2, capColor, 0.9);
+      this.spawnRing(ev.x, ev.z, 4.1, new THREE.Color(0xffffff), 0.55);
+      this.spawnBurst(ev.x, 2.2, ev.z, ev.color ?? '#fbbf24', 18, 6.5, -3.5, 0.9);
+      this.onScreenShake?.(0.28);
     } else if (ev.type === 'spell_cast') {
       const maxR = ev.radius ?? 7.0;
       if (ev.spellId === 'dark_chaos_meteor') {

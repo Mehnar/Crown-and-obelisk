@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { BALANCE, HERO_MAP } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS } from '@crown/data';
+import type { WaypointTarget } from '@crown/data';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MapObjectRuntimeState } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
 import { FloatingTextManager } from './FloatingTextManager.js';
@@ -10,28 +15,37 @@ import { UnitManager } from './UnitMesh.js';
 
 export interface SceneCallbacks {
   onSelectHero: (heroUid: string | null) => void;
+  onSelectHeroes: (heroUids: string[], additive: boolean) => void;
   onInspectUnit: (info: InspectedUnitInfo | null) => void;
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
   onClickGround: (
     x: number,
     z: number,
-    target?: { targetId: string; targetKind: 'unit' | 'tower' | 'castle' },
+    target?: { targetId: string; targetKind: 'unit' | 'tower' | 'castle' | 'map_object' },
   ) => void;
   onTargetingPreview?: (
     preview: { mode: 'rally' | 'siege' | 'focus' | 'spell'; label: string; sub: string; x: number; y: number } | null,
   ) => void;
-  onRightClickGround?: (x: number, z: number) => void;
+  onRightClickWaypoint?: (target: WaypointTarget, appendSecond: boolean) => void;
   onRightClickHero?: (heroUid: string) => void;
   onFieldDragState?: (heroUid: string | null, overBench: boolean) => void;
   onDropHeroToBench?: (heroUid: string) => void;
   onHoverUnit?: (info: InspectedUnitInfo | null, screenX: number, screenY: number) => void;
+  onHoverMapObject?: (
+    info: { objectId: string; name: string; ownerName: string | null; ownerColor: string | null; description: string } | null,
+    screenX: number,
+    screenY: number,
+  ) => void;
 }
 
 export class SceneManager {
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private obeliskLight: THREE.PointLight;
   private mapMesh: MapMesh;
   private castles: CastleManager;
   private units: UnitManager;
@@ -39,33 +53,36 @@ export class SceneManager {
   public readonly floatingText: FloatingTextManager;
   private callbacks: SceneCallbacks;
 
-  private desiredTarget = new THREE.Vector3(0, 0, 10);
-  private currentTarget = new THREE.Vector3(0, 0, 10);
+  private desiredTarget = new THREE.Vector3(0, 0, 12);
+  private currentTarget = new THREE.Vector3(0, 0, 12);
   private desiredYaw = 0;
   private currentYaw = 0;
-  private desiredDist = 74;
-  private currentDist = 74;
-  private camPitch = 0.76;
+  private desiredDist = 80;
+  private currentDist = 80;
+  private camPitch = 0.80;
   private shakeIntensity = 0;
 
-  // Uses physical KeyboardEvent.code (KeyW, KeyA, KeyS, KeyD, KeyQ, KeyE...) so Russian layout works!
   private codes = new Set<string>();
   private isPanDragging = false;
+  private isBoxSelecting = false;
+  private boxSelectEl: HTMLDivElement;
   private dragHeroUid: string | null = null;
   private dragMoved = false;
   private downMouse = { x: 0, y: 0 };
   private lastMouse = { x: 0, y: 0 };
+  private downButton = -1;
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private mouseNdc = new THREE.Vector2();
   private targetingMode: { kind: 'horn' | 'spell'; radius: number; color: number } | null = null;
+  private appendWaypointMode = false;
   private lastSnapshot: ClientSnapshot | null = null;
   private lastBattleFrame: BattleFrame | null = null;
   private timeSec = 0;
   private lastFrameTime = performance.now();
   private rafId = 0;
   private currentPhase: ClientSnapshot['phase'] = 'LOBBY';
-  private hasSelectedHero = false;
+  private selectedHeroUids = new Set<string>();
   private lastMergeSeq = 0;
   private obeliskState = {
     ownerPlayerIndex: null as number | null,
@@ -73,6 +90,7 @@ export class SceneManager {
     progress: 0,
     contested: false,
   };
+  private mapObjectStatesLive: MapObjectRuntimeState[] = [];
   private playerIndexById = new Map<string, number>();
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
@@ -84,41 +102,60 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 0.98;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0f1f28);
-    this.scene.fog = new THREE.FogExp2(0x162d38, 0.0046);
+    this.scene.background = new THREE.Color(0x09131c);
+    this.scene.fog = new THREE.FogExp2(0x0e202e, 0.0036);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.92;
+    this.scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 320);
+    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 420);
 
-    const hemi = new THREE.HemisphereLight(0xaad0ee, 0x203136, 1.18);
+    // === Cinematic Twilight Dark-Fantasy 3-Point Lighting ===
+    const hemi = new THREE.HemisphereLight(0x7cb2da, 0x16222a, 0.56);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xf3f9ff, 1.9);
-    sun.position.set(34, 54, 24);
+
+    const sun = new THREE.DirectionalLight(0xd6ebff, 1.5);
+    sun.position.set(46, 68, 32);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 175;
-    const d = 54;
+    sun.shadow.camera.near = 12;
+    sun.shadow.camera.far = 210;
+    const d = 64;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.035;
     this.scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xffd9a0, 0.58);
-    rim.position.set(-38, 28, -30);
+
+    const rim = new THREE.DirectionalLight(0xffae66, 0.72);
+    rim.position.set(-48, 34, -40);
     this.scene.add(rim);
-    const obeliskGlow = new THREE.PointLight(0x38bdf8, 8.8, 32, 1.32);
-    obeliskGlow.position.set(0, 4.8, 0);
-    this.scene.add(obeliskGlow);
+
+    this.obeliskLight = new THREE.PointLight(0x38bdf8, 5.0, 28, 1.6);
+    this.obeliskLight.position.set(0, 6.2, 0);
+    this.scene.add(this.obeliskLight);
+
+    // === Selective UnrealBloomPass for runes, crystals, flames & spells ONLY ===
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.28,
+      0.46,
+      1.15,
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     this.mapMesh = new MapMesh();
     this.castles = new CastleManager();
@@ -144,9 +181,18 @@ export class SceneManager {
     this.scene.add(this.units.group);
     this.scene.add(this.effects.group);
 
+    this.boxSelectEl = document.createElement('div');
+    this.boxSelectEl.className = 'rts-selection-box';
+    this.boxSelectEl.style.display = 'none';
+    container.appendChild(this.boxSelectEl);
+
     this.bindEvents();
     this.updateCameraTransform();
     this.loop();
+  }
+
+  public setAppendWaypointMode(active: boolean): void {
+    this.appendWaypointMode = active;
   }
 
   public setTargetingMode(mode: { kind: 'horn' | 'spell'; radius: number; color: number } | null): void {
@@ -164,7 +210,7 @@ export class SceneManager {
     x: number;
     z: number;
     targetId?: string;
-    targetKind?: 'unit' | 'tower' | 'castle';
+    targetKind?: 'unit' | 'tower' | 'castle' | 'map_object';
     label: string;
     sub: string;
   } | null {
@@ -172,7 +218,6 @@ export class SceneManager {
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
     const selfIdx = this.lastSnapshot?.self.playerIndex ?? -1;
 
-    // 1) Raycast alive enemy unit first
     const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
     if (bHits.length > 0) {
       const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
@@ -199,7 +244,6 @@ export class SceneManager {
     if (!pt) return null;
 
     if (this.lastBattleFrame && this.lastSnapshot) {
-      // 2) Enemy tower within snap radius
       const nearTower = this.lastBattleFrame.towers
         .filter((t) => t.alive && t.playerIndex !== selfIdx && Math.hypot(t.x - pt.x, t.z - pt.z) <= 4.5)
         .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
@@ -217,7 +261,6 @@ export class SceneManager {
         };
       }
 
-      // 3) Enemy castle within snap radius
       const nearCastle = this.lastBattleFrame.castles
         .filter((c) => c.alive && c.playerIndex !== selfIdx && Math.hypot(c.x - pt.x, c.z - pt.z) <= 7.5)
         .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
@@ -246,7 +289,6 @@ export class SceneManager {
         };
       }
 
-      // 4) Nearby enemy hero near ground click
       const nearHero = this.lastBattleFrame.units
         .filter(
           (u) =>
@@ -270,6 +312,24 @@ export class SceneManager {
           sub: '+30% скор., +10% урон, игнор др. врагов',
         };
       }
+
+      const nearObj = this.lastSnapshot.map.mapObjects
+        .filter((o) => Math.hypot(o.x - pt.x, o.z - pt.z) <= o.captureRadius + 2.0)
+        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+      if (nearObj) {
+        const def = MAP_OBJECT_MAP[nearObj.kind];
+        return {
+          mode: 'rally',
+          color: 0xfbbf24,
+          radius: nearObj.captureRadius,
+          x: nearObj.x,
+          z: nearObj.z,
+          targetId: nearObj.id,
+          targetKind: 'map_object',
+          label: `🚩 СБОР: ${def?.shortName ?? 'Объект'}`,
+          sub: '+25% скор., захват объекта',
+        };
+      }
     }
 
     return {
@@ -283,12 +343,20 @@ export class SceneManager {
     };
   }
 
-  public refreshCustomModels(selectedHeroUid: string | null): void {
+  public refreshEnvironmentModels(): void {
+    this.mapMesh.refreshEnvironmentModels(this.lastSnapshot?.map ?? null);
+    if (this.lastSnapshot) {
+      this.castles.rebuildIfModelsLoaded(this.lastSnapshot.map);
+      this.applySnapshot(this.lastSnapshot, this.selectedHeroUids);
+    }
+  }
+
+  public refreshCustomModels(selectedHeroUids: Set<string>): void {
     this.units.invalidatePlanningCache();
     this.mapMesh.refreshEnvironmentModels(this.lastSnapshot?.map ?? null);
     if (this.lastSnapshot) {
       this.castles.rebuildIfModelsLoaded(this.lastSnapshot.map);
-      this.applySnapshot(this.lastSnapshot, selectedHeroUid);
+      this.applySnapshot(this.lastSnapshot, selectedHeroUids);
     }
   }
 
@@ -297,7 +365,7 @@ export class SceneManager {
     if (!this.lastSnapshot) return;
     const corner = this.lastSnapshot.map.corners[playerIndex];
     if (!corner) return;
-    const pos = corner.slots[1] ?? corner.castlePos;
+    const pos = corner.slots[2] ?? corner.castlePos;
     this.floatingText.spawn(`🕺 ${phrase}`, pos.x, 4.4, pos.z, {
       color: '#fde047',
       size: 'lg',
@@ -305,13 +373,14 @@ export class SceneManager {
     });
   }
 
-  public applySnapshot(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
+  public applySnapshot(snapshot: ClientSnapshot, selectedHeroUids: Set<string>): void {
     const prevPhase = this.currentPhase;
     this.lastSnapshot = snapshot;
     this.currentPhase = snapshot.phase;
-    this.hasSelectedHero = Boolean(selectedHeroUid);
+    this.selectedHeroUids = new Set(selectedHeroUids);
     this.playerIndexById.clear();
     for (const p of snapshot.players) this.playerIndexById.set(p.id, p.playerIndex);
+    this.mapObjectStatesLive = (snapshot.mapObjectStates ?? []).map((o) => ({ ...o }));
 
     this.mapMesh.syncMap(snapshot.map, snapshot.self.playerIndex);
     this.castles.syncFromSnapshot(snapshot);
@@ -320,15 +389,14 @@ export class SceneManager {
       if (prevPhase !== 'PLANNING') {
         this.effects.clearAll();
         this.floatingText.clear();
-        this.mapMesh.updateSuddenDeath(false, 44);
+        this.mapMesh.updateSuddenDeath(false, 52);
       }
-      this.syncSlotHighlights(snapshot, selectedHeroUid, false);
-      this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
-      this.mapMesh.updateRouteArrows(snapshot, selectedHeroUid);
-      this.units.showPlanningPreview(snapshot, selectedHeroUid);
+      this.syncSlotHighlights(snapshot, this.selectedHeroUids, false);
+      this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
+      this.mapMesh.updateRouteArrows(snapshot, this.selectedHeroUids);
+      this.units.showPlanningPreview(snapshot, this.selectedHeroUids);
       this.obeliskState = { ownerPlayerIndex: null, capturingPlayerIndex: null, progress: 0, contested: false };
 
-      // Trigger golden merge burst when a 3-in-1 merge just happened!
       if (snapshot.self.mergeSeq > this.lastMergeSeq) {
         this.lastMergeSeq = snapshot.self.mergeSeq;
         const merged = snapshot.self.heroes.find((h) => h.uid === snapshot.self.lastMergedUid);
@@ -380,9 +448,24 @@ export class SceneManager {
       contested: frame.obelisk.contested,
     };
 
+    if (frame.mapObjects && this.lastSnapshot) {
+      const posById = new Map(this.lastSnapshot.map.mapObjects.map((o) => [o.id, o]));
+      this.mapObjectStatesLive = frame.mapObjects.map((fo) => {
+        const p = posById.get(fo.id);
+        return {
+          ...fo,
+          x: p?.x ?? 0,
+          z: p?.z ?? 0,
+          captureRadius: p?.captureRadius ?? BALANCE.mapObjectCaptureRadius,
+        };
+      });
+    }
+
     for (const ev of frame.events) {
       this.effects.spawnEvent(ev);
-      if (ev.type === 'castle_hit' && ev.playerIndex !== undefined) {
+      if (ev.type === 'object_captured' && ev.text) {
+        this.floatingText.spawn(ev.text, ev.x, 6.4, ev.z, { color: ev.color ?? '#fbbf24', size: 'lg', duration: 1.8 });
+      } else if (ev.type === 'castle_hit' && ev.playerIndex !== undefined) {
         this.castles.triggerCastleShake(ev.playerIndex);
         if ((ev.amount ?? 0) >= 1) {
           this.floatingText.spawn(`-${Math.round(ev.amount!)}`, ev.x, 8.5, ev.z, { color: '#fca5a5', size: 'md' });
@@ -408,15 +491,15 @@ export class SceneManager {
   public focusCastle(playerIndex: number, snapshot: ClientSnapshot): void {
     const c = snapshot.map.corners[playerIndex];
     if (!c) return;
-    // Frame entire triangular plateau with all 3 castles visible above the bottom HUD
+    // Frames player's own castle + 5x3 slots + river + central Obelisk above bottom dock
     this.desiredTarget.set(c.castlePos.x * 0.34, 0, c.castlePos.z * 0.34);
     this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 74;
+    this.desiredDist = 84;
   }
 
   public focusObelisk(): void {
     this.desiredTarget.set(0, 0, 0);
-    this.desiredDist = 44;
+    this.desiredDist = 56;
   }
 
   public previewBenchDrag(
@@ -426,21 +509,21 @@ export class SceneManager {
   ): { slotIndex: number | null; occupied: boolean; blocked: boolean } {
     if (!active || !this.lastSnapshot || this.currentPhase !== 'PLANNING') {
       if (this.lastSnapshot && this.currentPhase === 'PLANNING') {
-        this.syncSlotHighlights(this.lastSnapshot, null, false);
+        this.syncSlotHighlights(this.lastSnapshot, new Set(), false);
       }
-      this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+      this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
       return { slotIndex: null, occupied: false, blocked: false };
     }
 
     this.updateMouseNdc(clientX, clientY);
-    this.syncSlotHighlights(this.lastSnapshot, null, true);
+    this.syncSlotHighlights(this.lastSnapshot, new Set(), true);
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
     const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
     if (slotHits.length > 0) {
       const slotIndex = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
       const occupied = this.lastSnapshot.self.heroes.some((h) => h.slotIndex === slotIndex);
       const fieldCount = this.lastSnapshot.self.heroes.filter((h) => h.slotIndex !== null).length;
-      const hardCap = BALANCE.townHall.maxUnits[this.lastSnapshot.self.townHallLevel] ?? 3;
+      const hardCap = BALANCE.townHall.maxUnits[this.lastSnapshot.self.townHallLevel] ?? 4;
       const blocked = fieldCount >= hardCap && !occupied;
       this.mapMesh.setHoveredSlot(slotIndex, true);
       return { slotIndex, occupied, blocked };
@@ -451,18 +534,28 @@ export class SceneManager {
 
   private syncSlotHighlights(
     snapshot: ClientSnapshot,
-    selectedHeroUid: string | null,
+    selectedHeroUids: Set<string>,
     externalBenchDrag: boolean,
   ): void {
-    const hardCap = BALANCE.townHall.maxUnits[snapshot.self.townHallLevel] ?? 3;
+    const hardCap = BALANCE.townHall.maxUnits[snapshot.self.townHallLevel] ?? 4;
     const occupied = new Set<number>();
     for (const h of snapshot.self.heroes) {
       if (h.slotIndex !== null) occupied.add(h.slotIndex);
     }
     const fieldIsFull = occupied.size >= hardCap;
-    const selHero = selectedHeroUid ? snapshot.self.heroes.find((h) => h.uid === selectedHeroUid) : undefined;
-    const benchPlacementActive = externalBenchDrag || Boolean(selHero && selHero.slotIndex === null);
-    this.mapMesh.setSlotsVisible(true, findSelectedSlot(snapshot, selectedHeroUid), fieldIsFull, occupied, benchPlacementActive);
+    const benchPlacementActive =
+      externalBenchDrag ||
+      [...selectedHeroUids].some((uid) => {
+        const h = snapshot.self.heroes.find((it) => it.uid === uid);
+        return h && h.slotIndex === null;
+      });
+    this.mapMesh.setSlotsVisible(
+      true,
+      findSelectedSlots(snapshot, selectedHeroUids),
+      fieldIsFull,
+      occupied,
+      benchPlacementActive,
+    );
   }
 
   private isPointOverBench(clientX: number, clientY: number): boolean {
@@ -477,14 +570,17 @@ export class SceneManager {
     this.currentPhase = 'LOBBY';
     this.lastSnapshot = null;
     this.lastBattleFrame = null;
-    this.hasSelectedHero = false;
+    this.selectedHeroUids.clear();
     this.dragHeroUid = null;
+    this.isBoxSelecting = false;
+    this.boxSelectEl.style.display = 'none';
     this.setTargetingMode(null);
     this.effects.clearAll();
     this.floatingText.clear();
     this.mapMesh.setSlotsVisible(false, null);
-    this.mapMesh.updateSuddenDeath(false, 44);
+    this.mapMesh.updateSuddenDeath(false, 52);
     this.callbacks.onHoverUnit?.(null, 0, 0);
+    this.callbacks.onHoverMapObject?.(null, 0, 0);
   }
 
   public getMemoryStats(): { geometries: number; textures: number; programs: number } {
@@ -499,15 +595,22 @@ export class SceneManager {
     const dom = this.renderer.domElement;
 
     window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(w, h);
+      this.composer.setSize(w, h);
+      this.bloomPass.setSize(w, h);
     });
 
     window.addEventListener('blur', () => {
       this.codes.clear();
       this.isPanDragging = false;
+      this.isBoxSelecting = false;
+      this.boxSelectEl.style.display = 'none';
       this.callbacks.onHoverUnit?.(null, 0, 0);
+      this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.callbacks.onFieldDragState?.(null, false);
       if (this.dragHeroUid && this.lastSnapshot) {
         this.units.resetDraggedHeroPosition(this.dragHeroUid, this.lastSnapshot);
@@ -536,13 +639,16 @@ export class SceneManager {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
     dom.addEventListener('mouseleave', () => {
       this.callbacks.onHoverUnit?.(null, 0, 0);
+      this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.callbacks.onTargetingPreview?.(null);
     });
 
     dom.addEventListener('mousedown', (e) => {
       this.callbacks.onHoverUnit?.(null, 0, 0);
+      this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.downMouse = { x: e.clientX, y: e.clientY };
       this.lastMouse = { x: e.clientX, y: e.clientY };
+      this.downButton = e.button;
       this.dragMoved = false;
       this.updateMouseNdc(e.clientX, e.clientY);
 
@@ -579,8 +685,7 @@ export class SceneManager {
             this.dragHeroUid = data.heroUid;
             return;
           }
-          // Left-drag on empty terrain smoothly pans the camera too!
-          this.isPanDragging = true;
+          this.isBoxSelecting = true;
         } else {
           this.isPanDragging = true;
         }
@@ -607,14 +712,55 @@ export class SceneManager {
               this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
             }
           }
+        } else if (e.shiftKey) {
+          const next = new Set(this.selectedHeroUids);
+          if (next.has(uid)) next.delete(uid);
+          else next.add(uid);
+          this.callbacks.onSelectHeroes([...next], false);
         } else {
           this.callbacks.onSelectHero(uid);
         }
         this.isPanDragging = false;
+        this.isBoxSelecting = false;
+        this.boxSelectEl.style.display = 'none';
         return;
       }
 
-      if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'PLANNING') {
+      if (this.isBoxSelecting) {
+        this.isBoxSelecting = false;
+        this.boxSelectEl.style.display = 'none';
+        if (this.dragMoved && this.lastSnapshot) {
+          const minX = Math.min(this.downMouse.x, e.clientX);
+          const maxX = Math.max(this.downMouse.x, e.clientX);
+          const minY = Math.min(this.downMouse.y, e.clientY);
+          const maxY = Math.max(this.downMouse.y, e.clientY);
+          const captured: string[] = [];
+          const corner = this.lastSnapshot.map.corners[this.lastSnapshot.self.playerIndex];
+          if (corner) {
+            for (const h of this.lastSnapshot.self.heroes) {
+              if (h.slotIndex === null) continue;
+              const sl = corner.slots[h.slotIndex];
+              if (!sl) continue;
+              const v = new THREE.Vector3(sl.x, 1.35, sl.z).project(this.camera);
+              const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
+              const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+              if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) captured.push(h.uid);
+            }
+          }
+          this.callbacks.onSelectHeroes(captured, e.shiftKey);
+        } else if (!this.dragMoved && e.button === 0 && !this.targetingMode) {
+          this.handleLeftClickEmptyPlanning();
+        }
+        return;
+      }
+
+      if (
+        this.isPanDragging &&
+        !this.dragMoved &&
+        this.downButton === 2 &&
+        !this.targetingMode &&
+        this.currentPhase === 'PLANNING'
+      ) {
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
         const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
         if (ownHits.length > 0) {
@@ -625,9 +771,11 @@ export class SceneManager {
             return;
           }
         }
-        if (this.hasSelectedHero) {
-          const pt = this.raycastGround();
-          if (pt) this.callbacks.onRightClickGround?.(pt.x, pt.z);
+        if (this.selectedHeroUids.size > 0 && this.lastSnapshot) {
+          const wp = this.resolveWaypointTargetAtCursor();
+          if (wp) {
+            this.callbacks.onRightClickWaypoint?.(wp, e.shiftKey || this.appendWaypointMode);
+          }
         }
         this.isPanDragging = false;
         return;
@@ -635,24 +783,7 @@ export class SceneManager {
 
       if (this.isPanDragging && !this.dragMoved && e.button === 0 && !this.targetingMode) {
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-        if (this.currentPhase === 'PLANNING') {
-          const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
-          if (allHits.length > 0) {
-            const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
-            if (info && info.isEnemy) {
-              this.callbacks.onInspectUnit(info);
-              this.isPanDragging = false;
-              return;
-            }
-          }
-          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-          if (slotHits.length > 0) {
-            this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
-          } else {
-            this.callbacks.onSelectHero(null);
-            this.callbacks.onInspectUnit(null);
-          }
-        } else if (this.currentPhase === 'BATTLE') {
+        if (this.currentPhase === 'BATTLE') {
           const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
           if (bHits.length > 0) {
             const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
@@ -673,6 +804,7 @@ export class SceneManager {
 
       if (this.dragHeroUid && this.dragMoved) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
         const overBench = this.isPointOverBench(e.clientX, e.clientY);
         this.callbacks.onFieldDragState?.(this.dragHeroUid, overBench);
         const pt = this.raycastGround();
@@ -689,8 +821,25 @@ export class SceneManager {
         return;
       }
 
+      if (this.isBoxSelecting && this.dragMoved) {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
+        const left = Math.min(this.downMouse.x, e.clientX);
+        const top = Math.min(this.downMouse.y, e.clientY);
+        const width = Math.abs(e.clientX - this.downMouse.x);
+        const height = Math.abs(e.clientY - this.downMouse.y);
+        this.boxSelectEl.style.display = 'block';
+        this.boxSelectEl.style.left = `${left}px`;
+        this.boxSelectEl.style.top = `${top}px`;
+        this.boxSelectEl.style.width = `${width}px`;
+        this.boxSelectEl.style.height = `${height}px`;
+        dom.style.cursor = 'crosshair';
+        return;
+      }
+
       if (this.isPanDragging) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
         const dx = e.clientX - this.lastMouse.x;
         const dy = e.clientY - this.lastMouse.y;
         this.lastMouse = { x: e.clientX, y: e.clientY };
@@ -710,6 +859,7 @@ export class SceneManager {
 
       if (this.targetingMode) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
         dom.style.cursor = 'crosshair';
         if (this.targetingMode.kind === 'horn') {
           const res = this.resolveHornHover(e.clientX, e.clientY);
@@ -736,16 +886,17 @@ export class SceneManager {
 
       if (e.target !== dom) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
         return;
       }
 
-      // Dynamic hover cursors, hex slot glow & floating unit nameplate!
       this.raycaster.setFromCamera(this.mouseNdc, this.camera);
       if (this.currentPhase === 'PLANNING') {
         const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
         if (ownHits.length > 0) {
           dom.style.cursor = 'grab';
-          this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
+          this.callbacks.onHoverMapObject?.(null, 0, 0);
           const info = ownHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
           if (info) {
             const p = this.projectObjectTop(ownHits[0].object);
@@ -758,7 +909,8 @@ export class SceneManager {
         const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
         if (allHits.length > 0) {
           dom.style.cursor = 'pointer';
-          this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+          this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
+          this.callbacks.onHoverMapObject?.(null, 0, 0);
           const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
           if (info) {
             const p = this.projectObjectTop(allHits[0].object);
@@ -769,16 +921,61 @@ export class SceneManager {
           return;
         }
         this.callbacks.onHoverUnit?.(null, 0, 0);
+
+        const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
+        if (objHits.length > 0 && this.lastSnapshot) {
+          const ud = objHits[0].object.userData as { isMapObject?: boolean; isObelisk?: boolean; objectId?: string };
+          if (ud.isMapObject && ud.objectId) {
+            const placement = this.lastSnapshot.map.mapObjects.find((o) => o.id === ud.objectId);
+            const def = placement ? MAP_OBJECT_MAP[placement.kind] : undefined;
+            if (def) {
+              const st = this.mapObjectStatesLive.find((s) => s.id === ud.objectId);
+              const owner = st?.ownerPlayerId
+                ? this.lastSnapshot.players.find((pl) => pl.id === st.ownerPlayerId)
+                : undefined;
+              dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
+              this.callbacks.onHoverMapObject?.(
+                {
+                  objectId: ud.objectId,
+                  name: `${def.icon} ${def.name}`,
+                  ownerName: owner ? owner.name : 'Нейтральный',
+                  ownerColor: owner ? owner.color : '#94a3b8',
+                  description: def.description,
+                },
+                e.clientX,
+                e.clientY,
+              );
+              return;
+            }
+          } else if (ud.isObelisk) {
+            dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
+            this.callbacks.onHoverMapObject?.(
+              {
+                objectId: 'obelisk',
+                name: '✦ Обелиск Власти',
+                ownerName: 'Центр арены',
+                ownerColor: '#38bdf8',
+                description: '+15% урон, +15% скорость, +20% осадный урон, +2g каждые 10с (до 4g/раунд) и молния -2 HP врагу.',
+              },
+              e.clientX,
+              e.clientY,
+            );
+            return;
+          }
+        }
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
+
         const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
         if (slotHits.length > 0) {
           const idx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
-          this.mapMesh.setHoveredSlot(idx, this.hasSelectedHero);
-          dom.style.cursor = this.hasSelectedHero ? 'pointer' : 'default';
+          this.mapMesh.setHoveredSlot(idx, this.selectedHeroUids.size === 1);
+          dom.style.cursor = this.selectedHeroUids.size === 1 ? 'pointer' : 'default';
           return;
         }
-        this.mapMesh.setHoveredSlot(null, this.hasSelectedHero);
+        this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
         dom.style.cursor = 'default';
       } else if (this.currentPhase === 'BATTLE') {
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
         const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
         if (bHits.length > 0) {
           dom.style.cursor = 'pointer';
@@ -796,6 +993,7 @@ export class SceneManager {
       } else {
         dom.style.cursor = 'default';
         this.callbacks.onHoverUnit?.(null, 0, 0);
+        this.callbacks.onHoverMapObject?.(null, 0, 0);
       }
     });
 
@@ -803,10 +1001,85 @@ export class SceneManager {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.desiredDist = Math.max(20, Math.min(92, this.desiredDist + e.deltaY * 0.04));
+        this.desiredDist = Math.max(22, Math.min(118, this.desiredDist + e.deltaY * 0.048));
       },
       { passive: false },
     );
+  }
+
+  private handleLeftClickEmptyPlanning(): void {
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
+    if (allHits.length > 0) {
+      const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+      if (info && info.isEnemy) {
+        this.callbacks.onInspectUnit(info);
+        return;
+      }
+    }
+    const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+    if (slotHits.length > 0) {
+      this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
+    } else {
+      this.callbacks.onSelectHero(null);
+      this.callbacks.onInspectUnit(null);
+    }
+  }
+
+  private resolveWaypointTargetAtCursor(): WaypointTarget | null {
+    if (!this.lastSnapshot) return null;
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+
+    const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
+    if (objHits.length > 0) {
+      const ud = objHits[0].object.userData as { isMapObject?: boolean; isObelisk?: boolean; objectId?: string };
+      if (ud.isObelisk) return { kind: 'obelisk' };
+      if (ud.isMapObject && ud.objectId) return { kind: 'map_object', objectId: ud.objectId };
+    }
+
+    const pt = this.raycastGround();
+    if (!pt) return null;
+
+    let best: { target: WaypointTarget; d: number } | null = null;
+    const consider = (target: WaypointTarget, d: number) => {
+      if (!best || d < best.d) best = { target, d };
+    };
+
+    const obDist = Math.hypot(pt.x, pt.z);
+    if (obDist <= 10.5) consider({ kind: 'obelisk' }, obDist);
+
+    for (const o of this.lastSnapshot.map.mapObjects) {
+      const d = Math.hypot(pt.x - o.x, pt.z - o.z);
+      if (d <= o.captureRadius + 4.5) consider({ kind: 'map_object', objectId: o.id }, d);
+    }
+
+    const selfIdx = this.lastSnapshot.self.playerIndex;
+    for (const c of this.lastSnapshot.map.corners) {
+      const pl = this.lastSnapshot.players.find((p) => p.playerIndex === c.playerIndex);
+      if (pl && !pl.alive) continue;
+      const d = Math.hypot(pt.x - c.castlePos.x, pt.z - c.castlePos.z);
+      if (d <= 12.0) {
+        if (c.playerIndex === selfIdx) consider({ kind: 'guard' }, d);
+        else consider({ kind: 'castle', playerIndex: c.playerIndex }, d);
+      }
+    }
+
+    if (best) return (best as { target: WaypointTarget }).target;
+
+    consider({ kind: 'obelisk' }, obDist * 0.9);
+    for (const o of this.lastSnapshot.map.mapObjects) {
+      consider({ kind: 'map_object', objectId: o.id }, Math.hypot(pt.x - o.x, pt.z - o.z));
+    }
+    for (const c of this.lastSnapshot.map.corners) {
+      const pl = this.lastSnapshot.players.find((p) => p.playerIndex === c.playerIndex);
+      if (pl && !pl.alive) continue;
+      const d = Math.hypot(pt.x - c.castlePos.x, pt.z - c.castlePos.z);
+      consider(
+        c.playerIndex === selfIdx ? { kind: 'guard' } : { kind: 'castle', playerIndex: c.playerIndex },
+        d,
+      );
+    }
+    return best ? (best as { target: WaypointTarget }).target : { kind: 'obelisk' };
   }
 
   private updateMouseNdc(clientX: number, clientY: number): void {
@@ -815,8 +1088,8 @@ export class SceneManager {
   }
 
   private clampTarget(): void {
-    this.desiredTarget.x = Math.max(-36, Math.min(36, this.desiredTarget.x));
-    this.desiredTarget.z = Math.max(-36, Math.min(36, this.desiredTarget.z));
+    this.desiredTarget.x = Math.max(-48, Math.min(48, this.desiredTarget.x));
+    this.desiredTarget.z = Math.max(-48, Math.min(48, this.desiredTarget.z));
   }
 
   private projectObjectTop(obj: THREE.Object3D): { x: number; y: number } {
@@ -859,16 +1132,15 @@ export class SceneManager {
     if (this.currentPhase === 'LOBBY') {
       this.desiredYaw += 0.08 * dt;
       this.desiredTarget.set(0, 0, 0);
-      this.desiredDist = 60;
+      this.desiredDist = 80;
     } else {
-      const pan = 32 * dt;
+      const pan = 38 * dt;
       const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
       const right = new THREE.Vector3(Math.cos(this.desiredYaw), 0, -Math.sin(this.desiredYaw));
-      const allowWasdPan = !(this.currentPhase === 'PLANNING' && this.hasSelectedHero);
-      if ((allowWasdPan && this.codes.has('KeyW')) || this.codes.has('ArrowUp')) this.desiredTarget.addScaledVector(forward, pan);
-      if ((allowWasdPan && this.codes.has('KeyS')) || this.codes.has('ArrowDown')) this.desiredTarget.addScaledVector(forward, -pan);
-      if ((allowWasdPan && this.codes.has('KeyA')) || this.codes.has('ArrowLeft')) this.desiredTarget.addScaledVector(right, -pan);
-      if ((allowWasdPan && this.codes.has('KeyD')) || this.codes.has('ArrowRight')) this.desiredTarget.addScaledVector(right, pan);
+      if (this.codes.has('KeyW') || this.codes.has('ArrowUp')) this.desiredTarget.addScaledVector(forward, pan);
+      if (this.codes.has('KeyS') || this.codes.has('ArrowDown')) this.desiredTarget.addScaledVector(forward, -pan);
+      if (this.codes.has('KeyA') || this.codes.has('ArrowLeft')) this.desiredTarget.addScaledVector(right, -pan);
+      if (this.codes.has('KeyD') || this.codes.has('ArrowRight')) this.desiredTarget.addScaledVector(right, pan);
       if (this.codes.has('KeyQ')) this.desiredYaw += 1.5 * dt;
       if (this.codes.has('KeyE')) this.desiredYaw -= 1.5 * dt;
       this.clampTarget();
@@ -882,29 +1154,45 @@ export class SceneManager {
 
     this.updateCameraTransform();
 
+    // Keep Obelisk point light color synced with owner / contested state
+    if (this.obeliskState.contested) {
+      this.obeliskLight.color.setHex(0xf59e0b);
+    } else if (this.obeliskState.ownerPlayerIndex !== null) {
+      this.obeliskLight.color.set(PLAYER_COLORS[this.obeliskState.ownerPlayerIndex] ?? '#38bdf8');
+    } else if (this.obeliskState.capturingPlayerIndex !== null) {
+      this.obeliskLight.color.set(PLAYER_COLORS[this.obeliskState.capturingPlayerIndex] ?? '#38bdf8');
+    } else {
+      this.obeliskLight.color.setHex(0x38bdf8);
+    }
+
     this.mapMesh.updateObeliskVisual(
       this.obeliskState.ownerPlayerIndex,
       this.obeliskState.capturingPlayerIndex,
       this.obeliskState.progress,
       this.obeliskState.contested,
       this.timeSec,
+      this.mapObjectStatesLive,
+      this.playerIndexById,
     );
     this.units.interpolate(dt, this.timeSec, this.camera.quaternion);
     this.castles.update(dt, this.timeSec, this.camera.quaternion);
     this.effects.update(dt);
     this.floatingText.update(dt, this.camera);
 
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
   };
 
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.composer.dispose();
     this.renderer.dispose();
   }
 }
 
-function findSelectedSlot(snapshot: ClientSnapshot, uid: string | null): number | null {
-  if (!uid) return null;
-  const h = snapshot.self.heroes.find((s) => s.uid === uid);
-  return h?.slotIndex ?? null;
+function findSelectedSlots(snapshot: ClientSnapshot, uids: Set<string>): Set<number> {
+  const out = new Set<number>();
+  for (const h of snapshot.self.heroes) {
+    if (uids.has(h.uid) && h.slotIndex !== null) out.add(h.slotIndex);
+  }
+  return out;
 }
