@@ -568,4 +568,123 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
 
     expect(tower.hp).toBeLessThan(towerHpBefore);
   });
+
+  it('Battle Horn on neutral map object B diverts squad to capture B to 100%, then resumes WP1 (object A) and WP2 (Obelisk)', () => {
+    const map = generateArenaMap(3, 707);
+    const objA = map.mapObjects[0];
+    const objB = map.mapObjects[1];
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_griffin', {
+        slotIndex: 0,
+        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+      }),
+      makeHero('g2', 'light_paladin', {
+        slotIndex: 1,
+        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(707);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const griffin = battle.units.find((u) => u.heroUid === 'g1')!;
+    const paladin = battle.units.find((u) => u.heroUid === 'g2')!;
+    paladin.cachedPath = [{ x: 1, z: 1 }];
+    paladin.cachedPathGoalKey = 'stale';
+
+    const res = castBattleHorn(battle, 'p1', objB.x, objB.z, objB.id, 'map_object');
+    expect(res.ok).toBe(true);
+    expect(griffin.waypoints).toEqual([
+      { kind: 'map_object', objectId: objB.id },
+      { kind: 'map_object', objectId: objA.id },
+      { kind: 'obelisk' },
+    ]);
+    expect(paladin.waypoints[0]).toEqual({ kind: 'map_object', objectId: objB.id });
+    expect(paladin.cachedPath).toBeUndefined();
+    expect(paladin.cachedPathGoalKey).toBeUndefined();
+
+    const captureOrder: string[] = [];
+    const seen = new Set<string>();
+    const stateA = battle.mapObjects.find((o) => o.id === objA.id)!;
+    const stateB = battle.mapObjects.find((o) => o.id === objB.id)!;
+
+    for (let i = 0; i < 1400 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (stateB.ownerPlayerId === 'p1' && !seen.has('B')) {
+        seen.add('B');
+        captureOrder.push('B');
+      }
+      if (stateA.ownerPlayerId === 'p1' && !seen.has('A')) {
+        seen.add('A');
+        captureOrder.push('A');
+      }
+      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
+        seen.add('obelisk');
+        captureOrder.push('obelisk');
+      }
+      if (seen.size === 3) {
+        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+        break;
+      }
+    }
+
+    expect(captureOrder).toEqual(['B', 'A', 'obelisk']);
+    expect(stateB.ownerPlayerId).toBe('p1');
+    expect(stateA.ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(griffin.waypointIndex).toBe(3);
+  });
+
+  it('Battle Horn on Obelisk diverts squad from WP1 (object A) to capture Obelisk to 100%, then resumes object A', () => {
+    const map = generateArenaMap(3, 808);
+    const objA = map.mapObjects[0];
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_griffin', {
+        slotIndex: 0,
+        waypoints: [{ kind: 'map_object', objectId: objA.id }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(808);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const griffin = battle.units.find((u) => u.heroUid === 'g1')!;
+
+    // Proximity click near Obelisk without explicit target hint
+    const res = castBattleHorn(battle, 'p1', map.obeliskPos.x + 1.5, map.obeliskPos.z - 1.0);
+    expect(res.ok).toBe(true);
+    const hornEv = battle.vfxQueue.find((ev) => ev.type === 'horn');
+    expect(hornEv?.text).toBe('🚩 СБОР: Обелиск!');
+    expect(hornEv?.x).toBe(map.obeliskPos.x);
+    expect(hornEv?.z).toBe(map.obeliskPos.z);
+    expect(griffin.waypoints).toEqual([
+      { kind: 'obelisk' },
+      { kind: 'map_object', objectId: objA.id },
+    ]);
+
+    const captureOrder: string[] = [];
+    const seen = new Set<string>();
+    const stateA = battle.mapObjects.find((o) => o.id === objA.id)!;
+
+    for (let i = 0; i < 1200 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
+        seen.add('obelisk');
+        captureOrder.push('obelisk');
+      }
+      if (stateA.ownerPlayerId === 'p1' && !seen.has('A')) {
+        seen.add('A');
+        captureOrder.push('A');
+      }
+      if (seen.size === 2) {
+        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+        break;
+      }
+    }
+
+    expect(captureOrder).toEqual(['obelisk', 'A']);
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(stateA.ownerPlayerId).toBe('p1');
+    expect(griffin.waypointIndex).toBe(2);
+  });
 });
