@@ -35,7 +35,7 @@ export const MAP_OBJECTS: MapObjectDef[] = [
     icon: '🔮',
     color: '#a855f7',
     spriteId: 'obj_mage_tower',
-    description: '+40% к силе Глобальной магии [2] и +20% к лечению Магов.',
+    description: '+30% к силе Глобальной магии [2] и +20% к лечению Магов.',
   },
   {
     id: 'obelisk_shard',
