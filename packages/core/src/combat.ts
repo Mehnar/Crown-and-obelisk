@@ -1402,7 +1402,15 @@ export function stepBattle(
       }
     } else if (u.rallyTarget && u.rallyTimer > 0) {
       const distRally = dist(u.x, u.z, u.rallyTarget.x, u.rallyTarget.z);
-      if (distRally <= 4.0) {
+      const reachedObeliskRally =
+        dist(u.rallyTarget.x, u.rallyTarget.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius &&
+        dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 0.5;
+      const reachedObjRally = battle.mapObjects.some(
+        (o) =>
+          dist(u.rallyTarget!.x, u.rallyTarget!.z, o.x, o.z) <= o.captureRadius &&
+          dist(u.x, u.z, o.x, o.z) <= o.captureRadius - 0.5,
+      );
+      if (distRally <= 4.0 || reachedObeliskRally || reachedObjRally) {
         clearUnitRally();
       }
     }
@@ -1413,7 +1421,7 @@ export function stepBattle(
         activeTarget &&
         (dist(u.x, u.z, activeTarget.x, activeTarget.z) <= u.range + activeTarget.extraRadius ||
           (activeTarget.kind === 'unit' &&
-            dist(u.x, u.z, activeTarget.x, activeTarget.z) <= Math.max(u.range + activeTarget.extraRadius, 6.5)));
+            dist(u.x, u.z, activeTarget.x, activeTarget.z) <= Math.max(u.range + activeTarget.extraRadius, BALANCE.meleeEngageRange)));
       if (engageAlongPath && activeTarget) {
         u.targetId = activeTarget.id;
         if (dist(u.x, u.z, activeTarget.x, activeTarget.z) <= u.range + activeTarget.extraRadius) {
@@ -1425,6 +1433,7 @@ export function stepBattle(
           desiredZ = activeTarget.z;
         }
       } else {
+        u.targetId = null;
         desiredX = u.rallyTarget.x;
         desiredZ = u.rallyTarget.z;
       }
@@ -1630,8 +1639,9 @@ export function stepBattle(
         u.x += u.vx * dt;
         u.z += u.vz * dt;
 
-        // Lone ranged safety perimeter: never walk into live enemy tower range while unescorted!
+        // Lone ranged safety perimeter: never walk into live enemy tower range while unescorted on castle flank!
         if (
+          activeWaypoint?.kind === 'castle' &&
           isSquishyRanged(u) &&
           !unitSiegeRush &&
           !(u.rallyMode === 'siege' && u.rallyTimer > 0) &&
@@ -2891,7 +2901,7 @@ function spawnSummon(
     critMult: 1,
     lifespanTimer: 16.0,
   };
-  if (map) resolveObstaclesAndBounds(unit, map, battle.towers, battle.castles);
+  if (map) resolveObstaclesAndBounds(unit, map, battle.towers, battle.castles, getNavGrid(map));
   battle.units.push(unit);
 }
 
