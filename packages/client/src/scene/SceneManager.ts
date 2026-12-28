@@ -294,7 +294,22 @@ export class SceneManager {
           targetId: nearObj.id,
           targetKind: 'map_object',
           label: `🚩 СБОР: ${def?.shortName ?? 'Объект'}`,
-          sub: '+25% скор., захват объекта',
+          sub: '+25% скор., захват до 100% → возврат к маршруту',
+        };
+      }
+
+      // 6) Central Obelisk capture snap
+      const ob = this.lastSnapshot.map.obeliskPos;
+      const obR = this.lastSnapshot.map.obeliskCaptureRadius;
+      if (Math.hypot(pt.x - ob.x, pt.z - ob.z) <= obR) {
+        return {
+          mode: 'rally',
+          color: 0x38bdf8,
+          radius: obR,
+          x: ob.x,
+          z: ob.z,
+          label: '🚩 СБОР: Обелиск',
+          sub: '+25% скор., захват до 100% → возврат к маршруту',
         };
       }
     }
