@@ -1,13 +1,12 @@
 import './ui/styles.css';
+import './scene/theme.css';
 import { BALANCE, SPELL_BY_FACTION } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState } from './clientTypes.js';
 import { NetClient } from './net.js';
-import { preloadEnvModels } from './scene/EnvModelLoader.js';
-import { preloadManifestModels } from './scene/ModelLoader.js';
-import { generateHeroPortraits, refreshHeroPortraits } from './scene/PortraitRenderer.js';
 import { SceneManager } from './scene/SceneManager.js';
+import { createHeroPortraits, initVisualAssets } from './scene/visualBootstrap.js';
 import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
 import { HeroHoverTag } from './ui/HeroHoverTag.js';
@@ -21,7 +20,7 @@ const uiRoot = document.getElementById('ui-root')!;
 
 const sound = new SoundEngine();
 const net = new NetClient();
-const heroPortraits = generateHeroPortraits();
+const heroPortraits = createHeroPortraits();
 const popover = new HoverPopover();
 const heroHoverTag = new HeroHoverTag(heroPortraits);
 
@@ -783,16 +782,12 @@ net.onMessage((msg) => {
 
 net.connect();
 
-preloadManifestModels().then((loadedIds) => {
-  if (loadedIds.length === 0) return;
-  refreshHeroPortraits(heroPortraits, loadedIds);
-  scene.refreshCustomModels(selectedHeroUids);
-  planningHud.invalidate();
-  syncHud();
+initVisualAssets({
+  heroPortraits,
+  scene,
+  getSelectedHeroUids: () => selectedHeroUids,
+  onPortraitsUpdated: () => {
+    planningHud.invalidate();
+    syncHud();
+  },
 });
-
-preloadEnvModels().then((loadedIds) => {
-  if (loadedIds.length === 0) return;
-  scene.refreshEnvironmentModels();
-});
-

@@ -1,0 +1,14 @@
+:root {
+  --bg-panel: rgba(9, 12, 20, 0.92);
+  --bg-panel-solid: #0a0e18;
+  --bg-card: rgba(16, 22, 34, 0.96);
+  --border-gold: rgba(212, 167, 68, 0.56);
+  --border-subtle: rgba(100, 116, 139, 0.34);
+  --gold: #eab949;
+  --gold-dim: #b58420;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+  --dark: #f05252;
+  --undead: #4ade80;
+  --shadow: 0 12px 34px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 220, 130, 0.12);
+}
