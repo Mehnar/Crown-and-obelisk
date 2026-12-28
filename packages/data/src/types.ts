@@ -40,6 +40,17 @@ export interface HeroBaseStats {
   deathExplodeRadius?: number;
   reviveAllyOnce?: boolean;
   cleaveRatio?: number;
+  cleaveRadius?: number;
+  cleaveBurnDps?: number;
+  cleaveBurnDuration?: number;
+  armorShred?: number;
+  armorShredDuration?: number;
+  factionDamageAuraMinUnique?: number;
+  factionDamageAuraFaction?: FactionId;
+  factionDamageAuraMult?: number;
+  skeletonSummonBonus?: number;
+  skeletonStatHpMult?: number;
+  skeletonStatDmgMult?: number;
   doubleStrikeChance?: number;
 }
 
@@ -55,6 +66,7 @@ export interface BranchModifiers {
   lifestealBonus?: number;
   reflectBonus?: number;
   siegeBonusAdd?: number;
+  siegeBonusSet?: number;
   heroBonusAdd?: number;
   prioritizeBackline?: boolean;
   healMult?: number;
@@ -82,14 +94,29 @@ export interface BranchModifiers {
   deathExplodeRatio?: number;
   deathExplodeRadius?: number;
   auraArmorAdd?: number;
+  auraArmorSet?: number;
   auraDamageMultAdd?: number;
   auraAtkSpeedAdd?: number;
   auraLifestealAdd?: number;
   auraEnemyBurnAdd?: number;
   auraEnemySlowAdd?: number;
   auraHealPerSecAdd?: number;
+  auraHealPerSecSet?: number;
+  auraRadiusSet?: number;
+  auraFactionOnly?: FactionId;
+  auraHeroesOnly?: boolean;
+  auraNonStackingKey?: string;
   reviveAllyOnce?: boolean;
   cleaveRatio?: number;
+  cleaveRadiusSet?: number;
+  cleaveBurnDps?: number;
+  cleaveBurnDuration?: number;
+  armorShredSet?: number;
+  armorShredDurationSet?: number;
+  factionDamageAuraMultSet?: number;
+  skeletonSummonBonusSet?: number;
+  skeletonStatHpMultAdd?: number;
+  skeletonStatDmgMultAdd?: number;
   doubleStrikeChance?: number;
   critChanceAdd?: number;
   critMultAdd?: number;
@@ -116,6 +143,9 @@ export interface HeroAuraDef {
   enemyBurnDps?: number;
   enemySlow?: number;
   enemyAntiHeal?: number;
+  factionOnly?: FactionId;
+  heroesOnly?: boolean;
+  nonStackingKey?: string;
 }
 
 export interface HeroDef {

@@ -1,4 +1,5 @@
 import { BALANCE, PLAYER_COLORS } from '@crown/data';
+import type { FactionId } from '@crown/data';
 import {
   equipItemOnHero,
   generateDoctrineDraft,
@@ -55,7 +56,10 @@ export interface PlayerJoinConfig {
   id: string;
   name: string;
   isBot: boolean;
+  faction?: FactionId;
 }
+
+const DEFAULT_FACTIONS: FactionId[] = ['light', 'dark', 'undead', 'light'];
 
 export class MatchEngine {
   public state: MatchState;
@@ -71,6 +75,7 @@ export class MatchEngine {
       name: p.name,
       playerIndex: idx,
       color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+      cosmeticFaction: p.faction ?? DEFAULT_FACTIONS[idx % DEFAULT_FACTIONS.length],
       isBot: p.isBot,
       connected: true,
       alive: true,
@@ -375,6 +380,7 @@ export class MatchEngine {
         name: p.name,
         playerIndex: p.playerIndex,
         color: p.color,
+        cosmeticFaction: p.cosmeticFaction,
         isBot: p.isBot,
         connected: p.connected,
         alive: p.alive,

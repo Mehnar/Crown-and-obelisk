@@ -1,13 +1,22 @@
 import * as THREE from 'three';
 import { PLAYER_COLORS } from '@crown/data';
+import type { FactionId } from '@crown/data';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
 import { hasLoadedModel, instantiateModel } from './ModelLoader.js';
 import { applyDarkFantasyStyle } from './ProceduralTextures.js';
 
+const CASTLE_MODEL_BY_FACTION: Record<FactionId, string> = {
+  light: 'castle_light',
+  dark: 'castle_dark',
+  undead: 'castle_undead',
+};
+const DEFAULT_FACTION_BY_INDEX: FactionId[] = ['light', 'dark', 'undead', 'light'];
+
 interface CastleVisual {
   group: THREE.Group;
   keepGroup: THREE.Group;
+  castleFaction: FactionId;
   spireMesh: THREE.Mesh;
   spireRoof: THREE.Mesh;
   guildSpire: THREE.Group;
@@ -32,13 +41,14 @@ interface CastleVisual {
 export class CastleManager {
   public readonly group = new THREE.Group();
   private castles = new Map<number, CastleVisual>();
+  private builtFactions = new Map<number, FactionId>();
   public onLowHpSmoke?: (x: number, z: number) => void;
   private smokeAccum = 0;
 
   public rebuildIfModelsLoaded(map: ArenaMap): void {
     clearAndDisposeGroup(this.group);
     this.castles.clear();
-    this.ensureBuilt(map);
+    this.ensureBuilt(map, this.builtFactions);
   }
 
   public triggerCastleShake(playerIndex: number): void {
@@ -47,7 +57,14 @@ export class CastleManager {
   }
 
   public syncFromSnapshot(snapshot: ClientSnapshot): void {
-    this.ensureBuilt(snapshot.map);
+    const desiredFactions = new Map<number, FactionId>();
+    for (const p of snapshot.players) {
+      desiredFactions.set(
+        p.playerIndex,
+        p.cosmeticFaction ?? DEFAULT_FACTION_BY_INDEX[p.playerIndex % DEFAULT_FACTION_BY_INDEX.length],
+      );
+    }
+    this.ensureBuilt(snapshot.map, desiredFactions);
     for (const p of snapshot.players) {
       const vis = this.castles.get(p.playerIndex);
       if (!vis) continue;
@@ -117,12 +134,29 @@ export class CastleManager {
     }
   }
 
-  private ensureBuilt(map: ArenaMap): void {
-    if (this.castles.size === map.playerCount) return;
-    this.group.clear();
+  private ensureBuilt(map: ArenaMap, desiredFactions?: Map<number, FactionId>): void {
+    let factionChanged = false;
+    if (desiredFactions) {
+      for (const corner of map.corners) {
+        const nextF =
+          desiredFactions.get(corner.playerIndex) ??
+          DEFAULT_FACTION_BY_INDEX[corner.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
+        if (this.builtFactions.get(corner.playerIndex) !== nextF) {
+          factionChanged = true;
+          break;
+        }
+      }
+    }
+    if (this.castles.size === map.playerCount && !factionChanged) return;
+    clearAndDisposeGroup(this.group);
     this.castles.clear();
+    this.builtFactions.clear();
 
     for (const corner of map.corners) {
+      const faction: FactionId =
+        desiredFactions?.get(corner.playerIndex) ??
+        DEFAULT_FACTION_BY_INDEX[corner.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
+      this.builtFactions.set(corner.playerIndex, faction);
       const color = new THREE.Color(PLAYER_COLORS[corner.playerIndex] ?? '#3b82f6');
       const root = new THREE.Group();
 
@@ -136,11 +170,11 @@ export class CastleManager {
       const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.28, metalness: 0.65, flatShading: true });
 
       // Atmospheric faction-colored castle beacon light bathing ramparts & hexes
-      const beaconColor = corner.playerIndex === 0 ? 0x60a5fa : corner.playerIndex === 1 ? 0xff5722 : 0x10b981;
-      const castleLight = new THREE.PointLight(beaconColor, corner.playerIndex === 0 ? 6.8 : 9.0, 34, 1.35);
+      const beaconColor = faction === 'light' ? 0x60a5fa : faction === 'dark' ? 0xff5722 : 0x10b981;
+      const castleLight = new THREE.PointLight(beaconColor, faction === 'light' ? 6.8 : 9.0, 34, 1.35);
       castleLight.position.set(0, 6.8, 0);
       keepGroup.add(castleLight);
-      if (corner.playerIndex === 0) {
+      if (faction === 'light') {
         const warmAccent = new THREE.PointLight(0xfbbf24, 3.8, 22, 1.5);
         warmAccent.position.set(Math.sin(facing) * 3.8, 3.8, Math.cos(facing) * 3.8);
         keepGroup.add(warmAccent);
@@ -155,8 +189,7 @@ export class CastleManager {
       bastion.receiveShadow = true;
       keepGroup.add(bastion);
 
-      const castleModelId =
-        corner.playerIndex === 0 ? 'castle_light' : corner.playerIndex === 1 ? 'castle_dark' : 'castle_undead';
+      const castleModelId = CASTLE_MODEL_BY_FACTION[faction];
       const customKeep = hasLoadedModel(castleModelId)
         ? instantiateModel(castleModelId, { targetHeight: 9.2, playerColorHex: PLAYER_COLORS[corner.playerIndex] })
         : null;
@@ -194,7 +227,7 @@ export class CastleManager {
         keepGroup.add(customKeep.wrapper);
 
         // Glowing Gothic arched windows & faction spire beacons matching reference screenshot
-        const glowHex = corner.playerIndex === 0 ? 0x60a5fa : corner.playerIndex === 1 ? 0xff6b2b : 0x34d399;
+        const glowHex = faction === 'light' ? 0x60a5fa : faction === 'dark' ? 0xff6b2b : 0x34d399;
         const winGlowMat = new THREE.MeshBasicMaterial({ color: glowHex });
         for (const [wx, wy, wz] of [
           [-1.6, 5.2, 1.8],
@@ -221,9 +254,9 @@ export class CastleManager {
         keepGroup.add(gateGlow);
 
         // Extra blazing rampart fire braziers on Dark (6) & Undead (4) castles
-        const brazierCount = corner.playerIndex === 1 ? 6 : corner.playerIndex === 2 ? 4 : 2;
+        const brazierCount = faction === 'dark' ? 6 : faction === 'undead' ? 4 : 2;
         const bFlameMat = new THREE.MeshBasicMaterial({
-          color: corner.playerIndex === 1 ? 0xff7b29 : corner.playerIndex === 2 ? 0x34d399 : 0xfde047,
+          color: faction === 'dark' ? 0xff7b29 : faction === 'undead' ? 0x34d399 : 0xfde047,
         });
         for (let b = 0; b < brazierCount; b++) {
           const ba = facing + ((b / brazierCount) - 0.42) * Math.PI * 1.15;
@@ -310,8 +343,8 @@ export class CastleManager {
 
       // Banner poles & glowing torch braziers flanking gate
       const flameMat = new THREE.MeshStandardMaterial({
-        color: corner.playerIndex === 2 ? 0x6ee7b7 : corner.playerIndex === 0 ? 0x93c5fd : 0xfde047,
-        emissive: corner.playerIndex === 2 ? 0x10b981 : corner.playerIndex === 0 ? 0x3b82f6 : 0xf97316,
+        color: faction === 'undead' ? 0x6ee7b7 : faction === 'light' ? 0x93c5fd : 0xfde047,
+        emissive: faction === 'undead' ? 0x10b981 : faction === 'light' ? 0x3b82f6 : 0xf97316,
         emissiveIntensity: 2.8,
         roughness: 0.2,
         flatShading: true,
@@ -459,6 +492,7 @@ export class CastleManager {
       this.castles.set(corner.playerIndex, {
         group: root,
         keepGroup,
+        castleFaction: faction,
         spireMesh,
         spireRoof,
         guildSpire,

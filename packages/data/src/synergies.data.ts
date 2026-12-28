@@ -15,10 +15,10 @@ export const SYNERGIES: SynergyDef[] = [
   {
     id: 'dark',
     kind: 'faction',
-    name: 'Легион Тьмы',
+    name: 'Легион Падших',
     color: '#ef5350',
     tiers: [
-      { count: 3, description: '+24% урона героям Тьмы', effects: { allDamageMult: 0.24, factionOnly: true } },
+      { count: 3, description: '+24% урона героям Легиона Падших', effects: { allDamageMult: 0.24, factionOnly: true } },
       { count: 5, description: '+45% урона и +22% скорости атаки всей армии', effects: { allDamageMult: 0.45, allAtkSpeedMult: 0.22 } },
     ],
   },

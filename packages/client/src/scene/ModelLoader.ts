@@ -668,7 +668,7 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
       ({ minFootY } = measureBones());
     }
     if (Number.isFinite(minFootY)) {
-      rotGroup.position.y += 0.08 - minFootY;
+      rotGroup.position.y += 0.08 + (tpl.entry.yOffset ?? 0) - minFootY;
     }
   }
 

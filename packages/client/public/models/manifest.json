@@ -28,6 +28,15 @@
       "emissiveIntensity": 0.34,
       "animStyle": "heavy"
     },
+    "dark_devil": {
+      "file": "dark_devil.fbx",
+      "scale": 1.04,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#ef4444",
+      "wings": "demon",
+      "animStyle": "heavy"
+    },
     "dark_dragon": {
       "file": "dark_dragon.glb",
       "scale": 0.62,
@@ -36,6 +45,14 @@
       "tint": "#ef4444",
       "emissiveTint": "#ea580c",
       "emissiveIntensity": 0.34
+    },
+    "dark_efreet": {
+      "file": "dark_efreet.fbx",
+      "scale": 1.02,
+      "rotationY": 0,
+      "yOffset": 0.35,
+      "tint": "#ff7b54",
+      "animStyle": "claw"
     },
     "dark_imp_master": {
       "file": "dark_imp_master.fbx",
@@ -76,6 +93,15 @@
       "emissiveTint": "#86198f",
       "emissiveIntensity": 0.28,
       "animStyle": "cast"
+    },
+    "light_angel": {
+      "file": "light_angel.fbx",
+      "scale": 0.98,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#fffbeb",
+      "wings": "angel",
+      "animStyle": "shield"
     },
     "light_archangel": {
       "file": "light_archangel.fbx",
@@ -136,6 +162,14 @@
       "emissiveIntensity": 0.24,
       "animStyle": "shield"
     },
+    "light_titan": {
+      "file": "light_titan.fbx",
+      "scale": 1.08,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#f8fafc",
+      "animStyle": "cast"
+    },
     "obs_pillar": {
       "file": "obs_pillar.glb",
       "scale": 1,
@@ -190,6 +224,14 @@
       "emissiveIntensity": 0.25,
       "animStyle": "ranged"
     },
+    "undead_death_knight": {
+      "file": "undead_death_knight.fbx",
+      "scale": 1.04,
+      "rotationY": 0,
+      "yOffset": 0,
+      "tint": "#9cb8b2",
+      "animStyle": "heavy"
+    },
     "undead_dragon": {
       "file": "undead_dragon.glb",
       "scale": 0.65,
@@ -238,6 +280,14 @@
       "emissiveTint": "#4c1d95",
       "emissiveIntensity": 0.26,
       "animStyle": "claw"
+    },
+    "undead_wraith": {
+      "file": "undead_wraith.fbx",
+      "scale": 1.06,
+      "rotationY": 0,
+      "yOffset": 0.25,
+      "tint": "#99f6e4",
+      "animStyle": "heavy"
     }
   },
   "anims": {

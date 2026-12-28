@@ -1,5 +1,5 @@
 import { ARTIFACT_MAP, BALANCE, HERO_MAP, SPELL_BY_FACTION } from '@crown/data';
-import type { BranchModifiers, HeroDef } from '@crown/data';
+import type { BranchModifiers, FactionId, HeroDef } from '@crown/data';
 import { getNeighborIndices } from './map.js';
 import type { SeededRng } from './rng.js';
 import { computePlayerSynergies, getHeroEffectiveFactions } from './synergies.js';
@@ -195,6 +195,7 @@ function applyBranchMods(
     lifestealAdd: number;
     reflectAdd: number;
     siegeAdd: number;
+    siegeSet?: number;
     heroBonusAdd: number;
     prioritizeBackline: boolean;
     healMult: number;
@@ -222,14 +223,29 @@ function applyBranchMods(
     deathExplodeRatio: number;
     deathExplodeRadius: number;
     auraArmorAdd: number;
+    auraArmorSet?: number;
     auraDamageMultAdd: number;
     auraAtkSpeedAdd: number;
     auraLifestealAdd: number;
     auraEnemyBurnAdd: number;
     auraEnemySlowAdd: number;
     auraHealPerSecAdd: number;
+    auraHealPerSecSet?: number;
+    auraRadiusSet?: number;
+    auraFactionOnly?: FactionId;
+    auraHeroesOnly: boolean;
+    auraNonStackingKey?: string;
     reviveAllyOnce: boolean;
     cleaveRatio: number;
+    cleaveRadiusSet?: number;
+    cleaveBurnDps: number;
+    cleaveBurnDuration: number;
+    armorShredSet?: number;
+    armorShredDurationSet?: number;
+    factionDamageAuraMultSet?: number;
+    skeletonSummonBonusSet?: number;
+    skeletonStatHpMultAdd: number;
+    skeletonStatDmgMultAdd: number;
     doubleStrikeChance: number;
     critChanceAdd: number;
     critMultAdd: number;
@@ -248,6 +264,7 @@ function applyBranchMods(
   if (m.lifestealBonus) acc.lifestealAdd += m.lifestealBonus;
   if (m.reflectBonus) acc.reflectAdd += m.reflectBonus;
   if (m.siegeBonusAdd) acc.siegeAdd += m.siegeBonusAdd;
+  if (m.siegeBonusSet !== undefined) acc.siegeSet = m.siegeBonusSet;
   if (m.heroBonusAdd) acc.heroBonusAdd += m.heroBonusAdd;
   if (m.prioritizeBackline) acc.prioritizeBackline = true;
   if (m.healMult) acc.healMult *= m.healMult;
@@ -275,14 +292,29 @@ function applyBranchMods(
   if (m.deathExplodeRatio) acc.deathExplodeRatio = Math.max(acc.deathExplodeRatio, m.deathExplodeRatio);
   if (m.deathExplodeRadius) acc.deathExplodeRadius = Math.max(acc.deathExplodeRadius, m.deathExplodeRadius);
   if (m.auraArmorAdd) acc.auraArmorAdd += m.auraArmorAdd;
+  if (m.auraArmorSet !== undefined) acc.auraArmorSet = m.auraArmorSet;
   if (m.auraDamageMultAdd) acc.auraDamageMultAdd += m.auraDamageMultAdd;
   if (m.auraAtkSpeedAdd) acc.auraAtkSpeedAdd += m.auraAtkSpeedAdd;
   if (m.auraLifestealAdd) acc.auraLifestealAdd += m.auraLifestealAdd;
   if (m.auraEnemyBurnAdd) acc.auraEnemyBurnAdd += m.auraEnemyBurnAdd;
   if (m.auraEnemySlowAdd) acc.auraEnemySlowAdd += m.auraEnemySlowAdd;
   if (m.auraHealPerSecAdd) acc.auraHealPerSecAdd += m.auraHealPerSecAdd;
+  if (m.auraHealPerSecSet !== undefined) acc.auraHealPerSecSet = m.auraHealPerSecSet;
+  if (m.auraRadiusSet !== undefined) acc.auraRadiusSet = m.auraRadiusSet;
+  if (m.auraFactionOnly !== undefined) acc.auraFactionOnly = m.auraFactionOnly;
+  if (m.auraHeroesOnly) acc.auraHeroesOnly = true;
+  if (m.auraNonStackingKey !== undefined) acc.auraNonStackingKey = m.auraNonStackingKey;
   if (m.reviveAllyOnce) acc.reviveAllyOnce = true;
   if (m.cleaveRatio) acc.cleaveRatio = Math.max(acc.cleaveRatio, m.cleaveRatio);
+  if (m.cleaveRadiusSet !== undefined) acc.cleaveRadiusSet = m.cleaveRadiusSet;
+  if (m.cleaveBurnDps !== undefined) acc.cleaveBurnDps = Math.max(acc.cleaveBurnDps, m.cleaveBurnDps);
+  if (m.cleaveBurnDuration !== undefined) acc.cleaveBurnDuration = Math.max(acc.cleaveBurnDuration, m.cleaveBurnDuration);
+  if (m.armorShredSet !== undefined) acc.armorShredSet = m.armorShredSet;
+  if (m.armorShredDurationSet !== undefined) acc.armorShredDurationSet = m.armorShredDurationSet;
+  if (m.factionDamageAuraMultSet !== undefined) acc.factionDamageAuraMultSet = m.factionDamageAuraMultSet;
+  if (m.skeletonSummonBonusSet !== undefined) acc.skeletonSummonBonusSet = m.skeletonSummonBonusSet;
+  if (m.skeletonStatHpMultAdd !== undefined) acc.skeletonStatHpMultAdd += m.skeletonStatHpMultAdd;
+  if (m.skeletonStatDmgMultAdd !== undefined) acc.skeletonStatDmgMultAdd += m.skeletonStatDmgMultAdd;
   if (m.doubleStrikeChance) acc.doubleStrikeChance = Math.max(acc.doubleStrikeChance, m.doubleStrikeChance);
   if (m.critChanceAdd) acc.critChanceAdd += m.critChanceAdd;
   if (m.critMultAdd) acc.critMultAdd += m.critMultAdd;
@@ -316,6 +348,7 @@ function spawnHeroUnit(
     lifestealAdd: 0,
     reflectAdd: 0,
     siegeAdd: 0,
+    siegeSet: undefined as number | undefined,
     heroBonusAdd: 0,
     prioritizeBackline: false,
     healMult: 1,
@@ -343,14 +376,29 @@ function spawnHeroUnit(
     deathExplodeRatio: 0,
     deathExplodeRadius: 0,
     auraArmorAdd: 0,
+    auraArmorSet: undefined as number | undefined,
     auraDamageMultAdd: 0,
     auraAtkSpeedAdd: 0,
     auraLifestealAdd: 0,
     auraEnemyBurnAdd: 0,
     auraEnemySlowAdd: 0,
     auraHealPerSecAdd: 0,
+    auraHealPerSecSet: undefined as number | undefined,
+    auraRadiusSet: undefined as number | undefined,
+    auraFactionOnly: undefined as FactionId | undefined,
+    auraHeroesOnly: false,
+    auraNonStackingKey: undefined as string | undefined,
     reviveAllyOnce: false,
     cleaveRatio: 0,
+    cleaveRadiusSet: undefined as number | undefined,
+    cleaveBurnDps: 0,
+    cleaveBurnDuration: 0,
+    armorShredSet: undefined as number | undefined,
+    armorShredDurationSet: undefined as number | undefined,
+    factionDamageAuraMultSet: undefined as number | undefined,
+    skeletonSummonBonusSet: undefined as number | undefined,
+    skeletonStatHpMultAdd: 0,
+    skeletonStatDmgMultAdd: 0,
     doubleStrikeChance: 0,
     critChanceAdd: 0,
     critMultAdd: 0,
@@ -411,11 +459,15 @@ function spawnHeroUnit(
   const aoeRadius = Math.max(baseAoe * acc.aoeMult, acc.aoeMin);
 
   const auraDef = def.aura;
+  const baseAuraRadius = acc.auraRadiusSet ?? auraDef?.radius ?? 0;
   const auraRadius = Math.max(
-    auraDef ? auraDef.radius + acc.auraRadiusAdd : 0,
+    baseAuraRadius > 0 ? baseAuraRadius + acc.auraRadiusAdd : 0,
     item?.auraRadius ?? 0,
-    acc.auraEnemyBurnAdd > 0 || acc.auraEnemySlowAdd > 0 || acc.auraHealPerSecAdd > 0 ? 6.5 : 0,
+    acc.auraEnemyBurnAdd > 0 || acc.auraEnemySlowAdd > 0 || acc.auraHealPerSecAdd > 0 || acc.auraHealPerSecSet !== undefined || acc.auraArmorSet !== undefined ? 6.5 : 0,
   );
+  const baseAuraArmor = acc.auraArmorSet ?? auraDef?.armor ?? 0;
+  const baseAuraHealPerSec = acc.auraHealPerSecSet ?? auraDef?.healPerSec ?? 0;
+  const baseSiegeBonus = acc.siegeSet ?? def.stats.siegeBonus ?? 0;
 
   const baseSummonInterval = acc.summonInterval ?? def.stats.summonInterval ?? 0;
   const baseSummonCount = (acc.summonCount ?? def.stats.summonCount ?? 0) + acc.summonCountAdd;
@@ -453,10 +505,15 @@ function spawnHeroUnit(
     atkTimer: 0.12 + (rng ? rng.next() : 0.5) * 0.22,
     aoeRadius,
     cleaveRatio: Math.max(def.stats.cleaveRatio ?? 0, acc.cleaveRatio),
+    cleaveRadius: acc.cleaveRadiusSet ?? def.stats.cleaveRadius ?? 2.6,
+    cleaveBurnDps: acc.cleaveBurnDps > 0 ? acc.cleaveBurnDps : (def.stats.cleaveBurnDps ?? 0),
+    cleaveBurnDuration: acc.cleaveBurnDuration > 0 ? acc.cleaveBurnDuration : (def.stats.cleaveBurnDuration ?? 0),
+    armorShred: acc.armorShredSet ?? def.stats.armorShred ?? 0,
+    armorShredDuration: acc.armorShredDurationSet ?? def.stats.armorShredDuration ?? 3.0,
     lifesteal: (def.stats.lifesteal ?? 0) + acc.lifestealAdd + syn.allLifesteal + fbLifesteal + docLifesteal,
     reflect: (def.stats.reflect ?? 0) + acc.reflectAdd + (isTank ? syn.tankReflect : 0) + (item?.reflect ?? 0),
     siegeBonus:
-      (def.stats.siegeBonus ?? 0) +
+      baseSiegeBonus +
       acc.siegeAdd +
       (item?.siegeBonus ?? 0) +
       (isSiege ? syn.siegeBonus : 0) +
@@ -491,17 +548,26 @@ function spawnHeroUnit(
     deathExplodeRadius: Math.max(def.stats.deathExplodeRadius ?? 0, acc.deathExplodeRadius, docDeathExplodeRadius, 3.8),
     towerDmgTakenMult: item?.towerDmgTakenMult ?? 1,
     auraRadius,
-    auraArmor: (auraDef?.armor ?? 0) + acc.auraArmorAdd + (item?.auraArmor ?? 0),
+    auraArmor: baseAuraArmor + acc.auraArmorAdd + (item?.auraArmor ?? 0),
     auraDamageMult: (auraDef?.damageMult ?? 0) + acc.auraDamageMultAdd,
     auraAtkSpeedMult: (auraDef?.atkSpeedMult ?? 0) + acc.auraAtkSpeedAdd + (item?.auraAtkSpeedMult ?? 0),
     auraMoveSpeedMult: (auraDef?.moveSpeedMult ?? 0) + (item?.auraMoveSpeedMult ?? 0),
     auraLifesteal: (auraDef?.lifesteal ?? 0) + acc.auraLifestealAdd + (item?.auraLifesteal ?? 0),
     auraAoeRadiusMult: auraDef?.aoeRadiusMult ?? 0,
-    auraHealPerSec: ((auraDef?.healPerSec ?? 0) + acc.auraHealPerSecAdd) * (syn.allHealMult + fbHealMult),
+    auraHealPerSec: (baseAuraHealPerSec + acc.auraHealPerSecAdd) * (syn.allHealMult + fbHealMult),
     auraEnemyBurnDps: (auraDef?.enemyBurnDps ?? 0) + acc.auraEnemyBurnAdd + (item?.auraBurnDps ?? 0),
     auraEnemySlow: Math.min(0.6, (auraDef?.enemySlow ?? 0) + acc.auraEnemySlowAdd),
     auraEnemyAntiHeal: Math.max(auraDef?.enemyAntiHeal ?? 0, item?.auraAntiHeal ?? 0),
     auraHpMult: item?.auraHpMult ?? 0,
+    auraFactionOnly: acc.auraFactionOnly ?? auraDef?.factionOnly,
+    auraHeroesOnly: Boolean(acc.auraHeroesOnly || auraDef?.heroesOnly),
+    auraNonStackingKey: acc.auraNonStackingKey ?? auraDef?.nonStackingKey,
+    factionDamageAuraMinUnique: def.stats.factionDamageAuraMinUnique ?? 0,
+    factionDamageAuraFaction: def.stats.factionDamageAuraFaction,
+    factionDamageAuraMult: acc.factionDamageAuraMultSet ?? def.stats.factionDamageAuraMult ?? 0,
+    skeletonSummonBonus: acc.skeletonSummonBonusSet ?? def.stats.skeletonSummonBonus ?? 0,
+    skeletonStatHpMult: (def.stats.skeletonStatHpMult ?? 1) + acc.skeletonStatHpMultAdd,
+    skeletonStatDmgMult: (def.stats.skeletonStatDmgMult ?? 1) + acc.skeletonStatDmgMultAdd,
     summonInterval: baseSummonInterval > 0 ? Math.max(2.5, baseSummonInterval * acc.summonIntervalMult) : 0,
     summonTimer: baseSummonInterval > 0 ? baseSummonInterval * 0.55 : 0,
     summonCount: baseSummonCount,
@@ -511,6 +577,10 @@ function spawnHeroUnit(
     stunTimer: 0,
     poisonTimer: 0,
     poisonDotDps: 0,
+    burnTimer: 0,
+    burnDotDps: 0,
+    armorDebuffTimer: 0,
+    armorDebuffAmount: 0,
     slowTimer: 0,
     slowAmount: 0,
     antiHealTimer: 0,
@@ -790,7 +860,7 @@ export function stepBattle(
     unitById.set(u.id, u);
     livingUnits.push(u);
     alivePlayerSet.add(u.playerId);
-    if (u.role === 'hero' && (u.auraRadius > 0 || u.summonInterval > 0 || u.reviveAllyOnce)) {
+    if (u.role === 'hero' && (u.auraRadius > 0 || u.summonInterval > 0 || u.reviveAllyOnce || u.factionDamageAuraMult > 0)) {
       livingAuras.push(u);
     }
   }
@@ -872,6 +942,17 @@ export function stepBattle(
       u.poisonTimer = Math.max(0, u.poisonTimer - dt);
       applyDamageToUnit(battle, u, u.poisonDotDps * dt, null, true, false, players, playerMap, rng);
     }
+    if (u.burnTimer > 0) {
+      u.burnTimer = Math.max(0, u.burnTimer - dt);
+      if (u.burnDotDps > 0) {
+        applyDamageToUnit(battle, u, u.burnDotDps * dt, null, true, false, players, playerMap, rng);
+      }
+      if (u.burnTimer === 0) u.burnDotDps = 0;
+    }
+    if (u.armorDebuffTimer > 0) {
+      u.armorDebuffTimer = Math.max(0, u.armorDebuffTimer - dt);
+      if (u.armorDebuffTimer === 0) u.armorDebuffAmount = 0;
+    }
 
     const p = playerMap.get(u.playerId);
     if (p?.doctrines.includes('obelisk_seal')) {
@@ -881,6 +962,38 @@ export function stepBattle(
       }
     }
   }
+
+  // Conditional faction damage passives (e.g. Dark Devil "Проклятие Падших" — non-stacking max per player/faction)
+  const factionDmgAuraByPlayer = new Map<string, Partial<Record<FactionId, number>>>();
+  for (const src of livingAuras) {
+    if (!src.alive || src.factionDamageAuraMult <= 0 || !src.factionDamageAuraFaction) continue;
+    const syn = synMap.get(src.playerId);
+    const uniqueCount = syn?.factionCounts[src.factionDamageAuraFaction] ?? 0;
+    if (uniqueCount < src.factionDamageAuraMinUnique) continue;
+    let perFaction = factionDmgAuraByPlayer.get(src.playerId);
+    if (!perFaction) {
+      perFaction = {};
+      factionDmgAuraByPlayer.set(src.playerId, perFaction);
+    }
+    const prev = perFaction[src.factionDamageAuraFaction] ?? 0;
+    if (src.factionDamageAuraMult > prev) {
+      perFaction[src.factionDamageAuraFaction] = src.factionDamageAuraMult;
+    }
+  }
+  if (factionDmgAuraByPlayer.size > 0) {
+    for (const u of livingUnits) {
+      if (!u.alive || u.role !== 'hero') continue;
+      const perFaction = factionDmgAuraByPlayer.get(u.playerId);
+      if (!perFaction) continue;
+      for (const f of u.effectiveFactions) {
+        const bonus = perFaction[f];
+        if (bonus && bonus > 0) u.frameDmgMult += bonus;
+      }
+    }
+  }
+
+  // Track non-stacking auras per target unit + key (take strongest instance only)
+  const nonStackingAuras = new Map<string, Map<string, { armor: number; healPerSec: number }>>();
 
   // Active Hero Auras, Summons & Archangel Revive
   for (const src of livingAuras) {
@@ -894,14 +1007,31 @@ export function stepBattle(
         if (dx * dx + dz * dz > r2) continue;
 
         if (u.playerId === src.playerId) {
-          u.frameArmorBonus += src.auraArmor;
+          if (src.auraHeroesOnly && u.role !== 'hero') continue;
+          if (src.auraFactionOnly && !u.effectiveFactions.includes(src.auraFactionOnly)) continue;
+          if (src.auraNonStackingKey) {
+            let perKey = nonStackingAuras.get(u.id);
+            if (!perKey) {
+              perKey = new Map();
+              nonStackingAuras.set(u.id, perKey);
+            }
+            const cur = perKey.get(src.auraNonStackingKey);
+            if (cur) {
+              cur.armor = Math.max(cur.armor, src.auraArmor);
+              cur.healPerSec = Math.max(cur.healPerSec, src.auraHealPerSec);
+            } else {
+              perKey.set(src.auraNonStackingKey, { armor: src.auraArmor, healPerSec: src.auraHealPerSec });
+            }
+          } else {
+            u.frameArmorBonus += src.auraArmor;
+            if (src.auraHealPerSec > 0) healUnit(u, src.auraHealPerSec * dt);
+          }
           u.frameDmgMult += src.auraDamageMult;
           u.frameAtkSpeedMult += src.auraAtkSpeedMult;
           u.frameMoveSpeedMult += src.auraMoveSpeedMult;
           u.frameLifestealBonus += src.auraLifesteal;
           u.frameAoeMult += src.auraAoeRadiusMult;
           u.frameHpMultBonus += src.auraHpMult;
-          if (src.auraHealPerSec > 0) healUnit(u, src.auraHealPerSec * dt);
         } else {
           if (src.auraEnemyBurnDps > 0) {
             applyDamageToUnit(battle, u, src.auraEnemyBurnDps * dt, src, true, false, players, playerMap, rng);
@@ -922,9 +1052,12 @@ export function stepBattle(
         const hasStone = p?.doctrines.includes('summoning_stone') ?? false;
         const hpMult = (hasStone ? 1.55 : 1) * (syn?.summonerHpMult ?? 1);
         const dmgMult = (hasStone ? 1.45 : 1) * (syn?.summonerDmgMult ?? 1);
-        const sHp = Math.round(src.summonHp * hpMult);
-        const sDmg = Math.round(src.summonDamage * dmgMult);
-        for (let i = 0; i < src.summonCount; i++) {
+        const isSkel = src.summonKindSpawn === 'skeleton';
+        const wb = isSkel ? getWraithSkeletonBonus(battle, src.playerId) : null;
+        const sHp = Math.round(src.summonHp * hpMult * (wb ? wb.hpMult : 1));
+        const sDmg = Math.round(src.summonDamage * dmgMult * (wb ? wb.dmgMult : 1));
+        const totalSummons = src.summonCount + (wb ? wb.extraCount : 0);
+        for (let i = 0; i < totalSummons; i++) {
           spawnSummon(battle, src, src.summonKindSpawn, sHp, sDmg, rng, map);
         }
         battle.vfxQueue.push({
@@ -960,6 +1093,16 @@ export function stepBattle(
           text: 'ВОСКРЕШЁН!',
         });
       }
+    }
+  }
+
+  // Apply strongest instance of each non-stacking aura
+  for (const [unitId, perKey] of nonStackingAuras.entries()) {
+    const u = unitById.get(unitId);
+    if (!u || !u.alive) continue;
+    for (const val of perKey.values()) {
+      if (val.armor > 0) u.frameArmorBonus += val.armor;
+      if (val.healPerSec > 0) healUnit(u, val.healPerSec * dt);
     }
   }
 
@@ -1883,12 +2026,19 @@ function performUnitAttack(
           ? 'bomb'
           : u.heroDefId === 'dark_warlock' || u.heroDefId === 'dark_dragon' || u.heroDefId === 'undead_lich'
             ? 'fireball'
-            : u.heroDefId === 'light_cleric'
+            : u.heroDefId === 'light_cleric' || u.heroDefId === 'light_titan'
               ? 'light'
               : u.heroDefId === 'undead_crossbow'
                 ? 'bolt'
                 : 'arrow';
-    const color = u.faction === 'light' ? '#fde047' : u.faction === 'dark' ? '#fb7185' : '#4ade80';
+    const color =
+      u.heroDefId === 'light_titan'
+        ? '#38bdf8'
+        : u.faction === 'light'
+          ? '#fde047'
+          : u.faction === 'dark'
+            ? '#fb7185'
+            : '#4ade80';
     const pSpeed = kind === 'bomb' || kind === 'boulder' ? 14 : 21;
     const pdx = target.x - u.x;
     const pdz = target.z - u.z;
@@ -1949,13 +2099,21 @@ function performUnitAttack(
       tu.poisonDotDps = Math.max(tu.poisonDotDps, u.poisonDps);
       tu.poisonTimer = Math.max(tu.poisonTimer, u.poisonDuration || 3.0);
     }
-    const splashR = Math.max(aoe, u.cleaveRatio > 0 ? 2.6 : 0);
+    if (u.armorShred > 0 && tu.alive) {
+      tu.armorDebuffAmount = tu.armorDebuffTimer > 0 ? Math.max(tu.armorDebuffAmount, u.armorShred) : u.armorShred;
+      tu.armorDebuffTimer = Math.max(tu.armorDebuffTimer, u.armorShredDuration || 3.0);
+    }
+    const splashR = Math.max(aoe, u.cleaveRatio > 0 ? (u.cleaveRadius || 2.6) : 0);
     const splashRatio = u.cleaveRatio > 0 ? u.cleaveRatio : 0.55;
     if (splashR > 0) {
       for (const other of livingUnits) {
         if (!other.alive || other.playerId === u.playerId || other.id === tu.id) continue;
         if (dist(other.x, other.z, tu.x, tu.z) <= splashR) {
           applyDamageToUnit(battle, other, totalDmg * splashRatio, u, false, false, players, playerMap, rng, false);
+          if (u.cleaveBurnDps > 0 && other.alive) {
+            other.burnDotDps = other.burnTimer > 0 ? Math.max(other.burnDotDps, u.cleaveBurnDps) : u.cleaveBurnDps;
+            other.burnTimer = Math.max(other.burnTimer, u.cleaveBurnDuration || 3.0);
+          }
         }
       }
     }
@@ -2084,7 +2242,8 @@ function applyDamageToUnit(
   let dmg = rawDamage;
   if (isTowerHit && target.towerDmgTakenMult !== 1) dmg *= target.towerDmgTakenMult;
   if (isTowerHit && target.role === 'summon') dmg *= 2.5;
-  const effectiveArmor = Math.max(0, target.armor + target.frameArmorBonus);
+  const armorShred = target.armorDebuffTimer > 0 ? target.armorDebuffAmount : 0;
+  const effectiveArmor = Math.max(0, target.armor + target.frameArmorBonus - armorShred);
   dmg *= 100 / (100 + effectiveArmor);
   target.hp -= dmg;
 
@@ -2176,7 +2335,13 @@ function handleUnitDeath(
         skelChance = Math.max(skelChance, syn.factionBonuses[f].skeletonOnDeathChance);
       }
       if (skelChance > 0 && rng && rng.next() < skelChance) {
-        spawnSummon(battle, unit, 'skeleton', 135, 20, rng);
+        const wb = getWraithSkeletonBonus(battle, unit.playerId);
+        const sHp = Math.round(135 * wb.hpMult);
+        const sDmg = Math.round(20 * wb.dmgMult);
+        const totalCount = 1 + wb.extraCount;
+        for (let i = 0; i < totalCount; i++) {
+          spawnSummon(battle, unit, 'skeleton', sHp, sDmg, rng);
+        }
       }
     }
   }
@@ -2239,6 +2404,22 @@ function healUnit(u: UnitEntity, amount: number): void {
   u.hp = Math.min(u.maxHp, u.hp + amount * (1 - anti));
 }
 
+function getWraithSkeletonBonus(
+  battle: BattleState,
+  playerId: string,
+): { extraCount: number; hpMult: number; dmgMult: number } {
+  let extraCount = 0;
+  let hpMult = 1;
+  let dmgMult = 1;
+  for (const u of battle.units) {
+    if (!u.alive || u.role !== 'hero' || u.playerId !== playerId) continue;
+    if (u.skeletonSummonBonus > extraCount) extraCount = u.skeletonSummonBonus;
+    if (u.skeletonStatHpMult > hpMult) hpMult = u.skeletonStatHpMult;
+    if (u.skeletonStatDmgMult > dmgMult) dmgMult = u.skeletonStatDmgMult;
+  }
+  return { extraCount, hpMult, dmgMult };
+}
+
 function spawnSummon(
   battle: BattleState,
   source: UnitEntity,
@@ -2252,7 +2433,8 @@ function spawnSummon(
   for (const u of battle.units) {
     if (u.alive && u.role === 'summon' && u.playerId === source.playerId) livingSummons++;
   }
-  if (livingSummons >= BALANCE.maxSummonsPerPlayer) return;
+  const extraCap = kind === 'skeleton' ? getWraithSkeletonBonus(battle, source.playerId).extraCount : 0;
+  if (livingSummons >= BALANCE.maxSummonsPerPlayer + extraCap) return;
 
   const ox = rng ? rng.range(-1.8, 1.8) : 0.9;
   const oz = rng ? rng.range(-1.8, 1.8) : -0.9;
@@ -2275,6 +2457,11 @@ function spawnSummon(
     atkTimer: 0.25,
     aoeRadius: 0,
     cleaveRatio: 0,
+    cleaveRadius: 0,
+    cleaveBurnDps: 0,
+    cleaveBurnDuration: 0,
+    armorShred: 0,
+    armorShredDuration: 0,
     siegeBonus: 0,
     heroBonus: 0,
     lifesteal: 0,
@@ -2303,6 +2490,15 @@ function spawnSummon(
     auraEnemySlow: 0,
     auraEnemyAntiHeal: 0,
     auraHpMult: 0,
+    auraFactionOnly: undefined,
+    auraHeroesOnly: false,
+    auraNonStackingKey: undefined,
+    factionDamageAuraMinUnique: 0,
+    factionDamageAuraFaction: undefined,
+    factionDamageAuraMult: 0,
+    skeletonSummonBonus: 0,
+    skeletonStatHpMult: 1,
+    skeletonStatDmgMult: 1,
     summonInterval: 0,
     summonTimer: 0,
     summonCount: 0,
@@ -2310,6 +2506,10 @@ function spawnSummon(
     deathExplodeRadius: 0,
     stunTimer: 0,
     poisonTimer: 0,
+    burnTimer: 0,
+    burnDotDps: 0,
+    armorDebuffTimer: 0,
+    armorDebuffAmount: 0,
     slowTimer: 0,
     antiHealTimer: 0,
     armorBuffTimer: 0,

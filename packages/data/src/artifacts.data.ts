@@ -15,7 +15,7 @@ export const ARTIFACTS: ArtifactDef[] = [
     name: 'Пакт Хаоса',
     kind: 'doctrine',
     color: '#ef5350',
-    description: 'Все герои Нежити дополнительно считаются героями Тьмы.',
+    description: 'Все герои Нежити дополнительно считаются героями Легиона Падших.',
     effects: { extraFactionFrom: 'undead', extraFactionTo: 'dark' },
   },
   {

@@ -237,20 +237,24 @@ function leaveToMainMenu(skipConfirm = false): void {
 }
 
 const lobbyUi = new LobbyUI({
-  onCreateRoom: (name, count) => {
+  onCreateRoom: (name, count, faction) => {
     pendingQuickPlayCount = null;
     sound.click();
-    net.createRoom(name, count);
+    net.createRoom(name, count, faction);
   },
-  onQuickPlay: (name, count) => {
+  onQuickPlay: (name, count, faction) => {
     pendingQuickPlayCount = count;
     sound.horn();
-    net.createRoom(name, count);
+    net.createRoom(name, count, faction);
   },
-  onJoinRoom: (code, name) => {
+  onJoinRoom: (code, name, faction) => {
     pendingQuickPlayCount = null;
     sound.click();
-    net.joinRoom(code, name);
+    net.joinRoom(code, name, faction);
+  },
+  onSelectFaction: (faction) => {
+    sound.click();
+    net.setFaction(faction);
   },
   onToggleBot: (slotIndex) => {
     sound.click();

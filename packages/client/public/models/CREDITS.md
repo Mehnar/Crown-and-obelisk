@@ -11,3 +11,11 @@
 
 ## Humanoid Characters & Shared Animations
 - Mixamo FBX characters & animations (Adobe Mixamo free license).
+
+## Blender-Customized Expansion Heroes (derived from existing Mixamo FBX bases)
+- `light_angel.fbx` — Derived from `light_paladin.fbx` with custom open cowl, spiked radiant golden halo, layered silver/gold pauldrons, draped tabard, and golden flame-edged greatsword.
+- `light_titan.fbx` — Derived from `undead_golem.fbx` (`MaleBruteA`) with custom Corinthian helmet, Spartan plume, glowing cyan eyes, silver/gold cuirass, Roman pteruges skirt, lion pauldrons, and storm lightning bracers/bolts.
+- `dark_efreet.fbx` — Derived from `dark_imp_master.fbx` (`MAW`) with legs replaced by a swirling molten fire-vortex tail, crimson waist sash, turban with gold gem, golden bracers, curved flaming scimitar, and fireball.
+- `dark_devil.fbx` — Derived from `dark_orc.fbx` (`Warrok`) with custom sweeping black devil horns, fiery eyes, spiked dark-iron pauldrons, ember chest core, crimson spade tail, and flaming trident.
+- `undead_death_knight.fbx` — Derived from `light_paladin.fbx` (headless) with emerald spectral neck flame, spiked dark-iron/verdigris pauldrons, tattered dark cape, horned skull-helmet held in left hand, and runed greatsword.
+- `undead_wraith.fbx` — Derived from `summon_skeleton.fbx` (`skeletonZombie`) with legs removed, tattered dark reaper hood, glowing cyan eyes, floating ragged shroud, crossed iron chains, and frost-steel Grim Reaper scythe.

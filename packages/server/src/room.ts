@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
+import type { FactionId } from '@crown/data';
 import { BATTLE_DT, MatchEngine } from '@crown/core';
 import type { BattleCommand, PlanningCommand } from '@crown/core';
 import type { LobbyPlayerSlot, LobbyState, S2CMessage } from './protocol.js';
@@ -16,8 +17,16 @@ interface RoomSlot {
   playerId: string | null;
   sessionToken: string | null;
   name: string;
+  faction: FactionId;
   isBot: boolean;
   connected: boolean;
+}
+
+const VALID_FACTIONS: ReadonlySet<FactionId> = new Set(['light', 'dark', 'undead']);
+const DEFAULT_SLOT_FACTIONS: FactionId[] = ['light', 'dark', 'undead', 'light'];
+
+function sanitizeFaction(raw: unknown, fallback: FactionId): FactionId {
+  return typeof raw === 'string' && VALID_FACTIONS.has(raw as FactionId) ? (raw as FactionId) : fallback;
 }
 
 const BOT_NAMES = ['Барон Железный', 'Магистр Рок', 'Граф Пепел', 'Владыка Буря'];
@@ -34,19 +43,21 @@ export class GameRoom {
   private timer: NodeJS.Timeout | null = null;
   private snapshotAccum = 0;
 
-  constructor(roomCode: string, playerCount: number, hostId: string, hostName: string, hostToken: string) {
+  constructor(roomCode: string, playerCount: number, hostId: string, hostName: string, hostToken: string, hostFaction?: FactionId) {
     this.roomCode = roomCode;
     this.playerCount = playerCount;
     this.hostPlayerId = hostId;
     this.slots = [];
 
     for (let i = 0; i < playerCount; i++) {
+      const defFaction = DEFAULT_SLOT_FACTIONS[i % DEFAULT_SLOT_FACTIONS.length];
       if (i === 0) {
         this.slots.push({
           slotIndex: 0,
           playerId: hostId,
           sessionToken: hostToken,
           name: hostName,
+          faction: sanitizeFaction(hostFaction, defFaction),
           isBot: false,
           connected: true,
         });
@@ -56,6 +67,7 @@ export class GameRoom {
           playerId: null,
           sessionToken: null,
           name: `Пустой слот ${i + 1}`,
+          faction: defFaction,
           isBot: false,
           connected: false,
         });
@@ -73,6 +85,7 @@ export class GameRoom {
         slotIndex: s.slotIndex,
         playerId: s.playerId,
         name: s.name,
+        faction: s.faction,
         isBot: s.isBot,
         connected: s.connected,
         isHost: s.playerId === this.hostPlayerId,
@@ -158,7 +171,7 @@ export class GameRoom {
     return { shouldDestroy: false };
   }
 
-  public addHuman(name: string, token: string): { playerId: string; slotIndex: number } | null {
+  public addHuman(name: string, token: string, faction?: FactionId): { playerId: string; slotIndex: number } | null {
     if (this.engine !== null) return null;
     const slot = this.slots.find((s) => !s.playerId && !s.isBot);
     if (!slot) return null;
@@ -167,9 +180,20 @@ export class GameRoom {
     slot.playerId = playerId;
     slot.sessionToken = token;
     slot.name = name || `Игрок ${slot.slotIndex + 1}`;
+    slot.faction = sanitizeFaction(faction, DEFAULT_SLOT_FACTIONS[slot.slotIndex % DEFAULT_SLOT_FACTIONS.length]);
     slot.isBot = false;
     slot.connected = true;
     return { playerId, slotIndex: slot.slotIndex };
+  }
+
+  public setFaction(playerId: string, faction: FactionId): string | null {
+    if (this.engine !== null) return 'Нельзя сменить сторону после старта матча.';
+    if (!VALID_FACTIONS.has(faction)) return 'Неизвестная фракция.';
+    const slot = this.slots.find((s) => s.playerId === playerId);
+    if (!slot) return 'Игрок не найден.';
+    slot.faction = faction;
+    this.broadcastLobby();
+    return null;
   }
 
   public findByToken(token: string): RoomSlot | undefined {
@@ -224,6 +248,7 @@ export class GameRoom {
         id: s.playerId!,
         name: s.name,
         isBot: s.isBot,
+        faction: s.faction,
       })),
     );
     this.engine.runBotsPlanning();
@@ -375,13 +400,14 @@ export class RoomManager {
     name: string,
     playerCount: number,
     existingToken?: string,
+    faction?: FactionId,
   ): void {
     const code = this.generateCode();
     const playerId = `p_${crypto.randomBytes(4).toString('hex')}`;
     const token = existingToken || crypto.randomBytes(12).toString('hex');
     const cleanName = sanitizeName(name, 'Игрок 1');
 
-    const room = new GameRoom(code, Math.max(2, Math.min(4, playerCount)), playerId, cleanName, token);
+    const room = new GameRoom(code, Math.max(2, Math.min(4, playerCount)), playerId, cleanName, token, faction);
     this.rooms.set(code, room);
     this.bindSocket(ws, room, playerId, token);
 
@@ -400,6 +426,7 @@ export class RoomManager {
     name: string,
     existingToken?: string,
     isAutoReconnect = false,
+    faction?: FactionId,
   ): void {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);
@@ -441,7 +468,7 @@ export class RoomManager {
     }
 
     const token = existingToken || crypto.randomBytes(12).toString('hex');
-    const added = room.addHuman(sanitizeName(name, 'Гость'), token);
+    const added = room.addHuman(sanitizeName(name, 'Гость'), token, faction);
     if (!added) {
       this.sendRaw(ws, { type: 'toast', level: 'error', text: 'Комната заполнена или игра уже идёт.' });
       return;

@@ -100,7 +100,12 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
     const isGriffin = heroDefId === 'light_griffin';
     const isCatapult = heroDefId === 'light_catapult';
     const isFlyingCreature = isDragon || isGriffin;
-    const isBig = isDragon || heroDefId === 'light_archangel' || isCatapult;
+    const isBig =
+      isDragon ||
+      heroDefId === 'light_archangel' ||
+      heroDefId === 'light_titan' ||
+      heroDefId === 'undead_wraith' ||
+      isCatapult;
     const targetHeight = isSummon ? 1.95 : isDragon ? 3.55 : isGriffin ? 2.85 : isCatapult ? 2.55 : isBig ? 3.85 : 3.15;
     const inst = instantiateModel(modelKey, { targetHeight, isGhost, playerColorHex, classId });
     if (inst) {
@@ -150,7 +155,7 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
       const entry = getModelManifestEntry(modelKey);
       let leftWing: THREE.Group | undefined;
       let rightWing: THREE.Group | undefined;
-      const wingKind = entry?.wings ?? (heroDefId === 'light_archangel' ? 'angel' : undefined);
+      const wingKind = entry?.wings;
       if (wingKind) {
         const featherMat = makeMat(wingKind === 'angel' ? 0xfffbeb : 0x3b0764, {
           roughness: 0.35,
@@ -167,12 +172,12 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
         });
         leftWing = buildFeatheredWing(featherMat, trimMat, -1, isGhost);
         rightWing = buildFeatheredWing(featherMat, trimMat, 1, isGhost);
-        leftWing.position.set(-0.22, targetHeight * 0.66, -0.26);
-        rightWing.position.set(0.22, targetHeight * 0.66, -0.26);
-        leftWing.scale.setScalar(1.62);
-        rightWing.scale.setScalar(1.62);
-        leftWing.rotation.y = 0.24;
-        rightWing.rotation.y = -0.24;
+        leftWing.position.set(-0.18, targetHeight * 0.64, -0.44);
+        rightWing.position.set(0.18, targetHeight * 0.64, -0.44);
+        leftWing.scale.setScalar(1.22);
+        rightWing.scale.setScalar(1.22);
+        leftWing.rotation.y = -0.46;
+        rightWing.rotation.y = 0.46;
         hips.add(leftWing);
         hips.add(rightWing);
       }
@@ -980,6 +985,145 @@ export function buildCharacterRig(opts: BuildCharacterOptions): CharacterRig {
         rightWing.scale.setScalar(1.4);
         rightWing.position.set(0.34, 0.45, 0.08);
         torso.add(rightWing);
+        break;
+      }
+
+      case 'light_angel': {
+        buildLegs(primaryMat, steelMat);
+        const robe = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 0.85, 6), primaryMat), isGhost);
+        robe.position.y = 0.25;
+        torso.add(robe);
+        const hood = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.5, 6), primaryMat), isGhost);
+        hood.position.y = 0.14;
+        head.add(hood);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 6, 16), goldMat);
+        halo.position.set(0, 0.35, -0.08);
+        head.add(halo);
+        buildArms(steelMat, primaryMat, 0.12);
+        const sword = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.12), goldMat), isGhost);
+        sword.position.set(0, -0.3, 0.45);
+        sword.rotation.x = Math.PI / 2.2;
+        weapon.add(sword);
+        leftWing = buildFeatheredWing(primaryMat, goldMat, -1, isGhost);
+        leftWing.position.set(-0.22, 0.5, -0.2);
+        torso.add(leftWing);
+        rightWing = buildFeatheredWing(primaryMat, goldMat, 1, isGhost);
+        rightWing.position.set(0.22, 0.5, -0.2);
+        torso.add(rightWing);
+        break;
+      }
+
+      case 'light_titan': {
+        buildLegs(steelMat, goldMat);
+        const chest = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.86, 0.54), steelMat), isGhost);
+        chest.position.y = 0.4;
+        torso.add(chest);
+        const helm = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.36, 8), goldMat), isGhost);
+        helm.position.y = 0.12;
+        head.add(helm);
+        const crest = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.46), goldMat), isGhost);
+        crest.position.set(0, 0.36, -0.02);
+        head.add(crest);
+        buildArms(steelMat, goldMat, 0.18);
+        const orb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.22, 0),
+          makeMat(0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 1.5, isGhost }),
+        );
+        orb.position.set(0, -0.45, 0.22);
+        leftArm.add(orb);
+        break;
+      }
+
+      case 'dark_efreet': {
+        const tail = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.95, 8), makeMat(0xf97316, { emissive: 0xea580c, emissiveIntensity: 0.9, isGhost })), isGhost);
+        tail.rotation.x = Math.PI;
+        tail.position.y = 0.42;
+        hips.add(tail);
+        const chest = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.24, 0.66, 7), makeMat(0xdc2626, { emissive: 0x991b1b, emissiveIntensity: 0.3, isGhost })), isGhost);
+        chest.position.y = 0.36;
+        torso.add(chest);
+        const eHead = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), makeMat(0xdc2626, { isGhost })), isGhost);
+        eHead.position.y = 0.12;
+        head.add(eHead);
+        buildArms(makeMat(0xdc2626, { isGhost }), goldMat, 0.14);
+        const scimitar = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 0.16), makeMat(0xfbbf24, { emissive: 0xf97316, emissiveIntensity: 1.1, isGhost })), isGhost);
+        scimitar.position.set(0, -0.35, 0.38);
+        scimitar.rotation.x = Math.PI / 2.2;
+        weapon.add(scimitar);
+        break;
+      }
+
+      case 'dark_devil': {
+        buildLegs(makeMat(0x991b1b, { isGhost }), darkIronMat);
+        const plate = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.78, 0.46), darkIronMat), isGhost);
+        plate.position.y = 0.36;
+        torso.add(plate);
+        const dHead = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), makeMat(0xb91c1c, { isGhost })), isGhost);
+        dHead.position.y = 0.12;
+        head.add(dHead);
+        for (const sx of [-1, 1]) {
+          const horn = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.38, 5), darkIronMat), isGhost);
+          horn.position.set(sx * 0.18, 0.34, -0.02);
+          horn.rotation.z = -sx * 0.45;
+          head.add(horn);
+        }
+        buildArms(darkIronMat, makeMat(0xb91c1c, { isGhost }), 0.16);
+        const trident = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 5), darkIronMat), isGhost);
+        trident.position.set(0, -0.3, 0.5);
+        trident.rotation.x = Math.PI / 2.1;
+        weapon.add(trident);
+        leftWing = buildFeatheredWing(makeMat(0x450a0a, { isGhost }), darkIronMat, -1, isGhost);
+        leftWing.position.set(-0.24, 0.5, -0.2);
+        torso.add(leftWing);
+        rightWing = buildFeatheredWing(makeMat(0x450a0a, { isGhost }), darkIronMat, 1, isGhost);
+        rightWing.position.set(0.24, 0.5, -0.2);
+        torso.add(rightWing);
+        break;
+      }
+
+      case 'undead_death_knight': {
+        buildLegs(darkIronMat, darkIronMat);
+        const armor = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.74, 0.42), darkIronMat), isGhost);
+        armor.position.y = 0.34;
+        torso.add(armor);
+        const neckFlame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.16, 0.38, 6),
+          makeMat(0x2dd4bf, { emissive: 0x10b981, emissiveIntensity: 1.5, isGhost }),
+        );
+        neckFlame.position.y = 0.08;
+        head.add(neckFlame);
+        buildArms(darkIronMat, boneMat, 0.15);
+        const blade = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.25, 0.16), darkIronMat), isGhost);
+        blade.position.set(0, -0.32, 0.48);
+        blade.rotation.x = Math.PI / 2.2;
+        weapon.add(blade);
+        const skullHelm = addShadow(new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), boneMat), isGhost);
+        skullHelm.position.set(0, -0.45, 0.18);
+        leftArm.add(skullHelm);
+        break;
+      }
+
+      case 'undead_wraith': {
+        const shroud = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.55, 7), clothDarkMat), isGhost);
+        shroud.position.y = 0.55;
+        hips.add(shroud);
+        const hood = addShadow(new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.52, 6), clothDarkMat), isGhost);
+        hood.position.y = 0.16;
+        head.add(hood);
+        const eyes = new THREE.Mesh(
+          new THREE.BoxGeometry(0.2, 0.06, 0.08),
+          makeMat(0x22d3ee, { emissive: 0x22d3ee, emissiveIntensity: 1.8, isGhost }),
+        );
+        eyes.position.set(0, 0.12, 0.18);
+        head.add(eyes);
+        buildArms(clothDarkMat, boneMat, 0.13);
+        const scytheShaft = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.0, 5), darkIronMat), isGhost);
+        scytheShaft.position.set(0, -0.2, 0.48);
+        scytheShaft.rotation.x = Math.PI / 2.1;
+        weapon.add(scytheShaft);
+        const scytheBlade = addShadow(new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.14, 0.06), makeMat(0x67e8f9, { emissive: 0x0891b2, emissiveIntensity: 0.9, isGhost })), isGhost);
+        scytheBlade.position.set(-0.3, 0.72, 0.52);
+        weapon.add(scytheBlade);
         break;
       }
 

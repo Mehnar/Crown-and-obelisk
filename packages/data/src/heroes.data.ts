@@ -1,7 +1,7 @@
 import type { HeroDef } from './types.js';
 
 export const HEROES: HeroDef[] = [
-  // ═══════════════════ СОЮЗ СВЕТА (6) ═══════════════════
+  // ═══════════════════ СОЮЗ СВЕТА (8) ═══════════════════
   {
     id: 'light_paladin',
     name: 'Паладин',
@@ -91,8 +91,37 @@ export const HEROES: HeroDef[] = [
     tier3A: { id: 'branchA', name: 'Аватар Жизни', description: '+65% HP, аура +25 брони и +20 HP/с союзникам', modifiers: { hpMult: 1.65, auraArmorAdd: 25, auraHealPerSecAdd: 20 } },
     tier3B: { id: 'branchB', name: 'Кара Создателя', description: 'Оглушение 1.0с и +60% урона', modifiers: { stunDuration: 1.0, damageMult: 1.6 } },
   },
+  {
+    id: 'light_angel',
+    name: 'Ангел',
+    faction: 'light',
+    classes: ['tank'],
+    tier: 3,
+    cost: 3,
+    description: 'Ближний воин поддержки, исцеляющий союзных героев вокруг аурой «Благодать Небес».',
+    stats: { hp: 410, damage: 35, armor: 16, range: 1.9, speed: 5.2, atkCooldown: 1.0 },
+    aura: { name: 'Благодать Небес', radius: 6.5, description: 'Лечит союзных героев рядом на 10 HP/с (не складывается)', healPerSec: 10, heroesOnly: true, nonStackingKey: 'light_angel_heal' },
+    tier2A: { id: 'branchA', name: 'Широкие крылья', description: 'Радиус ауры «Благодать Небес» увеличен до 8.0', modifiers: { auraRadiusSet: 8.0 } },
+    tier2B: { id: 'branchB', name: 'Небесный щит', description: '+35% HP', modifiers: { hpMult: 1.35 } },
+    tier3A: { id: 'branchA', name: 'Источник Света', description: 'Лечение ауры увеличено до 16 HP/с', modifiers: { auraHealPerSecSet: 16 } },
+    tier3B: { id: 'branchB', name: 'Карающий клинок', description: '+45% урона и атаки бьют по области вокруг цели (R=2.6, 35% урона)', modifiers: { damageMult: 1.45, cleaveRatio: 0.35, cleaveRadiusSet: 2.6 } },
+  },
+  {
+    id: 'light_titan',
+    name: 'Титан',
+    faction: 'light',
+    classes: ['ranged'],
+    tier: 5,
+    cost: 5,
+    description: '«Сокрушитель крепостей»: легендарный стрелок с разрядом молнии по области (R=1.8) и +50% урона по Башням и Замкам.',
+    stats: { hp: 560, damage: 72, armor: 20, range: 12.5, speed: 3.8, atkCooldown: 1.1, aoeRadius: 1.8, siegeBonus: 0.5 },
+    tier2A: { id: 'branchA', name: 'Громовой залп', description: '+25% урона', modifiers: { damageMult: 1.25 } },
+    tier2B: { id: 'branchB', name: 'Колосс Света', description: '+35% HP', modifiers: { hpMult: 1.35 } },
+    tier3A: { id: 'branchA', name: 'Повелитель молний', description: '+40% урона и +20% скорости атаки', modifiers: { damageMult: 1.4, atkSpeedMult: 1.2 } },
+    tier3B: { id: 'branchB', name: 'Крушитель твердынь', description: 'Бонус урона по Башням/Замкам становится +100% (вместо +50%) и +25% HP', modifiers: { siegeBonusSet: 1.0, hpMult: 1.25 } },
+  },
 
-  // ═══════════════════ ЛЕГИОН ТЬМЫ (6) ═══════════════════
+  // ═══════════════════ ЛЕГИОН ПАДШИХ (8) ═══════════════════
   {
     id: 'dark_orc',
     name: 'Орк-рубака',
@@ -182,8 +211,36 @@ export const HEROES: HeroDef[] = [
     tier3A: { id: 'branchA', name: 'Пламя Конца', description: 'Шанс 45% на двойную атаку и +35% урона', modifiers: { doubleStrikeChance: 0.45, damageMult: 1.35 } },
     tier3B: { id: 'branchB', name: 'Титан Хаоса', description: '+60% HP и 25% вампиризм', modifiers: { hpMult: 1.6, lifestealBonus: 0.25 } },
   },
+  {
+    id: 'dark_efreet',
+    name: 'Ифрит',
+    faction: 'dark',
+    classes: ['assassin'],
+    tier: 2,
+    cost: 2,
+    description: '«Огненный удар»: основная цель получает 100% урона, остальные враги в радиусе 2.2 — 45% урона.',
+    stats: { hp: 320, damage: 32, armor: 11, range: 1.8, speed: 5.2, atkCooldown: 1.0, cleaveRatio: 0.45, cleaveRadius: 2.2 },
+    tier2A: { id: 'branchA', name: 'Огненная волна', description: 'Радиус «Огненного удара» увеличен до 2.7', modifiers: { cleaveRadiusSet: 2.7 } },
+    tier2B: { id: 'branchB', name: 'Пылающий панцирь', description: '+30% HP', modifiers: { hpMult: 1.3 } },
+    tier3A: { id: 'branchA', name: 'Испепеляющий натиск', description: 'Вторичный урон по области увеличен до 65%', modifiers: { cleaveRatio: 0.65 } },
+    tier3B: { id: 'branchB', name: 'Жар Инферно', description: 'Вторичные цели горят на 12 урона/с в течение 3с (обновляется, не складывается)', modifiers: { cleaveBurnDps: 12, cleaveBurnDuration: 3.0 } },
+  },
+  {
+    id: 'dark_devil',
+    name: 'Дьявол',
+    faction: 'dark',
+    classes: ['tank'],
+    tier: 4,
+    cost: 4,
+    description: '«Проклятие Падших»: при ≥4 уникальных героях Легиона Падших вся фракция получает +12% урона; атаки снижают броню цели на 8 на 3с.',
+    stats: { hp: 460, damage: 48, armor: 18, range: 2.0, speed: 5.0, atkCooldown: 1.05, armorShred: 8, armorShredDuration: 3.0, factionDamageAuraMinUnique: 4, factionDamageAuraFaction: 'dark', factionDamageAuraMult: 0.12 },
+    tier2A: { id: 'branchA', name: 'Раскол брони', description: 'Снижение брони от атак увеличено до 12', modifiers: { armorShredSet: 12 } },
+    tier2B: { id: 'branchB', name: 'Демоническая плоть', description: '+30% HP', modifiers: { hpMult: 1.3 } },
+    tier3A: { id: 'branchA', name: 'Владыка Падших', description: 'Бонус урона Легиона Падших от проклятия становится +18% (вместо +12%)', modifiers: { factionDamageAuraMultSet: 0.18 } },
+    tier3B: { id: 'branchB', name: 'Клеймо Бездны', description: '+35% собственного урона и длительность снижения брони увеличена до 4с', modifiers: { damageMult: 1.35, armorShredDurationSet: 4.0 } },
+  },
 
-  // ═══════════════════ ОРДА НЕЖИТИ (6) ═══════════════════
+  // ═══════════════════ ОРДА НЕЖИТИ (8) ═══════════════════
   {
     id: 'undead_golem',
     name: 'Могильный голем',
@@ -272,5 +329,34 @@ export const HEROES: HeroDef[] = [
     tier2B: { id: 'branchB', name: 'Некро-титан', description: '+45% HP и +1 скелет за призыв', modifiers: { hpMult: 1.45, summonCountAdd: 1 } },
     tier3A: { id: 'branchA', name: 'Древний Ужас', description: 'Оглушение 1.0с и 30% вампиризм', modifiers: { stunDuration: 1.0, lifestealBonus: 0.3 } },
     tier3B: { id: 'branchB', name: 'Владыка Костей', description: 'Скелеты вдвое сильнее (HP/урон) и +55% HP', modifiers: { summonStatMult: 2.0, hpMult: 1.55 } },
+  },
+  {
+    id: 'undead_death_knight',
+    name: 'Рыцарь Смерти',
+    faction: 'undead',
+    classes: ['tank', 'assassin'],
+    tier: 3,
+    cost: 3,
+    description: 'Безголовый рыцарь в тёмных доспехах, укрепляющий броню союзной Нежити аурой «Покров Могилы».',
+    stats: { hp: 420, damage: 46, armor: 16, range: 2.0, speed: 5.0, atkCooldown: 1.05 },
+    aura: { name: 'Покров Могилы', radius: 6.5, description: '+10 брони союзным героям Нежити рядом (не складывается)', armor: 10, factionOnly: 'undead', heroesOnly: true, nonStackingKey: 'undead_dk_armor' },
+    tier2A: { id: 'branchA', name: 'Могильный панцирь', description: 'Итоговый бонус брони ауры становится +15', modifiers: { auraArmorSet: 15 } },
+    tier2B: { id: 'branchB', name: 'Жнец без головы', description: '+30% урона', modifiers: { damageMult: 1.3 } },
+    tier3A: { id: 'branchA', name: 'Цитадель мёртвых', description: 'Итоговый бонус брони ауры становится +20', modifiers: { auraArmorSet: 20 } },
+    tier3B: { id: 'branchB', name: 'Клинок Забвения', description: '+40% урона и +30% HP', modifiers: { damageMult: 1.4, hpMult: 1.3 } },
+  },
+  {
+    id: 'undead_wraith',
+    name: 'Умертвие',
+    faction: 'undead',
+    classes: ['tank', 'summoner'],
+    tier: 5,
+    cost: 5,
+    description: '«Бесконечная Жатва»: +1 скелет к каждому призыву скелетов (Некромант, Лич, Костяной Дракон, синергия Нежити) и +1/+2 к личному лимиту скелетов (до 8/9), пока живо (не складывается).',
+    stats: { hp: 720, damage: 38, armor: 26, range: 2.0, speed: 3.8, atkCooldown: 1.2, skeletonSummonBonus: 1 },
+    tier2A: { id: 'branchA', name: 'Бездонный склеп', description: 'Итоговый бонус «Бесконечной Жатвы» становится +2 скелета за призыв', modifiers: { skeletonSummonBonusSet: 2 } },
+    tier2B: { id: 'branchB', name: 'Бесплотная броня', description: '+35% HP', modifiers: { hpMult: 1.35 } },
+    tier3A: { id: 'branchA', name: 'Владыка Жатвы', description: 'Призываемые скелеты получают +25% HP и +20% урона', modifiers: { skeletonStatHpMultAdd: 0.25, skeletonStatDmgMultAdd: 0.2 } },
+    tier3B: { id: 'branchB', name: 'Саван Смерти', description: '+50% HP и аура (R=6.5): +8 брони союзным героям Нежити (не складывается)', modifiers: { hpMult: 1.5, auraRadiusSet: 6.5, auraArmorSet: 8, auraFactionOnly: 'undead', auraHeroesOnly: true, auraNonStackingKey: 'undead_wraith_armor' } },
   },
 ];

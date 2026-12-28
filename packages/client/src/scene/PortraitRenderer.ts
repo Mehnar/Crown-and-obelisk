@@ -50,7 +50,12 @@ function renderPortraitsInto(target: Record<string, string>, filterIds?: Set<str
       rig.root.rotation.y = 0.32;
       holder.add(rig.root);
 
-      const isBig = def.id.includes('dragon') || def.id === 'light_catapult' || def.id === 'light_archangel';
+      const isBig =
+        def.id.includes('dragon') ||
+        def.id === 'light_catapult' ||
+        def.id === 'light_archangel' ||
+        def.id === 'light_titan' ||
+        def.id === 'undead_wraith';
       const isFly = def.id.includes('dragon') || def.id === 'light_griffin';
       if (rig.isCustomModel) {
         camera.position.set(0, isFly ? 3.2 : isBig ? 2.55 : 2.15, isFly ? 8.8 : isBig ? 6.8 : 5.6);
@@ -75,7 +80,7 @@ function renderPortraitsInto(target: Record<string, string>, filterIds?: Set<str
 }
 
 /**
- * Generates crisp 3D portrait PNG dataURLs for all 18 heroes once at startup
+ * Generates crisp 3D portrait PNG dataURLs for all heroes once at startup
  * using a temporary offscreen WebGL renderer, then immediately disposes it.
  */
 export function generateHeroPortraits(): Record<string, string> {

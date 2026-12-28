@@ -140,6 +140,7 @@ export interface SelfPlayerState {
   name: string;
   playerIndex: number;
   color: string;
+  cosmeticFaction: FactionId;
   isBot: boolean;
   alive: boolean;
   hp: number;
@@ -169,6 +170,7 @@ export interface PublicEnemyView {
   name: string;
   playerIndex: number;
   color: string;
+  cosmeticFaction: FactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;
@@ -371,6 +373,7 @@ export interface LobbyPlayerSlot {
   slotIndex: number;
   playerId: string | null;
   name: string;
+  faction: FactionId;
   isBot: boolean;
   connected: boolean;
   isHost: boolean;
