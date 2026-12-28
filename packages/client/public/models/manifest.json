@@ -30,11 +30,9 @@
     },
     "dark_devil": {
       "file": "dark_devil.fbx",
-      "scale": 1.04,
+      "scale": 1.08,
       "rotationY": 0,
       "yOffset": 0,
-      "tint": "#ef4444",
-      "wings": "demon",
       "animStyle": "heavy"
     },
     "dark_dragon": {
@@ -50,9 +48,8 @@
       "file": "dark_efreet.fbx",
       "scale": 1.02,
       "rotationY": 0,
-      "yOffset": 0.35,
-      "tint": "#ff7b54",
-      "animStyle": "claw"
+      "yOffset": 0,
+      "animStyle": "heavy"
     },
     "dark_imp_master": {
       "file": "dark_imp_master.fbx",
@@ -96,11 +93,9 @@
     },
     "light_angel": {
       "file": "light_angel.fbx",
-      "scale": 0.98,
+      "scale": 1,
       "rotationY": 0,
       "yOffset": 0,
-      "tint": "#fffbeb",
-      "wings": "angel",
       "animStyle": "shield"
     },
     "light_archangel": {
@@ -164,11 +159,10 @@
     },
     "light_titan": {
       "file": "light_titan.fbx",
-      "scale": 1.08,
+      "scale": 1.12,
       "rotationY": 0,
       "yOffset": 0,
-      "tint": "#f8fafc",
-      "animStyle": "cast"
+      "animStyle": "heavy"
     },
     "obs_pillar": {
       "file": "obs_pillar.glb",
@@ -226,10 +220,9 @@
     },
     "undead_death_knight": {
       "file": "undead_death_knight.fbx",
-      "scale": 1.04,
+      "scale": 1.05,
       "rotationY": 0,
       "yOffset": 0,
-      "tint": "#9cb8b2",
       "animStyle": "heavy"
     },
     "undead_dragon": {
@@ -283,10 +276,9 @@
     },
     "undead_wraith": {
       "file": "undead_wraith.fbx",
-      "scale": 1.06,
+      "scale": 1.04,
       "rotationY": 0,
-      "yOffset": 0.25,
-      "tint": "#99f6e4",
+      "yOffset": 0,
       "animStyle": "heavy"
     }
   },
