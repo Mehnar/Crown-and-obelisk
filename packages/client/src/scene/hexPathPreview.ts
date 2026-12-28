@@ -14,9 +14,10 @@ function key(q: number, r: number): string {
   return `${q},${r}`;
 }
 
-function passable(tile: ArenaHexTile | undefined): boolean {
+function passable(tile: ArenaHexTile | undefined, map: ArenaMap): boolean {
   if (!tile) return false;
-  return tile.kind !== 'river' && tile.kind !== 'rock' && tile.kind !== 'tree';
+  if (tile.kind === 'river' || tile.kind === 'rock' || tile.kind === 'tree') return false;
+  return Math.hypot(tile.x - map.obeliskPos.x, tile.z - map.obeliskPos.z) >= 4.6;
 }
 
 function worldToHex(x: number, z: number, radius: number): { q: number; r: number } {
@@ -61,10 +62,11 @@ function findNearestPassable(
   x: number,
   z: number,
   radius: number,
+  map: ArenaMap,
 ): ArenaHexTile | null {
   const s = worldToHex(x, z, radius);
   const direct = tileMap.get(key(s.q, s.r));
-  if (passable(direct)) return direct!;
+  if (passable(direct, map)) return direct!;
   const visited = new Set<string>([key(s.q, s.r)]);
   let frontier = [s];
   for (let d = 0; d < 8 && frontier.length > 0; d++) {
@@ -79,7 +81,7 @@ function findNearestPassable(
         if (visited.has(nk)) continue;
         visited.add(nk);
         const t = tileMap.get(nk);
-        if (passable(t)) {
+        if (passable(t, map)) {
           const d2 = (t!.x - x) ** 2 + (t!.z - z) ** 2;
           if (d2 < bestD2) {
             bestD2 = d2;
@@ -102,13 +104,14 @@ function segmentClear(
   az: number,
   bx: number,
   bz: number,
+  map: ArenaMap,
 ): boolean {
   const dist = Math.hypot(bx - ax, bz - az);
   const steps = Math.max(2, Math.ceil(dist / 0.9));
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const h = worldToHex(ax + (bx - ax) * t, az + (bz - az) * t, radius);
-    if (!passable(tileMap.get(key(h.q, h.r)))) return false;
+    if (!passable(tileMap.get(key(h.q, h.r)), map)) return false;
   }
   return true;
 }
@@ -125,12 +128,12 @@ export function computeClientPreviewPath(
   goalZ: number,
 ): Vec2[] {
   const { tileMap, pathCache } = getGrid(map);
-  if (segmentClear(tileMap, map.hexRadius, startX, startZ, goalX, goalZ)) {
+  if (segmentClear(tileMap, map.hexRadius, startX, startZ, goalX, goalZ, map)) {
     return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
   }
 
-  const sTile = findNearestPassable(tileMap, startX, startZ, map.hexRadius);
-  const gTile = findNearestPassable(tileMap, goalX, goalZ, map.hexRadius);
+  const sTile = findNearestPassable(tileMap, startX, startZ, map.hexRadius, map);
+  const gTile = findNearestPassable(tileMap, goalX, goalZ, map.hexRadius, map);
   if (!sTile || !gTile) return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
 
   const sKey = key(sTile.q, sTile.r);
@@ -169,7 +172,7 @@ export function computeClientPreviewPath(
       const nk = key(curTile.q + dq, curTile.r + dr);
       if (closed.has(nk)) continue;
       const nt = tileMap.get(nk);
-      if (!passable(nt)) continue;
+      if (!passable(nt, map)) continue;
       const step = nt!.kind === 'bridge' ? 0.96 : 1.0;
       const tg = curG + step;
       if (tg < (gScore.get(nk) ?? Infinity)) {
@@ -204,7 +207,7 @@ export function computeClientPreviewPath(
   while (i < raw.length) {
     let best = i;
     for (let j = raw.length - 1; j > i; j--) {
-      if (segmentClear(tileMap, map.hexRadius, cx, cz, raw[j].x, raw[j].z)) {
+      if (segmentClear(tileMap, map.hexRadius, cx, cz, raw[j].x, raw[j].z, map)) {
         best = j;
         break;
       }

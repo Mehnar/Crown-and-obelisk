@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE, HEROES, HERO_MAP } from '@crown/data';
+import { BALANCE, HEROES, HERO_MAP, SPELLS } from '@crown/data';
 import { castGuildSpell, createBattleState, stepBattle } from '../combat.js';
 import { generateArenaMap, isGroundConnected } from '../map.js';
 import { MatchEngine } from '../match.js';
@@ -186,7 +186,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(g1.isFlying).toBe(true);
     expect(g1.frameMoveSpeedMult).toBeCloseTo(1 + BALANCE.stablesGroundSpeedMult, 2);
 
-    // Mage Tower boosts Guild global spell damage by +40%
+    // Mage Tower boosts Guild global spell damage by +30%
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
     const hpBefore = e1.hp;
     const baseNoObjBattle = createBattleState(2, [p1, p2, p3], map, new SeededRng(555), []);
@@ -195,7 +195,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(castGuildSpell(baseNoObjBattle, p1, e1Base.x, e1Base.z).ok).toBe(true);
     const dmgWithTower = hpBefore - e1.hp;
     const dmgWithout = e1Base.maxHp - e1Base.hp;
-    expect(dmgWithTower).toBeGreaterThan(dmgWithout * 1.3);
+    expect(dmgWithTower).toBeGreaterThan(dmgWithout * 1.22);
 
     // Gold Mine (+2g next round) & Obelisk Shard (-3 HP bypassing shield, skipping capture round)
     const eng = new MatchEngine(
@@ -372,5 +372,139 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
       }
     }
     expect(closePairs).toBe(0);
+  });
+
+  it('resolves melee duel on opposite sides of the Obelisk and winner captures it', () => {
+    const map = generateArenaMap(3, 912);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e1', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(912);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+
+    // Place both melee units on exact opposite rims of the Obelisk capture circle
+    g1.x = map.obeliskPos.x - 6.6;
+    g1.z = map.obeliskPos.z;
+    e1.x = map.obeliskPos.x + 6.6;
+    e1.z = map.obeliskPos.z;
+
+    let bothDamaged = false;
+    for (let i = 0; i < 600 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (g1.hp < g1.maxHp && e1.hp < e1.maxHp) bothDamaged = true;
+      if (battle.obelisk.ownerPlayerId !== null) break;
+    }
+
+    expect(bothDamaged).toBe(true);
+    expect(g1.alive !== e1.alive).toBe(true);
+    const winnerId = g1.alive ? 'p1' : 'p2';
+    expect(battle.obelisk.ownerPlayerId).toBe(winnerId);
+  });
+
+  it('resolves melee duel at a neutral object, captures WP1, and continues to WP2 (obelisk)', () => {
+    const map = generateArenaMap(3, 615);
+    const obj = map.mapObjects[0];
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', {
+        slotIndex: 0,
+        star: 2,
+        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e1', 'dark_orc', {
+        slotIndex: 0,
+        star: 1,
+        waypoints: [{ kind: 'map_object', objectId: obj.id }],
+      }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(615);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+
+    g1.x = obj.x - 3.8;
+    g1.z = obj.z;
+    e1.x = obj.x + 3.8;
+    e1.z = obj.z;
+
+    for (let i = 0; i < 800 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (battle.mapObjects[0].ownerPlayerId === 'p1' && battle.obelisk.ownerPlayerId === 'p1') {
+        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+        break;
+      }
+    }
+
+    expect(e1.alive).toBe(false);
+    expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(g1.waypointIndex).toBe(2);
+  });
+
+  it('ground melee prioritizes reachable ground enemy over hovering flyer over river', () => {
+    const map = generateArenaMap(3, 303);
+    const nav = getNavGrid(map);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('f_river', 'light_griffin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('e_ground', 'dark_orc', { slotIndex: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(303);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    const fRiver = battle.units.find((u) => u.heroUid === 'f_river')!;
+    const eGround = battle.units.find((u) => u.heroUid === 'e_ground')!;
+
+    // Pick a river tile near the Obelisk for the hovering flyer, and a passable tile nearby for g1 and eGround
+    const riverTile = map.hexTiles.find(
+      (t) => t.kind === 'river' && Math.hypot(t.x - map.obeliskPos.x, t.z - map.obeliskPos.z) < 16,
+    )!;
+    const bankTile = nav.findNearestPassableHex(riverTile.x, riverTile.z)!;
+    // Place g1 on bankTile, flyer hovering right over riverTile (~3.8 units away), ground enemy on passable tile (~5.5 away)
+    g1.x = bankTile.x;
+    g1.z = bankTile.z;
+    fRiver.x = riverTile.x;
+    fRiver.z = riverTile.z;
+
+    const otherGroundTile = map.hexTiles.find(
+      (t) =>
+        nav.isNavPassable(t) &&
+        Math.hypot(t.x - g1.x, t.z - g1.z) > 4.0 &&
+        Math.hypot(t.x - g1.x, t.z - g1.z) < 6.8 &&
+        !nav.doesSegmentCrossRiver(g1.x, g1.z, t.x, t.z),
+    )!;
+    eGround.x = otherGroundTile.x;
+    eGround.z = otherGroundTile.z;
+
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(g1.targetId).toBe(eGround.id);
+    expect(g1.targetId).not.toBe(fRiver.id);
+  });
+
+  it('applies Grave Golem and Chaos Meteor balance nerfs', () => {
+    const golem = HERO_MAP['undead_golem'];
+    expect(golem.stats.damage).toBe(18);
+    expect(golem.aura?.enemyBurnDps).toBe(4);
+    expect(golem.tier2A.modifiers.deathExplodeRatio).toBe(0.16);
+    expect(golem.tier2A.modifiers.deathExplodeRadius).toBe(3.5);
+    expect(golem.tier2A.modifiers.auraEnemyBurnAdd).toBe(5);
+    expect(golem.tier3B.modifiers.reflectBonus).toBe(0.22);
+
+    const meteor = SPELLS.find((s) => s.id === 'dark_chaos_meteor')!;
+    expect(meteor.radius).toBe(5.5);
+    expect(meteor.damageBase).toBe(95);
+    expect(meteor.dotDps).toBe(14);
+    expect(meteor.stunDuration).toBe(1.0);
   });
 });

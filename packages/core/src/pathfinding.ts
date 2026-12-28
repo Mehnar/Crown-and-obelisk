@@ -53,13 +53,24 @@ function hexDistance(aq: number, ar: number, bq: number, br: number): number {
 export class HexNavGrid {
   public readonly hexRadius: number;
   public readonly tileMap = new Map<string, ArenaHexTile>();
+  private readonly blockedCoreKeys = new Set<string>();
   private pathCache = new Map<string, ArenaHexTile[]>();
 
   constructor(map: ArenaMap) {
     this.hexRadius = map.hexRadius;
     for (const tile of map.hexTiles) {
-      this.tileMap.set(hexKey(tile.q, tile.r), tile);
+      const k = hexKey(tile.q, tile.r);
+      this.tileMap.set(k, tile);
+      // Ring 0 & Ring 1 sit inside the solid Obelisk altar collision cylinder (r ≈ 4.35 + unit.radius)
+      if (Math.hypot(tile.x - map.obeliskPos.x, tile.z - map.obeliskPos.z) < 4.6) {
+        this.blockedCoreKeys.add(k);
+      }
     }
+  }
+
+  public isNavPassable(tile: ArenaHexTile | undefined): boolean {
+    if (!isGroundPassableTile(tile)) return false;
+    return !this.blockedCoreKeys.has(hexKey(tile!.q, tile!.r));
   }
 
   public getTileAtWorld(x: number, z: number): ArenaHexTile | undefined {
@@ -71,7 +82,7 @@ export class HexNavGrid {
     const start = worldToHex(x, z, this.hexRadius);
     const startKey = hexKey(start.q, start.r);
     const direct = this.tileMap.get(startKey);
-    if (isGroundPassableTile(direct)) return direct!;
+    if (this.isNavPassable(direct)) return direct!;
 
     // BFS outward to find closest passable hex (break ties by world distance)
     const visited = new Set<string>([startKey]);
@@ -88,7 +99,7 @@ export class HexNavGrid {
           if (visited.has(nk)) continue;
           visited.add(nk);
           const tile = this.tileMap.get(nk);
-          if (tile && isGroundPassableTile(tile)) {
+          if (tile && this.isNavPassable(tile)) {
             const dx = tile.x - x;
             const dz = tile.z - z;
             const d2 = dx * dx + dz * dz;
@@ -108,7 +119,7 @@ export class HexNavGrid {
     let best: ArenaHexTile | null = null;
     let bestD2 = Infinity;
     for (const t of this.tileMap.values()) {
-      if (!isGroundPassableTile(t)) continue;
+      if (!this.isNavPassable(t)) continue;
       const d2 = (t.x - x) ** 2 + (t.z - z) ** 2;
       if (d2 < bestD2) {
         bestD2 = d2;
@@ -130,11 +141,11 @@ export class HexNavGrid {
     return false;
   }
 
-  public isSegmentClearForGround(ax: number, az: number, bx: number, bz: number, margin = 0.55): boolean {
+  public isSegmentClearForGround(ax: number, az: number, bx: number, bz: number, margin = 0.78): boolean {
     const dx = bx - ax;
     const dz = bz - az;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.1) return isGroundPassableTile(this.getTileAtWorld(ax, az));
+    if (dist < 0.1) return this.isNavPassable(this.getTileAtWorld(ax, az));
     const nx = -dz / dist;
     const nz = dx / dist;
     const steps = Math.max(2, Math.ceil(dist / 0.85));
@@ -142,10 +153,10 @@ export class HexNavGrid {
       const t = i / steps;
       const px = ax + dx * t;
       const pz = az + dz * t;
-      if (!isGroundPassableTile(this.getTileAtWorld(px, pz))) return false;
+      if (!this.isNavPassable(this.getTileAtWorld(px, pz))) return false;
       if (margin > 0) {
-        if (!isGroundPassableTile(this.getTileAtWorld(px + nx * margin, pz + nz * margin))) return false;
-        if (!isGroundPassableTile(this.getTileAtWorld(px - nx * margin, pz - nz * margin))) return false;
+        if (!this.isNavPassable(this.getTileAtWorld(px + nx * margin, pz + nz * margin))) return false;
+        if (!this.isNavPassable(this.getTileAtWorld(px - nx * margin, pz - nz * margin))) return false;
       }
     }
     return true;
@@ -192,7 +203,7 @@ export class HexNavGrid {
         const nk = hexKey(curTile.q + dq, curTile.r + dr);
         if (closed.has(nk)) continue;
         const nTile = this.tileMap.get(nk);
-        if (!isGroundPassableTile(nTile)) continue;
+        if (!this.isNavPassable(nTile)) continue;
 
         // Slight preference for crossing bridges cleanly rather than grazing bank edges
         const stepCost = nTile!.kind === 'bridge' ? 0.96 : 1.0;
@@ -225,7 +236,7 @@ export class HexNavGrid {
   }
 
   public findGroundPath(startX: number, startZ: number, goalX: number, goalZ: number): Vec2[] {
-    if (this.isSegmentClearForGround(startX, startZ, goalX, goalZ, 0.45)) {
+    if (this.isSegmentClearForGround(startX, startZ, goalX, goalZ, 0.78)) {
       return [{ x: goalX, z: goalZ }];
     }
 
@@ -238,7 +249,7 @@ export class HexNavGrid {
 
     // Build point sequence ending at exact world goal if goal itself is passable
     const pts: Vec2[] = raw.map((t) => ({ x: t.x, z: t.z }));
-    if (isGroundPassableTile(this.getTileAtWorld(goalX, goalZ))) {
+    if (this.isNavPassable(this.getTileAtWorld(goalX, goalZ))) {
       const last = pts[pts.length - 1];
       if (Math.hypot(last.x - goalX, last.z - goalZ) > 0.6) {
         pts.push({ x: goalX, z: goalZ });
@@ -253,7 +264,7 @@ export class HexNavGrid {
     while (idx < pts.length) {
       let best = idx;
       for (let j = pts.length - 1; j > idx; j--) {
-        if (this.isSegmentClearForGround(curX, curZ, pts[j].x, pts[j].z, 0.5)) {
+        if (this.isSegmentClearForGround(curX, curZ, pts[j].x, pts[j].z, 0.78)) {
           best = j;
           break;
         }

@@ -1330,6 +1330,7 @@ export function stepBattle(
       allWaypointsDone,
       isSiegeRush && u.playerId === soleSurvivorId,
       needsObjectiveCapture && u.playerId === soleSurvivorId,
+      battle.mapObjects,
     );
     let desiredX = 0;
     let desiredZ = 0;
@@ -1440,14 +1441,38 @@ export function stepBattle(
         }
       } else {
         u.targetId = null;
-        if (
+        const isLoneRangedVsTower =
+          activeWaypoint?.kind === 'castle' &&
+          !unitSiegeRush &&
+          isSquishyRanged(u) &&
+          !findFlankMeleeEscort(u, livingUnits, false) &&
+          battle.towers.some((t) => t.alive && t.playerIndex === activeWaypoint.playerIndex);
+        if (isLoneRangedVsTower) {
+          const enemyTower = battle.towers.find(
+            (t) => t.alive && t.playerIndex === activeWaypoint.playerIndex,
+          );
+          const safeDist = BALANCE.fortifications.towerRange + 1.5;
+          if (enemyTower && dist(u.x, u.z, enemyTower.x, enemyTower.z) <= safeDist + 0.6) {
+            shouldMove = false;
+          } else {
+            const wpPos = getWaypointWorldPos(
+              u,
+              activeWaypoint,
+              map,
+              battle.castles,
+              battle.mapObjects,
+            );
+            desiredX = wpPos.x;
+            desiredZ = wpPos.z;
+          }
+        } else if (
           activeWaypoint?.kind === 'obelisk' &&
-          dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 1.2
+          dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius - 0.6
         ) {
           shouldMove = false;
         } else if (activeWaypoint?.kind === 'map_object') {
           const obj = battle.mapObjects.find((o) => o.id === activeWaypoint.objectId);
-          if (obj && dist(u.x, u.z, obj.x, obj.z) <= obj.captureRadius - 1.0) {
+          if (obj && dist(u.x, u.z, obj.x, obj.z) <= obj.captureRadius - 0.7) {
             shouldMove = false;
           } else if (obj) {
             desiredX = obj.x;
@@ -1503,9 +1528,9 @@ export function stepBattle(
       if (!u.isFlying) {
         const goalDist = dist(u.x, u.z, desiredX, desiredZ);
         const needsPath =
-          goalDist > 3.2 &&
+          goalDist > 1.6 &&
           (navGrid.doesSegmentCrossRiver(u.x, u.z, desiredX, desiredZ) ||
-            !navGrid.isSegmentClearForGround(u.x, u.z, desiredX, desiredZ, 0.45));
+            !navGrid.isSegmentClearForGround(u.x, u.z, desiredX, desiredZ, 0.65));
         if (needsPath) {
           const goalTile = navGrid.findNearestPassableHex(desiredX, desiredZ);
           const goalKey = goalTile ? `${goalTile.q},${goalTile.r}` : `${Math.round(desiredX)},${Math.round(desiredZ)}`;
@@ -1513,7 +1538,7 @@ export function stepBattle(
           if (!u.cachedPath || u.cachedPath.length === 0 || u.cachedPathGoalKey !== goalKey || u.cachedPathRepathTimer <= 0) {
             u.cachedPath = navGrid.findGroundPath(u.x, u.z, desiredX, desiredZ);
             u.cachedPathGoalKey = goalKey;
-            u.cachedPathRepathTimer = 0.5;
+            u.cachedPathRepathTimer = 0.35;
           }
           while (u.cachedPath.length > 1 && dist(u.x, u.z, u.cachedPath[0].x, u.cachedPath[0].z) <= 1.8) {
             u.cachedPath.shift();
@@ -1545,8 +1570,9 @@ export function stepBattle(
           if (od2 > 0.0001 && od2 < minDist * minDist) {
             const od = Math.sqrt(od2);
             const push = (minDist - od) / minDist;
-            sepX += (ox / od) * push * 1.45;
-            sepZ += (oz / od) * push * 1.45;
+            const friendlyScale = other.playerId === u.playerId ? 0.55 : 1.0;
+            sepX += (ox / od) * push * 1.45 * friendlyScale;
+            sepZ += (oz / od) * push * 1.45 * friendlyScale;
           }
         }
         dirX += sepX;
@@ -1585,7 +1611,12 @@ export function stepBattle(
           const strength = Math.min(1.5, ((trigger - od) / 1.4) * (0.65 + toward * 1.0));
           let tx = -nz;
           let tz = nx;
-          if (tx * baseX + tz * baseZ < 0) {
+          const tDot = tx * baseX + tz * baseZ;
+          if (Math.abs(tDot) < 0.15) {
+            const sign = (u.id.charCodeAt(u.id.length - 1) & 1) === 0 ? 1 : -1;
+            tx = -nz * sign;
+            tz = nx * sign;
+          } else if (tDot < 0) {
             tx = nz;
             tz = -nx;
           }
@@ -1647,7 +1678,7 @@ export function stepBattle(
         if (!b.alive || a.isFlying !== b.isFlying) continue;
         const dx = a.x - b.x;
         const dz = a.z - b.z;
-        const minDist = (a.radius + b.radius) * 0.98;
+        const minDist = (a.radius + b.radius) * (a.playerId === b.playerId ? 0.62 : 0.98);
         const d2 = dx * dx + dz * dz;
         if (d2 < minDist * minDist) {
           const d = Math.sqrt(d2) || 0.001;
@@ -2077,12 +2108,13 @@ function selectTarget(
   towers: TowerEntity[],
   castles: CastleEntity[],
   suddenDeathActive: boolean,
-  _map: ArenaMap,
+  map: ArenaMap,
   navGrid: HexNavGrid,
   activeWaypoint: WaypointTarget | null,
   allWaypointsDone: boolean,
   isSiegeRush = false,
   finishingCapture = false,
+  mapObjects: MapObjectRuntimeState[] = [],
 ): SelectedTarget | null {
   const isCastleWp = activeWaypoint?.kind === 'castle';
   const preferredIdx = isCastleWp ? activeWaypoint.playerIndex : null;
@@ -2091,19 +2123,52 @@ function selectTarget(
     castles.some((c) => c.playerIndex === preferredIdx && c.alive && !c.shieldActive);
   const isMeleeGround = !u.isFlying && u.range <= 3.5;
 
+  // Objective contesting zone: once near Obelisk or target neutral object, engage any reachable defender in its ring
+  let contestCenter: Vec2 | null = null;
+  let contestRadius = 0;
+  if (activeWaypoint?.kind === 'obelisk') {
+    if (dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 2.5) {
+      contestCenter = map.obeliskPos;
+      contestRadius = map.obeliskCaptureRadius + 3.5;
+    }
+  } else if (activeWaypoint?.kind === 'map_object') {
+    const obj = mapObjects.find((o) => o.id === activeWaypoint.objectId);
+    if (obj && dist(u.x, u.z, obj.x, obj.z) <= obj.captureRadius + 2.5) {
+      contestCenter = { x: obj.x, z: obj.z };
+      contestRadius = obj.captureRadius + 3.5;
+    }
+  }
+
+  const isEnemyReachableOnGround = (e: UnitEntity, d: number): boolean => {
+    if (u.isFlying || u.range > 3.5) return true;
+    if (d <= u.range + e.radius + 0.6) return true;
+    return isGroundPassableTile(navGrid.getTileAtWorld(e.x, e.z));
+  };
+
   const canEngageUnit = (e: UnitEntity, d: number): boolean => {
     if (!isMeleeGround || allWaypointsDone || isSiegeRush) return true;
     if (d <= u.range + e.radius + 0.6) return true;
-    return !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
+    return isEnemyReachableOnGround(e, d) && !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
   };
 
-  // Target stickiness: keep fighting current alive enemy in skirmish radius until defeated
+  const isRangedTraveling =
+    !allWaypointsDone && !suddenDeathActive && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
+
+  // Target stickiness: keep fighting current alive reachable enemy in skirmish radius until defeated
   if (u.targetId) {
     const existing = livingUnits.find((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId);
-    const stickyReach = allWaypointsDone ? 999 : Math.max(u.range + 3.0, 9.0);
     if (existing) {
       const ed = dist(u.x, u.z, existing.x, existing.z);
-      if (ed <= stickyReach && canEngageUnit(existing, ed)) {
+      const stickyReach = allWaypointsDone
+        ? 999
+        : isRangedTraveling
+          ? u.range + existing.radius + 0.8
+          : contestCenter
+            ? Math.max(contestRadius + 1.5, u.range + 2.0, 9.0)
+            : Math.max(u.range + 2.0, 9.0);
+      const inContest =
+        contestCenter !== null && dist(existing.x, existing.z, contestCenter.x, contestCenter.z) <= contestRadius;
+      if ((ed <= stickyReach || inContest) && canEngageUnit(existing, ed) && isEnemyReachableOnGround(existing, ed)) {
         const keep =
           !u.prioritizeBackline ||
           existing.classes.includes('ranged') ||
@@ -2123,42 +2188,94 @@ function selectTarget(
   }
 
   // Skirmish engagement radius:
-  // - All waypoints done -> hunt nearest enemy across the ENTIRE map (999)
+  // - All waypoints done / sudden death -> hunt nearest enemy across the ENTIRE map (999)
   // - Guard -> defend castle area (15.0)
-  // - Moving to WP1 / WP2 -> engage enemies within max(range + 1.5, meleeEngageRange = 5.0)
+  // - Ranged traveling outside objective zone -> only engage enemies strictly inside weapon range
+  // - Melee traveling -> BALANCE.meleeEngageRange (7.0)
   const aggroRange =
     allWaypointsDone || suddenDeathActive
       ? 999
       : activeWaypoint?.kind === 'guard'
         ? 15.0
-        : Math.max(u.range + 1.5, BALANCE.meleeEngageRange);
+        : isRangedTraveling
+          ? u.range
+          : BALANCE.meleeEngageRange;
 
   let bestBack: UnitEntity | null = null;
-  let bestBackD = aggroRange;
+  let bestBackD = Infinity;
   let bestUnit: UnitEntity | null = null;
-  let bestUnitD = aggroRange;
+  let bestUnitD = Infinity;
+  let fallbackBack: UnitEntity | null = null;
+  let fallbackBackD = Infinity;
+  let fallbackUnit: UnitEntity | null = null;
+  let fallbackUnitD = Infinity;
 
   for (const e of livingUnits) {
     if (!e.alive || e.playerId === u.playerId) continue;
     const d = dist(u.x, u.z, e.x, e.z);
-    if (d > aggroRange) continue;
+    const inContest =
+      contestCenter !== null && dist(e.x, e.z, contestCenter.x, contestCenter.z) <= contestRadius;
+    const maxDist = isRangedTraveling ? aggroRange + e.radius : aggroRange;
+    if (d > maxDist && !inContest) continue;
     if (!canEngageUnit(e, d)) continue;
-    if (
-      u.prioritizeBackline &&
-      (e.classes.includes('ranged') || e.classes.includes('mage')) &&
-      d <= (allWaypointsDone ? 18.0 : bestBackD)
-    ) {
-      bestBackD = d;
-      bestBack = e;
-    }
-    if (d <= bestUnitD) {
-      bestUnitD = d;
-      bestUnit = e;
+
+    const reachable = isEnemyReachableOnGround(e, d);
+    if (reachable) {
+      if (
+        u.prioritizeBackline &&
+        (e.classes.includes('ranged') || e.classes.includes('mage')) &&
+        d <= (allWaypointsDone ? 18.0 : maxDist) &&
+        d < bestBackD
+      ) {
+        bestBackD = d;
+        bestBack = e;
+      }
+      if (d < bestUnitD) {
+        bestUnitD = d;
+        bestUnit = e;
+      }
+    } else if (allWaypointsDone || isSiegeRush) {
+      if (
+        u.prioritizeBackline &&
+        (e.classes.includes('ranged') || e.classes.includes('mage')) &&
+        d <= 18.0 &&
+        d < fallbackBackD
+      ) {
+        fallbackBackD = d;
+        fallbackBack = e;
+      }
+      if (d < fallbackUnitD) {
+        fallbackUnitD = d;
+        fallbackUnit = e;
+      }
     }
   }
 
   if (bestBack) return { kind: 'unit', id: bestBack.id, x: bestBack.x, z: bestBack.z, extraRadius: bestBack.radius, unit: bestBack };
   if (bestUnit) return { kind: 'unit', id: bestUnit.id, x: bestUnit.x, z: bestUnit.z, extraRadius: bestUnit.radius, unit: bestUnit };
+
+  // Ally skirmish assist: melee units traveling join allies fighting nearby instead of idling past the skirmish
+  if (isMeleeGround && !allWaypointsDone && activeWaypoint?.kind !== 'guard') {
+    let assistTarget: UnitEntity | null = null;
+    let assistDist = Infinity;
+    for (const ally of livingUnits) {
+      if (!ally.alive || ally === u || ally.playerId !== u.playerId || !ally.targetId) continue;
+      if (dist(u.x, u.z, ally.x, ally.z) > 7.5) continue;
+      const e = livingUnits.find((cand) => cand.alive && cand.id === ally.targetId && cand.playerId !== u.playerId);
+      if (!e) continue;
+      const td = dist(u.x, u.z, e.x, e.z);
+      if (td <= 10.5 && td < assistDist && canEngageUnit(e, td) && isEnemyReachableOnGround(e, td)) {
+        assistDist = td;
+        assistTarget = e;
+      }
+    }
+    if (assistTarget) {
+      return { kind: 'unit', id: assistTarget.id, x: assistTarget.x, z: assistTarget.z, extraRadius: assistTarget.radius, unit: assistTarget };
+    }
+  }
+
+  if (fallbackBack) return { kind: 'unit', id: fallbackBack.id, x: fallbackBack.x, z: fallbackBack.z, extraRadius: fallbackBack.radius, unit: fallbackBack };
+  if (fallbackUnit) return { kind: 'unit', id: fallbackUnit.id, x: fallbackUnit.x, z: fallbackUnit.z, extraRadius: fallbackUnit.radius, unit: fallbackUnit };
 
   // Lone ranged flanker vs live enemy tower: refuse to suicide under tower; pivot to rear-flank enemy army!
   const loneRangedOnCastle =
