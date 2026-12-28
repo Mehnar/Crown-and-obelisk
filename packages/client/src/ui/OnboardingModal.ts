@@ -227,7 +227,7 @@ export class OnboardingModal {
           <h4>🧭 Цикл раунда и бесплатные приказы</h4>
           <ul class="onb-list">
             <li><strong>${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой</strong> (итоги раунда: ${BALANCE.roundSummarySec}с).</li>
-            <li><strong>ЛКМ-рамка</strong> выделяет отряд (<code>Shift + ЛКМ</code> добавляет героя). <strong>ПКМ</strong> по объекту/Обелиску/замку ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>.</li>
+            <li><strong>ЛКМ-рамка</strong> выделяет отряд (<code>Shift + ЛКМ</code> добавляет героя). <strong>ПКМ</strong> по объекту/Обелиску/замку врага (или своему замку — <strong>🛡 Охрана</strong>) ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>.</li>
             <li>Все перестановки и назначение маршрутов <strong>полностью бесплатны</strong>.</li>
           </ul>
         </div>
@@ -239,6 +239,7 @@ export class OnboardingModal {
             <li><strong>3. Помощь союзникам:</strong> правило работает для <strong>всех</strong> юнитов (пеших, летающих и дальников). Если в радиусе атаки союзник сражается с врагом, юнит <strong>обязан подключиться к бою</strong> с его противником (или с врагом, встреченным на пути к нему).</li>
             <li><strong>4. Приоритет достижимых целей:</strong> пешие бойцы ближнего боя не залипают на летунах над водой/скалами, пока есть достижимые цели.</li>
             <li><strong>5. После точек:</strong> когда 1–2 точки выполнены и вражеские юниты уничтожены, отряд идёт атаковать <strong>ближайший вражеский замок до щита</strong>, а затем — <strong>следующий вражеский замок</strong> (пока не истечёт время боя).</li>
+            <li><strong>6. 🛡 Охрана:</strong> юнит держит позицию перед своим замком (агро в радиусе <strong>15</strong>, поводок <strong>26</strong>). Если рядом с замком нет врагов, охрана автоматически снимается через <strong>14 сек</strong> боя или при захвате Обелиска противником — после чего юнит идёт ко 2-й точке или в атаку.</li>
           </ul>
         </div>
       `;
@@ -269,7 +270,7 @@ export class OnboardingModal {
         </div>
         <div class="guide-section">
           <h4>✨ Глобальная магия <code>[2]</code> (зависит от доминирующей фракции)</h4>
-          <p class="guide-note">Усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}) и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
+          <p class="guide-note">Выбирается по большинству уникальных героев на поле (при равенстве приоритет: <strong>Свет → Падшие → Нежить</strong>). Усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}) и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
           <div class="guide-obj-grid" style="grid-template-columns:1fr;">
             ${SPELLS.map(
               (sp) => `

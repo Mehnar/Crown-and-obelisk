@@ -1024,7 +1024,7 @@ export class PlanningHUD {
         </div>
         <div class="wp-quick-grid">
           <button class="btn btn-sm wp-target-btn" data-wp-kind="obelisk">🔷 Обелиск</button>
-          <button class="btn btn-sm wp-target-btn" data-wp-kind="guard">🛡 Охрана</button>
+          <button class="btn btn-sm wp-target-btn" data-wp-kind="guard" title="Держит позицию перед своим замком (агро R=15). Если врагов рядом нет, снимается через 14с или при захвате Обелиска врагом (также: ПКМ по своему замку).">🛡 Охрана</button>
           ${objects
             .map((o) => {
               const def = MAP_OBJECT_MAP[o.kind];
