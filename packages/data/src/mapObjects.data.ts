@@ -48,11 +48,11 @@ export const MAP_OBJECTS: MapObjectDef[] = [
   },
   {
     id: 'magic_carpet',
-    name: 'Ковёр-самолет',
-    shortName: 'Ковёр',
-    icon: '🧞',
-    color: '#ec4899',
+    name: 'Зал левитации',
+    shortName: 'Зал левитации',
+    icon: '🌀',
+    color: '#e879f9',
     spriteId: 'obj_magic_carpet',
-    description: 'Делает всех ваших пеших юнитов летающими (игнорируют реку, скалы и деревья).',
+    description: 'Поднимает всех ваших пеших юнитов в воздух (игнорируют реку, скалы и деревья).',
   },
 ];

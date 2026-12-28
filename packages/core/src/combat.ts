@@ -833,6 +833,7 @@ export function castBattleHorn(
       if (!isSameWaypoint(u.waypoints[u.waypointIndex], captureWaypoint)) {
         u.waypoints.splice(u.waypointIndex, 0, { ...captureWaypoint });
       }
+      u.targetId = null;
       u.cachedPath = undefined;
       u.cachedPathGoalKey = undefined;
     }
@@ -1496,6 +1497,7 @@ export function stepBattle(
           !unitSiegeRush &&
           isSquishyRanged(u) &&
           !findFlankMeleeEscort(u, livingUnits, false) &&
+          livingUnits.some((e) => e.alive && e.playerId !== u.playerId) &&
           battle.towers.some((t) => t.alive && t.playerIndex === activeWaypoint.playerIndex);
         if (isLoneRangedVsTower) {
           const enemyTower = battle.towers.find(
@@ -1553,8 +1555,8 @@ export function stepBattle(
       const isFlankOrRush = activeWaypoint?.kind === 'castle' || unitSiegeRush;
       const escort = isSquishyRanged(u) && isFlankOrRush ? findFlankMeleeEscort(u, livingUnits, unitSiegeRush) : null;
 
-      // Escort formation throttling: ranged units stay behind their tank so the tank takes tower fire first!
-      if (escort) {
+      // Escort formation throttling: ranged units stay behind a MOVING tank so the tank takes tower fire first!
+      if (escort && Math.hypot(escort.vx, escort.vz) > 0.5) {
         const uToGoal = dist(u.x, u.z, desiredX, desiredZ);
         const eToGoal = dist(escort.x, escort.z, desiredX, desiredZ);
         if (uToGoal < eToGoal + 2.8) {
@@ -2190,36 +2192,47 @@ function selectTarget(
     }
   }
 
-  const isEnemyReachableOnGround = (e: UnitEntity, d: number): boolean => {
+  const isEnemyReachableCommitted = (e: UnitEntity, d: number): boolean => {
     if (u.isFlying || u.range > 3.5) return true;
     if (d <= u.range + e.radius + 0.6) return true;
     return isGroundPassableTile(navGrid.getTileAtWorld(e.x, e.z));
   };
 
+  const isEnemyReachableOnGround = isEnemyReachableCommitted;
+
   const canEngageUnit = (e: UnitEntity, d: number): boolean => {
     if (!isMeleeGround || allWaypointsDone || isSiegeRush) return true;
     if (d <= u.range + e.radius + 0.6) return true;
-    return isEnemyReachableOnGround(e, d) && !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
+    return isEnemyReachableCommitted(e, d) && !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
   };
 
   const isRangedTraveling =
     !allWaypointsDone && !suddenDeathActive && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
 
-  // Target stickiness: keep fighting current alive reachable enemy in skirmish radius until defeated
+  // Fight-to-the-death target commitment:
+  // Once engaged with an alive reachable enemy, fight until one dies — unless out of range and a different enemy intercepts inside weapon range!
   if (u.targetId) {
     const existing = livingUnits.find((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId);
     if (existing) {
       const ed = dist(u.x, u.z, existing.x, existing.z);
-      const stickyReach = allWaypointsDone
-        ? 999
-        : isRangedTraveling
-          ? u.range + existing.radius + 0.8
-          : contestCenter
-            ? Math.max(contestRadius + 1.5, u.range + 2.0, 9.0)
-            : Math.max(u.range + 2.0, 9.0);
-      const inContest =
-        contestCenter !== null && dist(existing.x, existing.z, contestCenter.x, contestCenter.z) <= contestRadius;
-      if ((ed <= stickyReach || inContest) && canEngageUnit(existing, ed) && isEnemyReachableOnGround(existing, ed)) {
+      const guardWithinLeash = activeWaypoint?.kind !== 'guard' || ed <= 26.0;
+      if (guardWithinLeash && isEnemyReachableCommitted(existing, ed)) {
+        // Intercept check: if still chasing `existing` outside attack range and another reachable enemy steps directly into weapon range, fight the interceptor
+        if (ed > u.range + existing.radius) {
+          let intercept: UnitEntity | null = null;
+          let interceptD = Infinity;
+          for (const e of livingUnits) {
+            if (!e.alive || e.playerId === u.playerId || e.id === existing.id) continue;
+            const d = dist(u.x, u.z, e.x, e.z);
+            if (d <= u.range + e.radius && d < interceptD && isEnemyReachableCommitted(e, d) && canEngageUnit(e, d)) {
+              interceptD = d;
+              intercept = e;
+            }
+          }
+          if (intercept) {
+            return { kind: 'unit', id: intercept.id, x: intercept.x, z: intercept.z, extraRadius: intercept.radius, unit: intercept };
+          }
+        }
         const keep =
           !u.prioritizeBackline ||
           existing.classes.includes('ranged') ||
@@ -2305,17 +2318,20 @@ function selectTarget(
   if (bestBack) return { kind: 'unit', id: bestBack.id, x: bestBack.x, z: bestBack.z, extraRadius: bestBack.radius, unit: bestBack };
   if (bestUnit) return { kind: 'unit', id: bestUnit.id, x: bestUnit.x, z: bestUnit.z, extraRadius: bestUnit.radius, unit: bestUnit };
 
-  // Ally skirmish assist: melee units traveling join allies fighting nearby instead of idling past the skirmish
-  if (isMeleeGround && !allWaypointsDone && activeWaypoint?.kind !== 'guard') {
+  // Universal ally skirmish assist: ANY unit (melee, flying, or ranged) joins an ally fighting within attack/engage radius
+  if (!allWaypointsDone && activeWaypoint?.kind !== 'guard') {
+    const assistCheckRadius = Math.max(u.range + 1.5, BALANCE.meleeEngageRange);
+    const maxAssistEnemyDist = u.range > 3.5 ? u.range + 14.0 : 14.0;
     let assistTarget: UnitEntity | null = null;
     let assistDist = Infinity;
     for (const ally of livingUnits) {
       if (!ally.alive || ally === u || ally.playerId !== u.playerId || !ally.targetId) continue;
-      if (dist(u.x, u.z, ally.x, ally.z) > 7.5) continue;
+      if (dist(u.x, u.z, ally.x, ally.z) > assistCheckRadius + ally.radius) continue;
+      if (isMeleeGround && navGrid.doesSegmentCrossRiver(u.x, u.z, ally.x, ally.z)) continue;
       const e = livingUnits.find((cand) => cand.alive && cand.id === ally.targetId && cand.playerId !== u.playerId);
       if (!e) continue;
       const td = dist(u.x, u.z, e.x, e.z);
-      if (td <= 10.5 && td < assistDist && canEngageUnit(e, td) && isEnemyReachableOnGround(e, td)) {
+      if (td <= maxAssistEnemyDist && td < assistDist && isEnemyReachableCommitted(e, td)) {
         assistDist = td;
         assistTarget = e;
       }
@@ -2328,12 +2344,13 @@ function selectTarget(
   if (fallbackBack) return { kind: 'unit', id: fallbackBack.id, x: fallbackBack.x, z: fallbackBack.z, extraRadius: fallbackBack.radius, unit: fallbackBack };
   if (fallbackUnit) return { kind: 'unit', id: fallbackUnit.id, x: fallbackUnit.x, z: fallbackUnit.z, extraRadius: fallbackUnit.radius, unit: fallbackUnit };
 
-  // Lone ranged flanker vs live enemy tower: refuse to suicide under tower; pivot to rear-flank enemy army!
+  // Lone ranged flanker vs live enemy tower: refuse to suicide under tower while enemy units still live; pivot to rear-flank enemy army!
   const loneRangedOnCastle =
     isCastleWp &&
     !isSiegeRush &&
     isSquishyRanged(u) &&
-    !findFlankMeleeEscort(u, livingUnits, false);
+    !findFlankMeleeEscort(u, livingUnits, false) &&
+    livingUnits.some((e) => e.alive && e.playerId !== u.playerId);
   const liveNeighborTower =
     preferredIdx !== null &&
     towers.some((t) => t.alive && t.playerIndex === preferredIdx);
