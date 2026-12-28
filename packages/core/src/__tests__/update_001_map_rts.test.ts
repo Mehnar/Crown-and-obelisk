@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, HEROES, HERO_MAP, SPELLS } from '@crown/data';
-import { castGuildSpell, createBattleState, stepBattle } from '../combat.js';
+import { castBattleHorn, castGuildSpell, createBattleState, stepBattle } from '../combat.js';
 import { generateArenaMap, isGroundConnected } from '../map.js';
 import { MatchEngine } from '../match.js';
 import { getNavGrid, hexKey, isGroundPassableTile } from '../pathfinding.js';
@@ -506,5 +506,66 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(meteor.damageBase).toBe(95);
     expect(meteor.dotDps).toBe(14);
     expect(meteor.stunDuration).toBe(1.0);
+  });
+
+  it('Battle Horn rally to Obelisk clears upon entering capture circle so units engage enemies instead of stalling against the altar', () => {
+    const map = generateArenaMap(3, 912);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('r1', 'light_cleric', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e1', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(912);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const r1 = battle.units.find((u) => u.heroUid === 'r1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+
+    r1.x = map.obeliskPos.x;
+    r1.z = map.obeliskPos.z + 6.6;
+    e1.x = map.obeliskPos.x;
+    e1.z = map.obeliskPos.z - 6.6;
+
+    const res = castBattleHorn(battle, p1.id, map.obeliskPos.x, map.obeliskPos.z);
+    expect(res.ok).toBe(true);
+    expect(r1.rallyTarget).not.toBeNull();
+
+    for (let i = 0; i < 60 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    }
+
+    expect(r1.rallyTarget).toBeNull();
+    expect(e1.hp).toBeLessThan(e1.maxHp);
+  });
+
+  it('ranged unit with completed waypoints enters range and damages enemy tower instead of stalling at tower safety perimeter', () => {
+    const map = generateArenaMap(3, 404);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('a1', 'light_archer', { slotIndex: 0, waypoints: [] }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(404);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const a1 = battle.units.find((u) => u.heroUid === 'a1')!;
+    const tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
+    const nav = getNavGrid(map);
+    const towerHpBefore = tower.hp;
+
+    // Place archer just outside the tower safety perimeter (13.0) on passable ground
+    const approach = nav.findNearestPassableHex(
+      tower.x + (map.obeliskPos.x - tower.x) * 0.45,
+      tower.z + (map.obeliskPos.z - tower.z) * 0.45,
+    )!;
+    a1.x = approach.x;
+    a1.z = approach.z;
+
+    for (let i = 0; i < 200 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (tower.hp < towerHpBefore) break;
+    }
+
+    expect(tower.hp).toBeLessThan(towerHpBefore);
   });
 });
