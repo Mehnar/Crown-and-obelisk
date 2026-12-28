@@ -571,7 +571,7 @@ export class PlanningHUD {
           <span>🕺</span><span class="kbd">T</span>
         </button>
         <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
-        <button id="co-help" class="btn btn-icon-kbd btn-help" title="Обучение (как играть)"><span style="font-weight:900;font-size:13px;">?</span></button>
+        <button id="co-help" class="btn btn-icon-kbd btn-help" title="Правила и обучение (H)"><span style="font-weight:900;font-size:12px;">? Правила</span></button>
         <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню"><span style="font-size:11px;font-weight:800;">Выход</span></button>
       </div>
 
@@ -1041,7 +1041,7 @@ export class PlanningHUD {
         <div class="route-hint">${
           this.appendWaypointMode
             ? 'Выберите 2-ю точку (кнопкой выше или ПКМ по карте)'
-            : 'После точек: ближайший враг → ближайший замок → второй замок'
+            : 'В пути: бой до смерти с врагами и помощь союзникам → после точек: враги → ближайший замок → второй замок'
         }</div>
       </div>
     `;
