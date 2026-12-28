@@ -677,6 +677,15 @@ export function castBattleHorn(
   let vfxColor = '#fbbf24';
   let vfxRadius = 6.0;
   let vfxText = '🚩 СБОР: Атака-марш!';
+  let explicitHintMatched = false;
+  let captureWaypoint: WaypointTarget | null = null;
+
+  const isSameWaypoint = (a: WaypointTarget | undefined, b: WaypointTarget): boolean => {
+    if (!a || a.kind !== b.kind) return false;
+    if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
+    if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
+    return true;
+  };
 
   const setFocusTarget = (u: UnitEntity): void => {
     mode = 'focus';
@@ -727,9 +736,13 @@ export function castBattleHorn(
     } else if (hintTargetKind === 'map_object') {
       const mo = battle.mapObjects.find((o) => o.id === hintTargetId && dist(o.x, o.z, clamped.x, clamped.z) <= 16);
       if (mo) {
+        explicitHintMatched = true;
         anchor = { x: mo.x, z: mo.z };
         vfxRadius = mo.captureRadius;
         vfxText = `🚩 СБОР: ${MAP_OBJECT_MAP[mo.kind]?.shortName ?? 'Объект'}!`;
+        if (mo.ownerPlayerId !== playerId) {
+          captureWaypoint = { kind: 'map_object', objectId: mo.id };
+        }
       }
     } else if (hintTargetKind === 'castle') {
       const c = battle.castles.find(
@@ -749,7 +762,7 @@ export function castBattleHorn(
   }
 
   // 2) Proximity auto-detection if no valid explicit hint matched
-  if (mode === 'rally') {
+  if (mode === 'rally' && !explicitHintMatched) {
     const nearHero = battle.units
       .filter((u) => u.alive && u.playerId !== playerId && u.role === 'hero' && dist(u.x, u.z, clamped.x, clamped.z) <= 3.0)
       .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
@@ -772,7 +785,28 @@ export function castBattleHorn(
         const nearCastle = battle.castles
           .filter((c) => c.alive && c.playerId !== playerId && !c.shieldActive && dist(c.x, c.z, clamped.x, clamped.z) <= 7.5)
           .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
-        if (nearCastle) setCastleTarget(nearCastle);
+        if (nearCastle) {
+          setCastleTarget(nearCastle);
+        } else {
+          const nearObj = battle.mapObjects
+            .filter((o) => dist(o.x, o.z, clamped.x, clamped.z) <= o.captureRadius)
+            .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
+          if (nearObj) {
+            anchor = { x: nearObj.x, z: nearObj.z };
+            vfxRadius = nearObj.captureRadius;
+            vfxText = `🚩 СБОР: ${MAP_OBJECT_MAP[nearObj.kind]?.shortName ?? 'Объект'}!`;
+            if (nearObj.ownerPlayerId !== playerId) {
+              captureWaypoint = { kind: 'map_object', objectId: nearObj.id };
+            }
+          } else if (dist(battle.obelisk.x, battle.obelisk.z, clamped.x, clamped.z) <= battle.obelisk.captureRadius) {
+            anchor = { x: battle.obelisk.x, z: battle.obelisk.z };
+            vfxRadius = battle.obelisk.captureRadius;
+            vfxText = '🚩 СБОР: Обелиск!';
+            if (battle.obelisk.ownerPlayerId !== playerId) {
+              captureWaypoint = { kind: 'obelisk' };
+            }
+          }
+        }
       }
     }
   }
@@ -795,6 +829,13 @@ export function castBattleHorn(
     u.rallyMode = mode;
     u.rallyTargetId = lockedId;
     u.rallyTargetKind = lockedKind;
+    if (mode === 'rally' && captureWaypoint) {
+      if (!isSameWaypoint(u.waypoints[u.waypointIndex], captureWaypoint)) {
+        u.waypoints.splice(u.waypointIndex, 0, { ...captureWaypoint });
+      }
+      u.cachedPath = undefined;
+      u.cachedPathGoalKey = undefined;
+    }
   }
 
   battle.vfxQueue.push({
