@@ -1,4 +1,4 @@
-import { FACTION_NAMES, PLAYER_COLORS } from '@crown/data';
+import { BALANCE, FACTION_NAMES, PLAYER_COLORS } from '@crown/data';
 import type { FactionId } from '@crown/data';
 import type { LobbyState } from '../clientTypes.js';
 
@@ -10,6 +10,7 @@ export interface LobbyCallbacks {
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
   onLeaveRoom?: () => void;
+  onOpenRules?: () => void;
 }
 
 const FACTION_OPTIONS: Array<{ id: FactionId; desc: string }> = [
@@ -87,7 +88,7 @@ export class LobbyUI {
       <div class="panel lobby-card">
         <div class="lobby-title">
           <h1>CROWN &amp; OBELISK</h1>
-          <p>HD-2D тактический автобаттлер • ${FACTION_NAMES.light} • ${FACTION_NAMES.dark} • ${FACTION_NAMES.undead}</p>
+          <p>Тактический автобаттлер • ${FACTION_NAMES.light} • ${FACTION_NAMES.dark} • ${FACTION_NAMES.undead}</p>
         </div>
 
         ${this.renderFactionPickerHtml(this.selectedFaction)}
@@ -117,8 +118,10 @@ export class LobbyUI {
         </div>
 
         <div class="rules-box">
-          <strong>Как играть:</strong> 75с планирование → 60с бой. В углу — <strong>Замок (100 HP)</strong> и <strong>Башни</strong> (×2.5 урона по призывам). В центре — <strong>Обелиск</strong> (+2g, бафф армии и молния -2 HP). Лимит урона по замку растёт от -10 до -25 HP за раунд. Камера: <code>WASD / ЛКМ / стрелки</code>, поворот <code>Q/E</code>, зум <code>колесо</code>. При выбранном герое: <code>WASD</code> — маршрут, <code>ПКМ по герою</code> — в резерв, в бою: <code>[1] Рог</code> и <code>[2] Магия</code>.
+          <strong>Как играть:</strong> ${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой. У каждого <strong>Замок (${BALANCE.startingHp} HP)</strong>, <strong>Башни</strong> (×2.5 по призывам), <strong>Обелиск</strong> (+${BALANCE.obeliskStrikeGold}g, бафф и -${BALANCE.obeliskStrikeDamage} HP молния) и <strong>случайные объекты</strong> на реке (по 2 малых моста к объекту, по 1 большому к Обелиску). <strong>🥾 Пешие</strong> идут по мостам, <strong>🪽 Летающие</strong> — над водой и скалами.<br/>
+          <strong>Управление:</strong> <code>ЛКМ-рамка</code> — отряд, <code>ПКМ</code> / <code>Shift+ПКМ</code> — 2 точки бесплатно (в пути — бой до смерти и помощь союзникам). Камера: <code>WASD / ПКМ-драг / СКМ</code>, поворот <code>Q/E</code>. В бою: <code>[1] Рог</code> (объект/Обелиск — захват с возвратом, башня/замок — прорыв, враг — фокус) и <code>[2] Магия</code>.
         </div>
+        <button id="co-lobby-rules" type="button" class="btn btn-sm btn-help" style="width:100%;">📖 Подробные правила, объекты и управление (H)</button>
       </div>
     `;
 
@@ -161,6 +164,10 @@ export class LobbyUI {
       localStorage.setItem('co_player_name', name);
       this.savedName = name;
       this.cb.onJoinRoom(code, name, this.selectedFaction);
+    });
+
+    this.el.querySelector('#co-lobby-rules')?.addEventListener('click', () => {
+      this.cb.onOpenRules?.();
     });
   }
 

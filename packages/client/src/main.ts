@@ -50,10 +50,14 @@ const mapObjTipEl = document.createElement('div');
 mapObjTipEl.className = 'map-obj-tip';
 mapObjTipEl.style.display = 'none';
 
+const HINT_PLANNING =
+  'ЛКМ-рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила';
+const HINT_BATTLE =
+  '[1] Боевой рог (объект/Обелиск: захват с возвратом • башня/замок: прорыв • враг: фокус • земля: сбор) • [2] Магия • WASD/ПКМ-драг: Камера • H: Правила';
+
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
-hintBar.textContent =
-  'ЛКМ-рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • WASD/ПКМ-драг: Камера • ПКМ по герою: В резерв • Q/E: Поворот • C: Замок • Space: Обелиск • R: Реролл • F: Ратуша • G: Готов';
+hintBar.textContent = HINT_PLANNING;
 
 function sameWp(a: WaypointTarget, b: WaypointTarget): boolean {
   if (a.kind !== b.kind) return false;
@@ -110,6 +114,7 @@ function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): voi
 
 function syncHud(): void {
   if (!currentSnapshot) return;
+  hintBar.textContent = currentSnapshot.phase === 'BATTLE' ? HINT_BATTLE : HINT_PLANNING;
   battleHud.setMeterSuppressed(Boolean(inspectedUnit) && currentSnapshot.phase === 'BATTLE');
   planningHud.update(currentSnapshot, selectedHeroUids, inspectedUnit, appendWaypointMode);
 }
@@ -152,14 +157,25 @@ const scene = new SceneManager(canvasRoot, {
     }
   },
   onHoverMapObject(info, sx, sy) {
-    if (!info || !currentSnapshot || currentSnapshot.phase !== 'PLANNING') {
+    if (
+      !info ||
+      !currentSnapshot ||
+      (currentSnapshot.phase !== 'PLANNING' && currentSnapshot.phase !== 'BATTLE') ||
+      (currentSnapshot.phase === 'BATTLE' && activeBattleTargetMode !== null)
+    ) {
       mapObjTipEl.style.display = 'none';
       return;
     }
     const ownerLine = info.ownerName
       ? `<div class="mot-owner" style="color:${info.ownerColor ?? '#fbbf24'}">Владелец: ${info.ownerName}</div>`
       : `<div class="mot-owner" style="color:#94a3b8">Нейтральный объект</div>`;
-    mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${selectedHeroUids.size > 0 ? '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>' : ''}`;
+    const actionHint =
+      currentSnapshot.phase === 'BATTLE'
+        ? '<div class="mot-hint">[1] Рог: переключить отряд на захват</div>'
+        : selectedHeroUids.size > 0
+          ? '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>'
+          : '';
+    mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${actionHint}`;
     mapObjTipEl.style.display = 'flex';
     mapObjTipEl.style.left = `${Math.round(Math.min(window.innerWidth - 260, sx + 16))}px`;
     mapObjTipEl.style.top = `${Math.round(Math.max(12, sy - 18))}px`;
@@ -318,6 +334,7 @@ const lobbyUi = new LobbyUI({
     net.startMatch();
   },
   onLeaveRoom: () => leaveToMainMenu(true),
+  onOpenRules: () => onboarding.showGuide('map'),
 });
 
 const planningHud = new PlanningHUD(
@@ -392,7 +409,7 @@ const planningHud = new PlanningHUD(
       net.sendEmoteDance();
     },
     onOpenOnboarding() {
-      onboarding.showTour(0);
+      onboarding.showGuide('map');
     },
     onLeaveMatch() {
       leaveToMainMenu(false);
@@ -500,6 +517,11 @@ uiRoot.appendChild(hintBar);
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.code === 'KeyH') {
+    e.preventDefault();
+    onboarding.toggleGuide();
+    return;
+  }
   if (!currentSnapshot) return;
 
   if (e.code === 'KeyC') {
