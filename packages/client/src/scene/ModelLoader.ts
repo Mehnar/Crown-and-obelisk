@@ -4,7 +4,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-export type AnimStyle = 'shield' | 'heavy' | 'claw' | 'ranged' | 'cast';
+export type AnimStyle = 'shield' | 'heavy' | 'claw' | 'ranged' | 'cast' | 'throw';
 
 export interface ModelManifestEntry {
   file: string;
@@ -119,9 +119,9 @@ function convertToStandardMaterial(src: THREE.Material): THREE.Material {
     bumpScale: anyMat.bumpScale ?? 1,
     emissive: anyMat.emissive && anyMat.emissive.getHex() !== 0 ? anyMat.emissive.clone() : map ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
     emissiveMap: anyMat.emissiveMap ?? map,
-    emissiveIntensity: anyMat.emissive && anyMat.emissive.getHex() !== 0 ? (anyMat.emissiveIntensity ?? 1) : map ? 0.24 : 0,
-    roughness: 0.5,
-    metalness: 0.12,
+    emissiveIntensity: anyMat.emissive && anyMat.emissive.getHex() !== 0 ? (anyMat.emissiveIntensity ?? 1) : map ? 0.08 : 0,
+    roughness: 0.56,
+    metalness: 0.22,
     transparent: anyMat.transparent,
     opacity: anyMat.opacity,
     alphaTest: anyMat.alphaTest,
@@ -191,7 +191,7 @@ function brightenDiffuseTexture(tex: THREE.Texture): THREE.Texture {
     canvas.height = dstH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return tex;
-    ctx.filter = 'brightness(1.52) contrast(1.12) saturate(1.38)';
+    ctx.filter = 'brightness(1.08) contrast(1.10) saturate(0.88)';
     ctx.drawImage(img as CanvasImageSource, 0, 0, dstW, dstH);
 
     const graded = new THREE.CanvasTexture(canvas);
@@ -383,9 +383,9 @@ export function preloadManifestModels(): Promise<string[]> {
                   std.map = graded;
                   std.emissiveMap = graded;
                   std.emissive.setHex(0xffffff);
-                  std.emissiveIntensity = 0.28;
-                  std.roughness = 0.44;
-                  std.metalness = 0.14;
+                  std.emissiveIntensity = 0.08;
+                  std.roughness = 0.56;
+                  std.metalness = 0.24;
                   std.needsUpdate = true;
                 }
               });
@@ -554,20 +554,26 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
             : 'shield');
 
     const neutralIdle = sharedAnims.get('idle_neutral') ?? sharedAnims.get('idle');
-    const neutralWalk = sharedAnims.get('walk_neutral') ?? sharedAnims.get('walk');
+    const fallbackWalk = sharedAnims.get('walk_cast') ?? sharedAnims.get('walk');
 
     const idleSrc =
       style === 'heavy'
         ? sharedAnims.get('idle_heavy') ?? sharedAnims.get('idle') ?? neutralIdle
         : style === 'shield'
           ? sharedAnims.get('idle') ?? neutralIdle
-          : neutralIdle;
+          : style === 'ranged'
+            ? sharedAnims.get('idle_ranged') ?? neutralIdle
+            : style === 'cast'
+              ? sharedAnims.get('idle_staff') ?? neutralIdle
+              : neutralIdle;
     const walkSrc =
       style === 'heavy'
-        ? sharedAnims.get('walk_heavy') ?? sharedAnims.get('walk') ?? neutralWalk
+        ? sharedAnims.get('walk_heavy') ?? sharedAnims.get('walk') ?? fallbackWalk
         : style === 'shield'
-          ? sharedAnims.get('walk') ?? neutralWalk
-          : sharedAnims.get('walk_cast') ?? neutralWalk;
+          ? sharedAnims.get('walk') ?? fallbackWalk
+          : style === 'ranged'
+            ? sharedAnims.get('walk_ranged') ?? fallbackWalk
+            : fallbackWalk;
     const deathSrc = sharedAnims.get('death');
 
     let attackSrcs: Array<THREE.AnimationClip | undefined> = [];
@@ -587,6 +593,8 @@ export function instantiateModel(id: string, opts: InstantiateModelOptions): Ins
       ];
     } else if (style === 'ranged') {
       attackSrcs = [sharedAnims.get('attack_ranged'), sharedAnims.get('attack_ranged_2')];
+    } else if (style === 'throw') {
+      attackSrcs = [sharedAnims.get('attack_throw'), sharedAnims.get('attack_cast')];
     } else {
       attackSrcs = [sharedAnims.get('attack_cast'), sharedAnims.get('attack_cast_2')];
     }

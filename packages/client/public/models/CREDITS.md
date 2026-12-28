@@ -1,21 +1,18 @@
 # 3D Model Credits & Licenses
 
-## Creatures & Siege (CC-BY 3.0 via Poly Pizza)
-- `dark_dragon.glb` — **Red Dragon** by Tomek Zamojski (CC-BY 3.0): https://poly.pizza/m/5SgYrV6nhws
-- `undead_dragon.glb` — **Dragon Rigged** by na3ee1 (CC-BY 3.0, recolored bone/emerald): https://poly.pizza/m/WIOTISRjeX
-- `light_griffin.glb` — **Hawk Lp Rigged** by Sherkiz (CC-BY 3.0, animated `Fly`, soaring raptor stand-in for griffin): https://poly.pizza/m/RkN6MEbP6g
-- `light_catapult.glb` — **Catapult** by Poly by Google (CC-BY 3.0): https://poly.pizza/m/7P_ZOjZbbMJ
+## Creatures & Siege (CC-BY 3.0 via Poly Pizza, upgraded & animated in Blender)
+- `dark_dragon.glb` — **Red Dragon** by Tomek Zamojski (CC-BY 3.0): https://poly.pizza/m/5SgYrV6nhws — decimated (43k→13k tris), recolored crimson/obsidian, rigged & animated (`Idle`, `Fly`, `Attack`, `Death`).
+- `undead_dragon.glb` — **Dragon Rigged** by na3ee1 (CC-BY 3.0): https://poly.pizza/m/WIOTISRjeX — recolored aged bone/emerald membranes, stray mesh removed, animated (`Idle`, `Fly`, `Attack`, `Death`).
+- `light_griffin.glb` — **Hawk Lp Rigged** by Sherkiz (CC-BY 3.0): https://poly.pizza/m/RkN6MEbP6g — golden chestplate & lion tail added, recolored, animated (`Idle`, `Fly`, `Attack`, `Death`).
+- `light_catapult.glb` — **Catapult** by Poly by Google (CC-BY 3.0): https://poly.pizza/m/7P_ZOjZbbMJ — recentered, restyled dark oak/iron/brass with stone boulder, rigged (4 wheels + throwing arm) & animated (`Idle`, `Walk`, `Attack`, `Death`).
 
-## Environment (CC0 via Quaternius)
-- `castle_light.glb`, `castle_dark.glb`, `castle_undead.glb`, `tower.glb`, `obs_tree.glb`, `obs_rock.glb`, `obs_pillar.glb` — Quaternius (Public Domain CC0) via `trebeljahr/quaternius-showcase`.
+## Environment & Props (CC0 via Quaternius, `trebeljahr/quaternius-showcase`)
+- `castle_light.glb`, `castle_dark.glb`, `castle_undead.glb`, `tower.glb`, `obs_tree.glb`, `obs_rock.glb`, `obs_pillar.glb`
+- Weapons, armor & mount accessories: `Axe_Double`, `Axe_Small`, `Bomb`, `Book1_Open`, `Claymore`, `Crossbow_2`, `Crown`, `Crystal1`, `Crystal3`, `Dagger`, `Helmet2`, `Horse` (animated mount for `dark_rider.glb`), `Scythe`, `Spear`, `Star`, `Skull`, `Sword_Big`, `Sword_big_Golden`, `Sword_Golden`.
 
-## Humanoid Characters & Shared Animations
-- Mixamo FBX characters & animations (Adobe Mixamo free license).
-
-## Expansion Heroes (Adobe Mixamo Characters + CC0 Quaternius Weapons via `trebeljahr/quaternius-showcase`)
-- `light_angel.fbx` — **Knight D Pelegrini** (Mixamo), recolored to ivory/gold in Blender, with sculpted feathered wings skinned to `Spine2`, radiant golden halo, and CC0 **Sword_Golden** (Quaternius).
-- `light_titan.fbx` — **Morak** (Mixamo), decimated & armor subtly polished silver-gold in Blender (ranged lightning Titan, unarmed caster).
-- `dark_efreet.fbx` — **Demon T Wiezzorek** (Mixamo), skin recolored to fiery crimson-bronze in Blender, with glowing CC0 **Sword_Big** (Quaternius).
-- `dark_devil.fbx` — **Pumpkinhulk L Shaw** (Mixamo), recolored crimson/obsidian in Blender, with sculpted bat wings skinned to `Spine2`, curved horns, and CC0 **Spear** (Quaternius) extended into a flaming trident.
-- `undead_death_knight.fbx` — **Ganfaul M Aure** (Mixamo) with frost-steel CC0 **Claymore** (Quaternius).
-- `undead_wraith.fbx` — **Heraklios By A. Dizon** (Mixamo), recolored dark spectral slate-teal in Blender, with glowing cyan eyes and CC0 **Scythe** (Quaternius).
+## Humanoid Characters & Shared Animations (Adobe Mixamo free license)
+All 21 humanoid heroes/summons use unique Mixamo rigs with downscaled 1024px (or 512px) embedded textures, selective diffuse recoloring (no runtime tint washes), and CC0 Quaternius weapons/accessories bound to Mixamo bones in Blender:
+- **Light**: `light_paladin` (*Paladin J Nordstrom*), `light_archer` (*Erika Archer*, muted forest-slate ranger, ground arrow removed), `light_cleric` (*Castle Guard 01*, weathered ivory/gold surcoat + Sun Staff + Open Book), `light_archangel` (*Maria J J Ong*, antique ivory/gold 3-tier feathered wings on `Spine2` + halo + `Sword_big_Golden`), `light_angel` (*Knight D Pelegrini*, feathered wings + halo + `Sword_Golden`), `light_titan` (*Morak*, decimated ranged lightning caster).
+- **Dark**: `dark_orc` (*Warrok* + handle-centered dark `Axe_Double`), `dark_bomber` (*Goblin D Shareyko* + hand/belt `Bomb`s), `dark_imp_master` (*MAW* + flaming skull staff), `dark_warlock` (*Nightshade* + violet crystal staff), `dark_rider` (CC0 animated `Horse` + upright seated *Knight D Pelegrini* w/ `Helmet2`, `Spear` lance & cape), `dark_efreet` (*Demon T Wiezzorek* + glowing `Sword_Big`), `dark_devil` (*Pumpkinhulk L Shaw* + bat wings + horns + flaming trident), `summon_imp` (*Maynard*, charred obsidian-ash recolor + solidified dark bat wings & horns).
+- **Undead**: `undead_golem` (*Mutant*, basalt/moss recolor + shoulder `Crystal3` shards), `undead_crossbow` (*Arissa*, pale undead recolor + darkened `Crossbow_2` in `LeftHand` w/ venom bolt), `undead_necro` (*Akai E Espiritu*, hooded charcoal-emerald + skull staff), `undead_lich` (*Castle Guard 02*, frosted iron armor + iron `Crown` + frost crystal staff), `undead_vampire` (*Vampire*, unarmed claw duelist w/ twin back swords), `undead_death_knight` (*Ganfaul M Aure* + frost `Claymore`), `undead_wraith` (*Heraklios By A. Dizon* + cyan eyes + `Scythe`), `summon_skeleton` (*Skeletonzombie* + handle-centered rusty `Axe_Small`).
+- Shared skinless animation clips (`anims/`): `idle` (native *Sword And Shield Idle*, 77f), `walk` (native *Sword And Shield Run*, In Place, 22f), `death` (native *Standing Death Backward 01*, 94f), `idle_staff` (native *Standing Torch Idle 01*, Mirrored, 191f), `attack_melee` (46f *Sword And Shield Slash*), `attack_melee_2`, `idle_heavy`, `walk_heavy`, `attack_heavy_1/2`, `attack_claw_1/2`, `idle_ranged`, `walk_ranged`, `attack_ranged/2`, `attack_cast/2`, `attack_throw`, `idle_neutral`, `walk_cast`, `dance_*`.
