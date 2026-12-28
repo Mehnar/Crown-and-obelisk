@@ -1,6 +1,31 @@
 export type FactionId = 'light' | 'dark' | 'undead';
 export type ClassId = 'tank' | 'ranged' | 'mage' | 'assassin' | 'summoner' | 'siege';
 export type RouteId = 'center' | 'left' | 'right' | 'guard';
+export type MovementType = 'ground' | 'flying';
+export type MapObjectKind =
+  | 'gold_mine'
+  | 'barracks'
+  | 'stables'
+  | 'mage_tower'
+  | 'obelisk_shard'
+  | 'magic_carpet';
+
+export interface MapObjectDef {
+  id: MapObjectKind;
+  name: string;
+  shortName: string;
+  icon: string;
+  color: string;
+  spriteId: string;
+  description: string;
+}
+
+export type WaypointTarget =
+  | { kind: 'obelisk' }
+  | { kind: 'map_object'; objectId: string }
+  | { kind: 'castle'; playerIndex: number }
+  | { kind: 'guard' };
+
 export type HeroTier = 1 | 2 | 3 | 4 | 5;
 export type BranchKey = 'branchA' | 'branchB';
 export type ArtifactKind = 'doctrine' | 'item';
@@ -153,6 +178,7 @@ export interface HeroDef {
   name: string;
   faction: FactionId;
   classes: ClassId[];
+  movementType: MovementType;
   tier: HeroTier;
   cost: number;
   stats: HeroBaseStats;
@@ -296,6 +322,19 @@ export interface BalanceConfig {
   obeliskStrikeDamage: number;
   obeliskStrikeGold: number;
   obeliskMaxGoldPerRound: number;
+  obeliskDmgBonus: number;
+  obeliskSpeedBonus: number;
+  obeliskSiegeBonus: number;
+  mapObjectCaptureRadius: number;
+  mapObjectCaptureSec: number;
+  goldMineGoldPerRound: number;
+  barracksArmorBonus: number;
+  barracksDmgMult: number;
+  stablesGroundSpeedMult: number;
+  mageTowerGlobalSpellMult: number;
+  mageTowerMageHealMult: number;
+  obeliskShardEndRoundDamage: number;
+  meleeEngageRange: number;
   hornDurationSec: number;
   hornSiegeDurationSec: number;
   hornFocusDurationSec: number;

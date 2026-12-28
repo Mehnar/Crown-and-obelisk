@@ -76,6 +76,7 @@ export class HeroHoverTag {
         <div class="hero-hover-meta">
           <span class="tag-pill">${factionIcon(def.faction, 12)} ${FACTION_NAMES[def.faction]}</span>
           ${def.classes.map((cid) => `<span class="tag-pill">${classIcon(cid, 12)} ${CLASS_NAMES[cid]}</span>`).join('')}
+          <span class="tag-pill move-pill ${def.movementType === 'flying' ? 'is-fly' : 'is-ground'}">${def.movementType === 'flying' ? '🪽 Лет.' : '🥾 Пеш.'}</span>
         </div>
         <div class="hero-hover-stats">
           <span>❤ <strong>${hpText}</strong></span>

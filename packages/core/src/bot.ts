@@ -1,5 +1,5 @@
 import { BALANCE, HERO_MAP } from '@crown/data';
-import type { RouteId } from '@crown/data';
+import type { WaypointTarget } from '@crown/data';
 import { castBattleHorn, castGuildSpell } from './combat.js';
 import type { SeededRng } from './rng.js';
 import type { BattleState, MatchState, PlanningCommand, PlayerState } from './types.js';
@@ -37,12 +37,12 @@ export function runBotPlanning(
     }
   }
 
-  // 4. Buy heroes: heavily prioritize duplicates for 3-in-1 merging, then matching faction
-  const maxField = () => BALANCE.townHall.maxUnits[bot.townHallLevel] ?? 3;
+  // 4. Buy heroes: prioritize duplicates for 3-in-1 merging, then matching faction
+  const maxField = () => BALANCE.townHall.maxUnits[bot.townHallLevel] ?? 4;
   const fieldCount = () => bot.heroes.filter((h) => h.slotIndex !== null).length;
 
   let attempts = 0;
-  while (attempts < 7) {
+  while (attempts < 8) {
     attempts++;
     const ownedCounts = new Map<string, number>();
     for (const h of bot.heroes) {
@@ -61,8 +61,8 @@ export function runBotPlanning(
       const owned = ownedCounts.get(defId) ?? 0;
       const needField = fieldCount() < maxField();
       let score = def.tier;
-      if (owned >= 1) score += 6; // chase 2★ / 3★!
-      if (owned >= 2) score += 10; // immediate merge!
+      if (owned >= 1) score += 6;
+      if (owned >= 2) score += 10;
       if (preferredFaction && def.faction === preferredFaction) score += 3;
       if (!needField && owned === 0 && def.tier < 3) continue;
 
@@ -126,12 +126,44 @@ export function runBotPlanning(
     if (!res.ok) break;
   }
 
-  // 9. Assign routes on Round 1 or with free budget
-  const routes: RouteId[] = ['center', 'center', 'left', 'right', 'guard'];
-  for (const h of bot.heroes) {
-    if (h.slotIndex === null) continue;
-    if (bot.freeRepositionsLeft <= 0 && !h.purchasedThisRound) break;
-    applyCmd(bot.id, { type: 'set_route', heroUid: h.uid, route: rng.pick(routes) });
+  // 9. Free smart 2-waypoint squad orders!
+  const deployed = bot.heroes.filter((h) => h.slotIndex !== null);
+  if (deployed.length > 0) {
+    const ownCorner = state.map.corners[bot.playerIndex];
+    const unownedObjects = [...state.mapObjectStates]
+      .filter((o) => o.ownerPlayerId !== bot.id)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - ownCorner.castlePos.x, a.z - ownCorner.castlePos.z) -
+          Math.hypot(b.x - ownCorner.castlePos.x, b.z - ownCorner.castlePos.z),
+      );
+    const aliveEnemies = state.players.filter((p) => p.alive && p.id !== bot.id);
+
+    // Prefer sending flying or fast heroes to capture unowned neutral objects -> then Obelisk!
+    const sorted = [...deployed].sort((a, b) => {
+      const da = HERO_MAP[a.defId];
+      const db = HERO_MAP[b.defId];
+      const af = da?.movementType === 'flying' ? 1 : 0;
+      const bf = db?.movementType === 'flying' ? 1 : 0;
+      return bf - af || (db?.stats.speed ?? 4) - (da?.stats.speed ?? 4);
+    });
+
+    for (let i = 0; i < sorted.length; i++) {
+      const h = sorted[i];
+      const def = HERO_MAP[h.defId];
+      let wps: WaypointTarget[];
+      if (i < 2 && unownedObjects.length > 0) {
+        const targetObj = unownedObjects[Math.min(i, unownedObjects.length - 1)];
+        wps = [{ kind: 'map_object', objectId: targetObj.id }, { kind: 'obelisk' }];
+      } else if (def?.classes.includes('siege') && aliveEnemies.length > 0 && rng.next() < 0.35) {
+        wps = [{ kind: 'castle', playerIndex: rng.pick(aliveEnemies).playerIndex }];
+      } else if (unownedObjects.length >= 2 && i === 2 && rng.next() < 0.5) {
+        wps = [{ kind: 'map_object', objectId: unownedObjects[1].id }, { kind: 'obelisk' }];
+      } else {
+        wps = [{ kind: 'obelisk' }];
+      }
+      applyCmd(bot.id, { type: 'set_waypoints', heroUids: [h.uid], waypoints: wps });
+    }
   }
 
   applyCmd(bot.id, { type: 'set_ready', ready: true });
@@ -142,17 +174,17 @@ export function runBotBattleTick(battle: BattleState, bot: PlayerState): void {
   const ctrl = battle.controls[bot.id];
   if (!ctrl) return;
 
-  if (!ctrl.hornUsed && battle.elapsedSec >= 9 && battle.elapsedSec <= 25) {
+  if (!ctrl.hornUsed && battle.elapsedSec >= 11 && battle.elapsedSec <= 30) {
     const ownCastle = battle.castles.find((c) => c.playerId === bot.id);
     if (ownCastle) {
       const threat = battle.units.find(
-        (u) => u.alive && u.playerId !== bot.id && Math.hypot(u.x - ownCastle.x, u.z - ownCastle.z) < 16,
+        (u) => u.alive && u.playerId !== bot.id && Math.hypot(u.x - ownCastle.x, u.z - ownCastle.z) < 18,
       );
       castBattleHorn(battle, bot.id, threat ? threat.x : 0, threat ? threat.z : 0);
     }
   }
 
-  if (ctrl.spellChargesLeft > 0 && battle.elapsedSec >= 12) {
+  if (ctrl.spellChargesLeft > 0 && battle.elapsedSec >= 14) {
     const isLight = ctrl.spellFaction === 'light';
     const candidates = battle.units.filter((u) =>
       isLight ? u.alive && u.playerId === bot.id : u.alive && u.playerId !== bot.id,

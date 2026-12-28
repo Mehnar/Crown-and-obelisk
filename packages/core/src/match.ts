@@ -24,6 +24,7 @@ import {
   moveHeroToBench,
   placeHeroOnSlot,
   setHeroRoute,
+  setHeroesWaypoints,
   upgradeFortifications,
   upgradeGuild,
   upgradeTownHall,
@@ -45,6 +46,7 @@ import type {
   ClientSnapshot,
   CommandResult,
   GhostHeroSnapshot,
+  MapObjectRuntimeState,
   MatchState,
   PlanningCommand,
   PlayerState,
@@ -68,7 +70,20 @@ export class MatchEngine {
   constructor(players: PlayerJoinConfig[], seed: number = Date.now()) {
     this.rng = new SeededRng(seed);
     const pool = createInitialPool();
-    const map = generateArenaMap(players.length, 1);
+    // Update 0.01: map (river, bridges, neutral objects, rocks, trees) is generated ONCE per session!
+    const map = generateArenaMap(players.length, seed, this.rng);
+    const mapObjectStates: MapObjectRuntimeState[] = map.mapObjects.map((o) => ({
+      id: o.id,
+      kind: o.kind,
+      x: o.x,
+      z: o.z,
+      captureRadius: o.captureRadius,
+      ownerPlayerId: null,
+      capturingPlayerId: null,
+      progress: 0,
+      contested: false,
+      capturedAtRound: null,
+    }));
 
     const playerStates: PlayerState[] = players.map((p, idx) => ({
       id: p.id,
@@ -102,7 +117,6 @@ export class MatchEngine {
       eliminatedAtRound: null,
     }));
 
-    // Round 1 starts with a Doctrine Draft (1 of 3)!
     if (BALANCE.doctrineDraftRounds.includes(1)) {
       for (const p of playerStates) {
         p.pendingDraft = generateDoctrineDraft(p, this.rng);
@@ -118,6 +132,7 @@ export class MatchEngine {
       players: playerStates,
       pool,
       map,
+      mapObjectStates,
       battle: null,
       lastSummary: null,
       winnerId: null,
@@ -150,7 +165,9 @@ export class MatchEngine {
       case 'move_to_bench':
         return moveHeroToBench(player, cmd.heroUid);
       case 'set_route':
-        return setHeroRoute(player, cmd.heroUid, cmd.route);
+        return setHeroRoute(player, cmd.heroUid, cmd.route, this.state.map.playerCount);
+      case 'set_waypoints':
+        return setHeroesWaypoints(this.state, player, cmd.heroUids, cmd.waypoints);
       case 'choose_evolution':
         return chooseHeroEvolution(player, cmd.heroUid, cmd.star, cmd.branch);
       case 'upgrade_town_hall':
@@ -223,7 +240,13 @@ export class MatchEngine {
       p.ready = false;
       for (const h of p.heroes) h.purchasedThisRound = false;
     }
-    this.state.battle = createBattleState(this.state.round, this.state.players, this.state.map, this.rng);
+    this.state.battle = createBattleState(
+      this.state.round,
+      this.state.players,
+      this.state.map,
+      this.rng,
+      this.state.mapObjectStates,
+    );
     this.state.phase = 'BATTLE';
     this.state.phaseTimerSec = BALANCE.battleDurationSec;
   }
@@ -245,6 +268,33 @@ export class MatchEngine {
 
   private finishBattle(): void {
     const battle = this.state.battle!;
+
+    // Persist neutral object ownership across rounds!
+    this.state.mapObjectStates = battle.mapObjects.map((o) => ({
+      ...o,
+      capturingPlayerId: null,
+      contested: false,
+      progress: o.ownerPlayerId ? 1 : 0,
+    }));
+
+    // Calculate Obelisk Shard end-of-round damage (bypasses battle shield; skips the round it was captured)
+    const shardDmgByPlayer = new Map<string, number>();
+    for (const obj of this.state.mapObjectStates) {
+      if (
+        obj.kind === 'obelisk_shard' &&
+        obj.ownerPlayerId !== null &&
+        obj.capturedAtRound !== this.state.round
+      ) {
+        for (const p of this.state.players) {
+          if (!p.alive || p.id === obj.ownerPlayerId) continue;
+          shardDmgByPlayer.set(
+            p.id,
+            (shardDmgByPlayer.get(p.id) ?? 0) + BALANCE.obeliskShardEndRoundDamage,
+          );
+        }
+      }
+    }
+
     const summary: RoundSummary = {
       round: this.state.round,
       survivorPlayerId: battle.winnerSurvivorId,
@@ -267,6 +317,7 @@ export class MatchEngine {
           star: h.star,
           slotIndex: h.slotIndex!,
           route: h.route,
+          waypoints: (h.waypoints ?? []).map((w) => ({ ...w })),
           tier2Branch: h.tier2Branch,
           tier3Branch: h.tier3Branch,
           artifactId: h.artifactId,
@@ -274,9 +325,17 @@ export class MatchEngine {
 
       const castle = battle.castles.find((c) => c.playerId === p.id);
       const hpBefore = p.hp;
-      const hpAfter = castle ? Math.max(0, Math.round(castle.hp)) : p.hp;
+      const castleHpAfterBattle = castle ? Math.max(0, Math.round(castle.hp)) : p.hp;
+      const shardDmg = shardDmgByPlayer.get(p.id) ?? 0;
+      const hpAfter = Math.max(0, castleHpAfterBattle - shardDmg);
       const dmgTaken = Math.max(0, hpBefore - hpAfter);
       const obeliskGold = battle.obelisk.goldEarnedThisRound[p.id] ?? 0;
+
+      // Gold Mine income applies at start of next planning phase for every mine owned
+      const mineCount = this.state.mapObjectStates.filter(
+        (o) => o.kind === 'gold_mine' && o.ownerPlayerId === p.id,
+      ).length;
+      const goldMineGold = mineCount * BALANCE.goldMineGoldPerRound;
 
       p.hp = hpAfter;
       p.lastRoundDamageTaken = dmgTaken;
@@ -285,7 +344,7 @@ export class MatchEngine {
       if (battle.winnerSurvivorId === p.id) p.loseStreak = 0;
       else p.loseStreak += 1;
 
-      const income = calculateRoundIncome(p, obeliskGold);
+      const income = calculateRoundIncome(p, obeliskGold, goldMineGold);
       p.gold += income;
       p.lastRoundGoldEarned = income;
 
@@ -304,6 +363,14 @@ export class MatchEngine {
           if (this.state.pool[h.defId] !== undefined) this.state.pool[h.defId] += copies;
         }
         p.heroes = [];
+        // Release neutral objects held by eliminated player
+        for (const obj of this.state.mapObjectStates) {
+          if (obj.ownerPlayerId === p.id) {
+            obj.ownerPlayerId = null;
+            obj.progress = 0;
+            obj.capturedAtRound = null;
+          }
+        }
       }
 
       summary.playerDeltas.push({
@@ -316,6 +383,8 @@ export class MatchEngine {
         damageTaken: dmgTaken,
         goldEarned: income,
         obeliskGold,
+        goldMineGold,
+        shardDamageTaken: shardDmg,
         eliminated,
         activeSynergies,
       });
@@ -347,7 +416,7 @@ export class MatchEngine {
 
   public startNextPlanningRound(): void {
     this.state.round += 1;
-    this.state.map = generateArenaMap(this.state.playerCount, this.state.round);
+    // Update 0.01: keep the SAME session map & neutral object ownership across all rounds!
     this.state.phase = 'PLANNING';
     this.state.phaseTimerSec = BALANCE.planningDurationSec;
 
@@ -404,6 +473,7 @@ export class MatchEngine {
       phaseTimerSec: Math.ceil(this.state.phaseTimerSec),
       playerCount: this.state.playerCount,
       map: this.state.map,
+      mapObjectStates: this.state.mapObjectStates.map((o) => ({ ...o })),
       self: {
         ...selfPlayer,
         synergies: selfSynergies,

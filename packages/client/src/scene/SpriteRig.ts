@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HERO_MAP } from '@crown/data';
 import type { BranchKey, ClassId, FactionId, StarLevel } from '@crown/data';
 
 export interface SpriteRig {
@@ -95,15 +96,17 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
     heroDefId === 'light_archangel' ||
     heroDefId === 'light_titan' ||
     heroDefId === 'undead_wraith';
-  const isFloating =
-    heroDefId.includes('dragon') ||
-    heroDefId === 'light_archangel' ||
-    heroDefId === 'light_griffin' ||
-    heroDefId === 'light_angel' ||
-    heroDefId === 'dark_efreet' ||
-    heroDefId === 'undead_lich' ||
-    heroDefId === 'undead_wraith' ||
-    summonKind === 'imp';
+  const isFloating = isSummon
+    ? summonKind === 'imp'
+    : HERO_MAP[heroDefId]?.movementType === 'flying' ||
+      heroDefId.includes('dragon') ||
+      heroDefId === 'light_archangel' ||
+      heroDefId === 'light_griffin' ||
+      heroDefId === 'light_angel' ||
+      heroDefId === 'dark_efreet' ||
+      heroDefId === 'dark_devil' ||
+      heroDefId === 'undead_lich' ||
+      heroDefId === 'undead_wraith';
 
   const starScale = star === 3 ? 1.28 : star === 2 ? 1.12 : 1.0;
   const baseHeight = (isSummon ? 2.15 : isBig ? 4.35 : 3.25) * starScale;

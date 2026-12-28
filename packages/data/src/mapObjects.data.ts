@@ -1,0 +1,58 @@
+import type { MapObjectDef } from './types.js';
+
+export const MAP_OBJECTS: MapObjectDef[] = [
+  {
+    id: 'gold_mine',
+    name: 'Золотая шахта',
+    shortName: 'Шахта',
+    icon: '⛏',
+    color: '#fbbf24',
+    spriteId: 'obj_gold_mine',
+    description: '+2 золота на стадии планирования каждый раунд.',
+  },
+  {
+    id: 'barracks',
+    name: 'Казармы',
+    shortName: 'Казармы',
+    icon: '🛡',
+    color: '#f97316',
+    spriteId: 'obj_barracks',
+    description: '+10 брони и +12% урона всем юнитам.',
+  },
+  {
+    id: 'stables',
+    name: 'Конюшни',
+    shortName: 'Конюшни',
+    icon: '🐎',
+    color: '#4ade80',
+    spriteId: 'obj_stables',
+    description: '+25% скорости передвижения пешим юнитам.',
+  },
+  {
+    id: 'mage_tower',
+    name: 'Башня магов',
+    shortName: 'Башня магов',
+    icon: '🔮',
+    color: '#a855f7',
+    spriteId: 'obj_mage_tower',
+    description: '+40% к силе Глобальной магии [2] и +20% к лечению Магов.',
+  },
+  {
+    id: 'obelisk_shard',
+    name: 'Осколок обелиска',
+    shortName: 'Осколок',
+    icon: '💠',
+    color: '#38bdf8',
+    spriteId: 'obj_obelisk_shard',
+    description: 'В конце каждого раунда (кроме раунда захвата) наносит -3 HP всем вражеским замкам поверх щита.',
+  },
+  {
+    id: 'magic_carpet',
+    name: 'Ковёр-самолет',
+    shortName: 'Ковёр',
+    icon: '🧞',
+    color: '#ec4899',
+    spriteId: 'obj_magic_carpet',
+    description: 'Делает всех ваших пеших юнитов летающими (игнорируют реку, скалы и деревья).',
+  },
+];

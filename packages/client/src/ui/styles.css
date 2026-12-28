@@ -1426,3 +1426,154 @@ html, body {
 .horn-cursor-tip.mode-siege .hct-label { color: #ffedd5; }
 .horn-cursor-tip.mode-focus { border-color: #ef4444; box-shadow: 0 0 16px rgba(239, 68, 68, 0.45); }
 .horn-cursor-tip.mode-focus .hct-label { color: #fee2e2; }
+
+/* ─── Update 0.01: RTS Box Selection, Flying Badges, Map Objects & 2-Waypoints ─── */
+.rts-selection-box {
+  position: fixed;
+  z-index: 45;
+  pointer-events: none;
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+  border-radius: 3px;
+}
+
+.shop-move-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(9, 14, 24, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+}
+.shop-move-badge.is-fly { border-color: rgba(56, 189, 248, 0.85); box-shadow: 0 0 6px rgba(56, 189, 248, 0.4); }
+.shop-move-badge.is-ground { border-color: rgba(251, 191, 36, 0.55); }
+
+.move-pill.is-fly, .move-inline.is-fly { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.55); }
+.move-pill.is-ground, .move-inline.is-ground { color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
+
+.obj-panel { gap: 4px; }
+.obj-list { display: flex; flex-direction: column; gap: 4px; }
+.obj-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: default;
+}
+.obj-row.clickable { cursor: pointer; border-color: rgba(251, 191, 36, 0.45); }
+.obj-row.clickable:hover { background: rgba(30, 41, 59, 0.95); border-color: #fbbf24; }
+.obj-ico { font-size: 13px; flex-shrink: 0; }
+.obj-name { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj-owner { display: flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 800; white-space: nowrap; }
+
+.battle-obj-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin-top: 3px;
+}
+.battle-obj-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid #64748b;
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.wp-box { display: flex; flex-direction: column; gap: 6px; }
+.wp-chips-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.wp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid #fbbf24;
+  color: #fef3c7;
+}
+.wp-chip.wp-2 { border-color: #e879f9; color: #fae8ff; }
+.wp-clear-btn {
+  background: none;
+  border: none;
+  color: #fca5a5;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 0 2px;
+}
+.wp-add-btn { font-size: 11px !important; padding: 3px 8px !important; border-color: rgba(232, 121, 249, 0.65) !important; }
+.wp-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.wp-target-btn {
+  font-size: 11px !important;
+  padding: 4px 6px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.squad-portraits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.squad-mini {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: rgba(15, 23, 42, 0.82);
+  padding: 2px;
+  cursor: pointer;
+}
+.squad-mini:hover { border-color: #fde047; }
+.squad-mini-move {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.map-obj-tip {
+  position: fixed;
+  z-index: 105;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 245px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(10, 16, 28, 0.95);
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+}
+.map-obj-tip .mot-title { font-size: 13px; font-weight: 900; color: #fef3c7; }
+.map-obj-tip .mot-owner { font-size: 11px; font-weight: 800; }
+.map-obj-tip .mot-desc { font-size: 11px; color: #cbd5e1; line-height: 1.3; }
+.map-obj-tip .mot-hint { font-size: 10px; color: #7dd3fc; font-weight: 700; margin-top: 2px; }

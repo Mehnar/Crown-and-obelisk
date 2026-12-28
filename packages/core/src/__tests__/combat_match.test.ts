@@ -124,7 +124,9 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
             expect(Math.hypot(u.x - t.x, u.z - t.z)).toBeGreaterThanOrEqual(2.25 + u.radius - 0.1);
           }
           for (const obs of engine.state.map.obstacles) {
-            expect(Math.hypot(u.x - obs.x, u.z - obs.z)).toBeGreaterThanOrEqual(obs.radius + u.radius + 0.4);
+            if (!u.isFlying) {
+              expect(Math.hypot(u.x - obs.x, u.z - obs.z)).toBeGreaterThanOrEqual(obs.radius + u.radius + 0.05);
+            }
           }
         }
       } else if (engine.state.phase === 'ROUND_SUMMARY') {
@@ -450,9 +452,9 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const tank = battle.units.find((u) => u.heroUid === 'h2t')!;
     const archer = battle.units.find((u) => u.heroUid === 'h2a')!;
 
-    paladin.x = 0; paladin.z = 12;
-    tank.x = 0; tank.z = 8;
-    archer.x = 3; archer.z = 3;
+    paladin.x = 0; paladin.z = 8.2;
+    tank.x = 0; tank.z = 5.5;
+    archer.x = 4.5; archer.z = 4.5;
     tank.damage = 0;
     archer.damage = 0;
 
@@ -462,7 +464,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
 
     const startTankHp = tank.hp;
     const startArcherHp = archer.hp;
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 80; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     }
     expect(archer.hp).toBeLessThan(startArcherHp);

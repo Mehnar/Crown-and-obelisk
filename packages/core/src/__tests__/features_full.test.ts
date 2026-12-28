@@ -158,7 +158,7 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
       const map = generateArenaMap(count, 2);
       expect(map.corners.length).toBe(count);
       for (const c of map.corners) {
-        expect(c.slots.length).toBe(12);
+        expect(c.slots.length).toBe(15);
         expect(c.towerPositions.length).toBe(2);
       }
     }

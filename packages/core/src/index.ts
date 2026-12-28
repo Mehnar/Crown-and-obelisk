@@ -1,6 +1,7 @@
 export * from './rng.js';
 export * from './types.js';
 export * from './map.js';
+export * from './pathfinding.js';
 export * from './synergies.js';
 export * from './shop.js';
 export * from './economy.js';

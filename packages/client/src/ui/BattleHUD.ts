@@ -1,4 +1,4 @@
-import { BALANCE, HERO_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
+import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
 import type { ClassId, FactionId } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, HeroDamageStat } from '../clientTypes.js';
 import { classIcon, factionIcon, mergeStars } from './icons.js';
@@ -155,9 +155,11 @@ export class BattleHUD {
                   </span>
                   <span style="white-space:nowrap;">
                     <span style="color:#fca5a5">-${d.damageTaken} HP</span>
+                    ${d.shardDamageTaken > 0 ? `<span style="color:#38bdf8;font-size:11px;"> (Оск. -${d.shardDamageTaken})</span>` : ''}
                     (❤ ${d.hpAfter}) •
                     <span style="color:var(--gold)">+${d.goldEarned}g</span>
                     ${d.obeliskGold > 0 ? `<span style="color:#38bdf8">(Обел. +${d.obeliskGold}g)</span>` : ''}
+                    ${d.goldMineGold > 0 ? `<span style="color:#fbbf24">(Шахт. +${d.goldMineGold}g)</span>` : ''}
                   </span>
                 </div>
                 <div class="summary-syn-row">${synHtml}</div>
@@ -242,14 +244,31 @@ export class BattleHUD {
       </div>
       ${
         owner
-          ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;">⚡ Бафф: +20% урон • +30% осада • +20% скор.</div>`
+          ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;">⚡ Бафф: +${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон • +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада • +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор.</div>`
+          : ''
+      }
+      ${
+        frame.mapObjects && frame.mapObjects.length > 0
+          ? `<div class="battle-obj-pills">
+              ${frame.mapObjects
+                .map((mo) => {
+                  const oDef = MAP_OBJECT_MAP[mo.kind];
+                  const oOwner = mo.ownerPlayerId ? snapshot.players.find((pl) => pl.id === mo.ownerPlayerId) : null;
+                  const c = mo.contested ? '#f59e0b' : oOwner?.color ?? '#64748b';
+                  return `<span class="battle-obj-pill" style="border-color:${c}" title="${oDef?.description ?? ''}">
+                    <span class="color-dot" style="background:${c};margin-right:0;width:7px;height:7px;"></span>
+                    ${oDef?.icon ?? ''} ${oDef?.shortName ?? mo.kind}
+                  </span>`;
+                })
+                .join('')}
+            </div>`
           : ''
       }
       ${
         frame.obeliskFinishingCapture
-          ? `<div class="sd-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#e0f2fe;">⚡ ДОЗАХВАТ ОБЕЛИСКА...</div>`
+          ? `<div class="sd-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#e0f2fe;">⚡ ДОЗАХВАТ ОБЪЕКТОВ...</div>`
           : frame.siegeRushActive
-            ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ — ${frame.siegeRushSec ?? 0}с</div>`
+            ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ (+35% скор.)</div>`
             : ''
       }
     `;

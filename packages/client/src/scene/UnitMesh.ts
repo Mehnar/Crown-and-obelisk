@@ -22,6 +22,8 @@ interface UnitVisual {
   colorHex: string;
   hasItem: boolean;
   isSummon: boolean;
+  isFlying: boolean;
+  flightHeight: number;
   lastAttackSeq: number;
   attackTimer: number;
   attackDur: number;
@@ -38,6 +40,7 @@ interface PlanningRigMeta {
   rig: SpriteRig;
   playerIndex: number;
   heroUid: string;
+  isFlying: boolean;
   dirX: number;
   dirZ: number;
   danceTimer: number;
@@ -147,7 +150,12 @@ export class UnitManager {
     if (slot) g.position.set(slot.x, 0, slot.z);
   }
 
-  public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
+  public showPlanningPreview(snapshot: ClientSnapshot, selectedHeroUids: Set<string>): void {
+    const carpetOwners = new Set<string>();
+    for (const mo of snapshot.mapObjectStates ?? []) {
+      if (mo.kind === 'magic_carpet' && mo.ownerPlayerId) carpetOwners.add(mo.ownerPlayerId);
+    }
+    const selKey = [...selectedHeroUids].sort().join(',');
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
       .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
@@ -157,7 +165,7 @@ export class UnitManager {
       .map((p) => `${p.id}=[${p.lastRoundDeployment.map((g) => `${g.uid}:${g.defId}:${g.star}:${g.slotIndex}:${g.tier2Branch ?? ''}:${g.tier3Branch ?? ''}:${g.artifactId ?? ''}`).join(',')}]`)
       .join(';');
     this.selfPlayerId = snapshot.self.id;
-    const key = `${snapshot.round}|${selectedHeroUid ?? ''}|${selfPart}|${enemyPart}`;
+    const key = `${snapshot.round}|${selKey}|${[...carpetOwners].sort().join(',')}|${selfPart}|${enemyPart}`;
     if (key === this.lastPlanningKey) {
       this.planningGroup.visible = true;
       return;
@@ -172,6 +180,7 @@ export class UnitManager {
     this.pickablePlanningAll = [];
 
     const selfCorner = snapshot.map.corners[snapshot.self.playerIndex];
+    const selfHasCarpet = carpetOwners.has(snapshot.self.id);
     if (selfCorner) {
       for (const h of snapshot.self.heroes) {
         if (h.slotIndex === null) continue;
@@ -182,7 +191,7 @@ export class UnitManager {
         const hg = new THREE.Group();
         hg.position.set(slot.x, 0, slot.z);
 
-        const isSelected = h.uid === selectedHeroUid;
+        const isSelected = selectedHeroUids.has(h.uid);
         const rig = buildSpriteRig({
           heroDefId: def.id,
           classId: def.classes[0],
@@ -200,6 +209,7 @@ export class UnitManager {
           rig,
           playerIndex: snapshot.self.playerIndex,
           heroUid: h.uid,
+          isFlying: def.movementType === 'flying' || selfHasCarpet,
           dirX: -slot.x / plen,
           dirZ: -slot.z / plen,
           danceTimer: 0,
@@ -296,6 +306,7 @@ export class UnitManager {
           rig,
           playerIndex: enemy.playerIndex,
           heroUid: gh.uid,
+          isFlying: def.movementType === 'flying' || carpetOwners.has(enemy.id),
           dirX: -slot.x / glen,
           dirZ: -slot.z / glen,
           danceTimer: 0,
@@ -413,6 +424,8 @@ export class UnitManager {
           colorHex,
           hasItem,
           isSummon: isSum,
+          isFlying: u.isFlying,
+          flightHeight: u.isFlying ? 0.9 : 0,
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
           attackDur: 0.26,
@@ -436,6 +449,7 @@ export class UnitManager {
       vis.targetPos.set(u.x, 0, u.z);
       vis.attackFacing = u.facing;
       vis.stunned = u.stunned;
+      vis.isFlying = u.isFlying;
 
       if (vis.collider) {
         const info: InspectedUnitInfo = {
@@ -534,8 +548,14 @@ export class UnitManager {
         } else {
           applyRawSpriteFacing(rig, meta.dirX, meta.dirZ, camRightX, camRightZ, 0.08);
           rig.spriteMesh.rotation.z = 0;
-          rig.spriteMesh.position.y = rig.baseHeight * 0.48 + (rig.isFloating ? 0.22 + breath * 0.11 : 0);
+          const hoverY = meta.isFlying ? 0.78 + breath * 0.14 : 0;
+          rig.spriteMesh.position.y = rig.baseHeight * 0.48 + hoverY;
           rig.spriteMesh.scale.set(rig.baseHeight, rig.baseHeight * (1 + breath * 0.012), 1);
+          (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = rig.isGhost
+            ? 0.12
+            : meta.isFlying
+              ? 0.22
+              : 0.36;
         }
       }
     }
@@ -573,12 +593,17 @@ export class UnitManager {
         applySpriteFacing(vis, dx / dirLen, dz / dirLen, camRightX, camRightZ, false, 0.22);
       }
 
-      // Grounded weighty stride (no pogo bouncing!) + smooth hover for flyers
+      // Grounded weighty stride + smooth altitude lerp for flying / Magic Carpet units!
+      const targetFlyH = vis.isFlying ? 0.92 : 0;
+      vis.flightHeight += (targetFlyH - vis.flightHeight) * Math.min(1, dt * 6);
       const breath = Math.sin(timeSec * 2.5 + vis.animSeed);
       const danceHop = vis.danceTimer > 0 ? Math.abs(Math.sin(timeSec * 12 + vis.dancePhase)) * 0.55 : 0;
-      const strideBob = rig.isFloating
-        ? 0.24 + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.11 + danceHop
-        : Math.abs(Math.sin(timeSec * 7.4 + vis.animSeed)) * 0.075 * vis.moveAmount + danceHop;
+      const strideBob =
+        vis.isFlying
+          ? vis.flightHeight + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.14 + danceHop
+          : vis.flightHeight + Math.abs(Math.sin(timeSec * 7.4 + vis.animSeed)) * 0.075 * vis.moveAmount + danceHop;
+      (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = vis.isFlying ? 0.22 : 0.36;
+      vis.hpBar.sprite.position.y = rig.baseHeight + 0.35 + vis.flightHeight;
 
       // Crisp directional lunge along target vector (zero goofy sideways tilt!)
       let lungeOffsetX = 0;

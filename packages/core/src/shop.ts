@@ -104,7 +104,7 @@ export function buyHeroFromShop(
     return { ok: false, error: 'Недостаточно золота.' };
   }
 
-  const maxField = BALANCE.townHall.maxUnits[player.townHallLevel] ?? 3;
+  const maxField = BALANCE.townHall.maxUnits[player.townHallLevel] ?? 4;
   const fieldCount = player.heroes.filter((h) => h.slotIndex !== null).length;
   const existing1StarCount = player.heroes.filter((h) => h.defId === defId && h.star === 1).length;
   const willMergeImmediately = existing1StarCount >= BALANCE.mergeCount - 1;
@@ -129,6 +129,7 @@ export function buyHeroFromShop(
     slotIndex: targetSlot,
     benchIndex: targetBench,
     route: 'center',
+    waypoints: [{ kind: 'obelisk' }],
     tier2Branch: null,
     tier3Branch: null,
     artifactId: null,

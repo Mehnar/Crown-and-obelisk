@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest';
+import { BALANCE, HEROES, HERO_MAP } from '@crown/data';
+import { castGuildSpell, createBattleState, stepBattle } from '../combat.js';
+import { generateArenaMap, isGroundConnected } from '../map.js';
+import { MatchEngine } from '../match.js';
+import { getNavGrid, hexKey, isGroundPassableTile } from '../pathfinding.js';
+import { SeededRng } from '../rng.js';
+import type { HeroInstance, MapObjectRuntimeState, PlayerState } from '../types.js';
+
+function makeHero(uid: string, defId: string, opts: Partial<HeroInstance> = {}): HeroInstance {
+  return {
+    uid,
+    defId,
+    star: 1,
+    slotIndex: 0,
+    benchIndex: null,
+    route: 'center',
+    waypoints: [{ kind: 'obelisk' }],
+    tier2Branch: null,
+    tier3Branch: null,
+    artifactId: null,
+    investedGold: HERO_MAP[defId]?.cost ?? 1,
+    purchasedThisRound: false,
+    ...opts,
+  };
+}
+
+function makePlayer(id: string, playerIndex: number, heroes: HeroInstance[]): PlayerState {
+  return {
+    id,
+    name: id,
+    playerIndex,
+    color: playerIndex === 0 ? '#3b82f6' : playerIndex === 1 ? '#ef4444' : '#10b981',
+    cosmeticFaction: 'light',
+    isBot: false,
+    connected: true,
+    alive: true,
+    hp: 100,
+    gold: 10,
+    townHallLevel: 6,
+    fortificationsLevel: 1,
+    guildLevel: 1,
+    loseStreak: 0,
+    ready: false,
+    shop: [null, null, null, null, null],
+    heroes,
+    doctrines: [],
+    itemInventory: [],
+    pendingDraft: null,
+    freeRepositionsLeft: BALANCE.freeRepositionsPerRound,
+    freeRerollsLeft: 0,
+    lastMergedUid: null,
+    mergeSeq: 0,
+    lastRoundGoldEarned: 0,
+    lastRoundObeliskGold: 0,
+    lastRoundDamageTaken: 0,
+    lastRoundDeployment: [],
+    eliminatedAtRound: null,
+  };
+}
+
+describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Waypoints', () => {
+  it('generates connected maps with river, bridges, unique objects, rock clusters and trees for 2p/3p/4p', () => {
+    for (const n of [2, 3, 4]) {
+      for (const seed of [101, 202, 303, 404]) {
+        const map = generateArenaMap(n, seed);
+        expect(map.mapObjects.length).toBe(n);
+        expect(new Set(map.mapObjects.map((o) => o.kind)).size).toBe(n);
+        expect(map.bridges.filter((b) => b.kind === 'obelisk').length).toBeGreaterThanOrEqual(n);
+        expect(map.bridges.filter((b) => b.kind === 'sector').length).toBeGreaterThanOrEqual(n);
+        expect(map.bridges.filter((b) => b.kind === 'object').length).toBeGreaterThanOrEqual(n * 2);
+
+        const hmap = new Map(map.hexTiles.map((t) => [hexKey(t.q, t.r), t]));
+        const req: string[] = [];
+        for (const c of map.corners) {
+          req.push(hexKey(c.slots[2].q!, c.slots[2].r!));
+        }
+        for (const b of map.bridges) req.push(hexKey(b.q, b.r));
+        for (const o of map.mapObjects) req.push(hexKey(o.q, o.r));
+        expect(isGroundConnected(hmap, req)).toBe(true);
+
+        // >= 1 rock and >= 1 tree in every player sector
+        for (let i = 0; i < n; i++) {
+          const rocks = map.obstacles.filter((o) => o.kind === 'rock' && hmap.get(hexKey(o.q!, o.r!))?.sectorIndex === i);
+          const trees = map.obstacles.filter((o) => o.kind === 'tree' && hmap.get(hexKey(o.q!, o.r!))?.sectorIndex === i);
+          expect(rocks.length).toBeGreaterThanOrEqual(1);
+          expect(trees.length).toBeGreaterThanOrEqual(1);
+        }
+
+        // Balance: 9 flying / 15 ground
+        expect(HEROES.filter((h) => h.movementType === 'flying').length).toBe(9);
+        expect(HEROES.filter((h) => h.movementType === 'ground').length).toBe(15);
+      }
+    }
+  });
+
+  it('persists the generated map and neutral object states across rounds', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+        { id: 'p3', name: 'Three', isBot: false },
+      ],
+      999,
+    );
+    const seed1 = engine.state.map.seed;
+    const objs1 = engine.state.map.mapObjects.map((o) => o.id);
+    const obs1 = engine.state.map.obstacles.map((o) => o.id);
+
+    engine.startNextPlanningRound();
+    expect(engine.state.map.seed).toBe(seed1);
+    expect(engine.state.map.mapObjects.map((o) => o.id)).toEqual(objs1);
+    expect(engine.state.map.obstacles.map((o) => o.id)).toEqual(obs1);
+  });
+
+  it('routes ground units via A* bridges (never river/rock/tree) while flying units soar straight across', () => {
+    const map = generateArenaMap(3, 4242);
+    const nav = getNavGrid(map);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', { slotIndex: 2, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('f1', 'light_griffin', { slotIndex: 3, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(4242);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const groundU = battle.units.find((u) => u.heroUid === 'g1')!;
+    const flyU = battle.units.find((u) => u.heroUid === 'f1')!;
+
+    expect(groundU.isFlying).toBe(false);
+    expect(flyU.isFlying).toBe(true);
+
+    // Check A* path stays 100% on passable hexes
+    const path = nav.findGroundPath(groundU.x, groundU.z, 0, 0);
+    expect(path.length).toBeGreaterThan(0);
+    for (const pt of path) {
+      expect(isGroundPassableTile(nav.getTileAtWorld(pt.x, pt.z))).toBe(true);
+    }
+
+    // Advance battle and ensure ground unit reaches Obelisk without stepping on river/rock/tree
+    for (let i = 0; i < 240 && Math.hypot(groundU.x, groundU.z) > 7.5; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      expect(isGroundPassableTile(nav.getTileAtWorld(groundU.x, groundU.z))).toBe(true);
+    }
+    expect(Math.hypot(flyU.x, flyU.z)).toBeLessThanOrEqual(8.5);
+    expect(Math.hypot(groundU.x, groundU.z)).toBeLessThanOrEqual(8.5);
+  });
+
+  it('applies all 6 neutral object effects accurately (including Magic Carpet + Stables + Shard shield bypass)', () => {
+    const map = generateArenaMap(3, 555);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', { slotIndex: 0 }),
+      makeHero('m1', 'light_cleric', { slotIndex: 1 }),
+    ]);
+    const p2 = makePlayer('p2', 1, [makeHero('e1', 'dark_orc', { slotIndex: 0 })]);
+    const p3 = makePlayer('p3', 2, []);
+
+    const makeObj = (id: string, kind: MapObjectRuntimeState['kind'], owner: string | null): MapObjectRuntimeState => ({
+      id,
+      kind,
+      x: 30,
+      z: 0,
+      captureRadius: 5.2,
+      ownerPlayerId: owner,
+      capturingPlayerId: null,
+      progress: owner ? 1 : 0,
+      contested: false,
+      capturedAtRound: owner ? 1 : null,
+    });
+
+    const objs = [
+      makeObj('o_bar', 'barracks', 'p1'),
+      makeObj('o_sta', 'stables', 'p1'),
+      makeObj('o_mag', 'mage_tower', 'p1'),
+      makeObj('o_car', 'magic_carpet', 'p1'),
+    ];
+    const rng = new SeededRng(555);
+    const battle = createBattleState(2, [p1, p2, p3], map, rng, objs);
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    expect(g1.frameArmorBonus).toBeGreaterThanOrEqual(BALANCE.barracksArmorBonus);
+    expect(g1.frameDmgMult).toBeCloseTo(1 + BALANCE.barracksDmgMult, 2);
+    // Stables still boosts base-ground units even when Magic Carpet makes them fly!
+    expect(g1.baseMovementType).toBe('ground');
+    expect(g1.isFlying).toBe(true);
+    expect(g1.frameMoveSpeedMult).toBeCloseTo(1 + BALANCE.stablesGroundSpeedMult, 2);
+
+    // Mage Tower boosts Guild global spell damage by +40%
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const hpBefore = e1.hp;
+    const baseNoObjBattle = createBattleState(2, [p1, p2, p3], map, new SeededRng(555), []);
+    const e1Base = baseNoObjBattle.units.find((u) => u.heroUid === 'e1')!;
+    expect(castGuildSpell(battle, p1, e1.x, e1.z).ok).toBe(true);
+    expect(castGuildSpell(baseNoObjBattle, p1, e1Base.x, e1Base.z).ok).toBe(true);
+    const dmgWithTower = hpBefore - e1.hp;
+    const dmgWithout = e1Base.maxHp - e1Base.hp;
+    expect(dmgWithTower).toBeGreaterThan(dmgWithout * 1.3);
+
+    // Gold Mine (+2g next round) & Obelisk Shard (-3 HP bypassing shield, skipping capture round)
+    const eng = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+      ],
+      888,
+    );
+    eng.state.mapObjectStates = [
+      makeObj('gm', 'gold_mine', 'p1'),
+      { ...makeObj('sh', 'obelisk_shard', 'p1'), capturedAtRound: 1 }, // captured THIS round -> no damage yet
+    ];
+    eng.getPlayer('p1')!.heroes = [];
+    eng.getPlayer('p2')!.heroes = [];
+    const gStart = eng.getPlayer('p1')!.gold;
+    const hp2Start = eng.getPlayer('p2')!.hp;
+    eng.enterBattle();
+    eng.state.battle!.finished = true;
+    eng.state.battle!.winnerSurvivorId = 'p1';
+    // Force finish via tickBattle
+    eng.state.battle!.finished = false;
+    eng.state.battle!.elapsedSec = BALANCE.battleDurationSec;
+    eng.tickBattle(0.05);
+
+    const delta1 = eng.state.lastSummary!.playerDeltas.find((d) => d.playerId === 'p1')!;
+    const delta2 = eng.state.lastSummary!.playerDeltas.find((d) => d.playerId === 'p2')!;
+    expect(delta1.goldMineGold).toBe(2);
+    expect(eng.getPlayer('p1')!.gold).toBeGreaterThanOrEqual(gStart + BALANCE.roundBaseGold + 2);
+    expect(delta2.shardDamageTaken).toBe(0); // skipped capture round!
+
+    // Round 2: shard IS active and deals -3 HP even when castle shield is active!
+    eng.startNextPlanningRound();
+    eng.enterBattle();
+    const c2 = eng.state.battle!.castles.find((c) => c.playerId === 'p2')!;
+    c2.shieldActive = true;
+    c2.roundDamageTaken = 10;
+    eng.state.battle!.elapsedSec = BALANCE.battleDurationSec;
+    eng.tickBattle(0.05);
+
+    const delta2R2 = eng.state.lastSummary!.playerDeltas.find((d) => d.playerId === 'p2')!;
+    expect(delta2R2.shardDamageTaken).toBe(3);
+    expect(eng.getPlayer('p2')!.hp).toBe(hp2Start - 3);
+  });
+
+  it('executes 2-waypoint chain: object -> obelisk -> nearest enemy -> enemy castle', () => {
+    const map = generateArenaMap(3, 777);
+    const obj = map.mapObjects[0];
+    const p1 = makePlayer('p1', 0, [
+      makeHero('h1', 'light_griffin', {
+        slotIndex: 0,
+        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, []);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(777);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+
+    for (let i = 0; i < 600 && !battle.finished; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      if (battle.mapObjects[0].ownerPlayerId === 'p1' && battle.obelisk.ownerPlayerId === 'p1') {
+        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+        break;
+      }
+    }
+
+    expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(h1.waypointIndex).toBe(2); // both waypoints completed -> moves to enemies/castles!
+  });
+});

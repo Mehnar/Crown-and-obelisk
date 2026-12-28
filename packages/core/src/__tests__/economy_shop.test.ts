@@ -59,13 +59,15 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
     const p1 = engine.getPlayer('p1')!;
     p1.gold = 50;
 
-    // Fill 3 field + 7 bench slots; include 2 light_archer copies on bench
+    // Fill 4 field (Lv1 TH max = 4!) + 7 bench slots; include 2 light_archer copies on bench
     p1.shop = ['light_paladin', 'dark_orc', 'undead_golem', 'light_archer', 'light_archer'];
     for (let i = 0; i < 5; i++) engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
     p1.shop = ['light_cleric', 'dark_bomber', 'undead_crossbow', 'dark_imp_master', 'undead_necro'];
     for (let i = 0; i < 5; i++) engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: i });
+    p1.shop = ['light_angel', null, null, null, null];
+    engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 });
 
-    expect(p1.heroes.filter((h) => h.slotIndex !== null).length).toBe(3);
+    expect(p1.heroes.filter((h) => h.slotIndex !== null).length).toBe(4);
     expect(p1.heroes.filter((h) => h.benchIndex !== null).length).toBe(7);
 
     // Buying a random non-merging unit should be blocked when bench is full
@@ -96,7 +98,7 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
     expect(e2.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: u1.heroes[0].uid, star: 3, branch: 'branchB' }).ok).toBe(true);
   });
 
-  it('tracks free reroll doctrine and reposition budget', () => {
+  it('tracks free reroll doctrine and keeps repositioning and waypoint orders always free', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'One', isBot: false },
@@ -105,6 +107,7 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
       99,
     );
     const p1 = engine.getPlayer('p1')!;
+    expect(p1.gold).toBe(10);
     p1.pendingDraft = { kind: 'doctrine', options: ['free_reroll_doctrine'] };
     expect(engine.applyPlanningCommand('p1', { type: 'pick_draft_artifact', artifactId: 'free_reroll_doctrine' }).ok).toBe(true);
     expect(p1.freeRerollsLeft).toBe(1);
@@ -115,17 +118,16 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
     expect(engine.applyPlanningCommand('p1', { type: 'reroll_shop' }).ok).toBe(true);
     expect(p1.gold).toBe(g0 - BALANCE.rerollCost);
 
-    // Reposition budget on carried-over hero
+    // Repositioning & route/waypoint orders are ALWAYS free in Update 0.01
     p1.shop = ['light_paladin', null, null, null, null];
     engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 });
     const h = p1.heroes[0];
     h.purchasedThisRound = false;
     const g1 = p1.gold;
-    expect(engine.applyPlanningCommand('p1', { type: 'place_hero', heroUid: h.uid, slotIndex: 9 }).ok).toBe(true);
+    expect(engine.applyPlanningCommand('p1', { type: 'place_hero', heroUid: h.uid, slotIndex: 12 }).ok).toBe(true);
     expect(engine.applyPlanningCommand('p1', { type: 'set_route', heroUid: h.uid, route: 'left' }).ok).toBe(true);
-    expect(p1.freeRepositionsLeft).toBe(0);
-    expect(p1.gold).toBe(g1);
     expect(engine.applyPlanningCommand('p1', { type: 'set_route', heroUid: h.uid, route: 'right' }).ok).toBe(true);
-    expect(p1.gold).toBe(g1 - BALANCE.extraRepositionCost);
+    expect(engine.applyPlanningCommand('p1', { type: 'set_waypoints', heroUids: [h.uid], waypoints: [{ kind: 'obelisk' }, { kind: 'guard' }] }).ok).toBe(true);
+    expect(p1.gold).toBe(g1);
   });
 });
