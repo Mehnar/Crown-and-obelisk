@@ -79,13 +79,42 @@ npm test
 
 ---
 
+## Ветвление и перенос правок (`main` → 2D / 3D)
+
+Единый источник правды для всей игровой логики — ветка **`main`**.
+
+- **`main`** — вся игровая логика, баланс, ИИ, поиск пути, сервер и общий UI (плюс базовая 2D-сцена по умолчанию).
+- **`feat/update-0.01-map-rts`** — 2D-ветка (HD-2D спрайты и тёплая золотая палитра).
+- **`release/3d`** — 3D-ветка (3D-модели, освещение и тёмная палитра).
+
+### Что отличается между 2D и 3D (не трогать в `main` при визуальной работе)
+Только файлы рендера, темы и ассетов:
+- `packages/client/src/scene/*` *(кроме общего `hexPathPreview.ts`)* — в том числе `visualBootstrap.ts` и `theme.css`
+- `packages/client/public/sprites/hd2d/*` (2D) и `packages/client/public/models/*` (3D)
+- `assets_src/*`, `scripts/sync-models.mjs` (3D)
+
+### Правило работы
+1. **Правки логики, баланса, ИИ, поиска пути, сервера и общего UI делаем ТОЛЬКО в `main`.**
+2. После проверки (`npm run build && npm test`) подливаем `main` в обе визуальные ветки командой `git merge main` (без `cherry-pick`):
+   ```bash
+   # В 2D-ветку (/Users/mehnar/Documents/Game)
+   git checkout feat/update-0.01-map-rts && git merge main
+
+   # В 3D-ветку (/Users/mehnar/Documents/Game-3d-map)
+   git -C /Users/mehnar/Documents/Game-3d-map merge main
+   ```
+3. **Визуальные правки** (спрайты, модели, материалы, свет, палитра `theme.css`, `visualBootstrap.ts`, сцена) делаем только в своей ветке (2D или 3D) и **не мержим обратно в `main`**.
+
+---
+
 ## Как менять баланс между катками
 
-Все цифры (стоимость отрядов, HP/урон, цены апгрейдов Замка, урон Обелиска, таймеры раундов) находятся в:
+Все цифры (стоимость героев, HP/урон, цены апгрейдов Замка, урон Обелиска, нейтральные объекты, таймеры раундов) находятся в:
 - `packages/data/src/balance.data.ts`
-- `packages/data/src/squads.data.ts`
+- `packages/data/src/heroes.data.ts`
+- `packages/data/src/mapObjects.data.ts`
 - `packages/data/src/synergies.data.ts`
 - `packages/data/src/artifacts.data.ts`
 - `packages/data/src/spells.data.ts`
 
-После правки выполните `npm run build` (или `docker compose up -d --build` на VPS).
+Правки вносим в ветку **`main`**, проверяем `npm run build && npm test` (и на VPS — `docker compose up -d --build`), затем подливаем `git merge main` в 2D и 3D.
