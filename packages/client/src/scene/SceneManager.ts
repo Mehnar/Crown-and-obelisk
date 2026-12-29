@@ -636,12 +636,13 @@ export class SceneManager {
         if (this.currentPhase === 'PLANNING') {
           this.raycaster.setFromCamera(this.mouseNdc, this.camera);
           const heroHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
-          if (heroHits.length > 0 && !e.shiftKey) {
+          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
+          if (heroHits.length > 0 && !isMultiMod) {
             const data = heroHits[0].object.userData as { heroUid: string };
             this.dragHeroUid = data.heroUid;
             return;
           }
-          if (heroHits.length > 0 && e.shiftKey) {
+          if (heroHits.length > 0 && isMultiMod) {
             const data = heroHits[0].object.userData as { heroUid: string };
             this.callbacks.onSelectHeroes([data.heroUid], true);
             return;
@@ -679,8 +680,10 @@ export class SceneManager {
               if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) hits.push(h.uid);
             }
           }
-          this.callbacks.onSelectHeroes(hits, e.shiftKey);
+          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
+          this.callbacks.onSelectHeroes(hits, isMultiMod);
         } else if (e.button === 0) {
+          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
           // Plain click on empty ground: inspect enemy ghost, click hex slot, or clear selection
           this.raycaster.setFromCamera(this.mouseNdc, this.camera);
           const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
@@ -695,7 +698,7 @@ export class SceneManager {
           const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
           if (slotHits.length > 0) {
             this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
-          } else {
+          } else if (!isMultiMod) {
             this.callbacks.onSelectHero(null);
             this.callbacks.onInspectUnit(null);
           }
@@ -721,6 +724,8 @@ export class SceneManager {
               this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
             }
           }
+        } else if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          this.callbacks.onSelectHeroes([uid], true);
         } else {
           this.callbacks.onSelectHero(uid);
         }
