@@ -1037,10 +1037,36 @@ export class PlanningHUD {
     });
 
     this.leftEl.querySelectorAll<HTMLButtonElement>('[data-obj-assign]').forEach((btn) => {
+      const objId = btn.dataset.objAssign!;
       btn.addEventListener('click', () => {
         if (isSpectator || this.selectedHeroUids.size === 0 || snapshot.phase !== 'PLANNING') return;
-        this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: btn.dataset.objAssign! }, this.appendWaypointMode);
+        this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: objId }, this.appendWaypointMode);
       });
+      btn.addEventListener('mouseenter', () => {
+        if (!this.lastSnapshot) return;
+        const st = (this.lastSnapshot.mapObjectStates ?? []).find((o) => o.id === objId);
+        const def = st ? MAP_OBJECT_MAP[st.kind] : null;
+        if (!def) return;
+        const owner = st?.ownerPlayerId
+          ? this.lastSnapshot.players.find((pl) => pl.id === st.ownerPlayerId)
+          : null;
+        const statusHtml = st?.contested
+          ? `<span style="color:#fbbf24;font-weight:800;">⚔ Спорный</span>`
+          : owner
+            ? `<span style="color:${owner.color};font-weight:800;">Владелец: ${owner.name}</span>`
+            : `<span style="color:#94a3b8;font-weight:700;">Нейтральный объект</span>`;
+        this.popover.show(
+          btn,
+          `
+            <div class="pop-head">
+              <strong style="color:${def.color};font-size:14px;">${def.icon} ${def.name}</strong>
+            </div>
+            <div style="font-size:11.5px;">${statusHtml}</div>
+            <div class="pop-foot" style="border-top:none;padding-top:0;">${def.description}</div>
+          `,
+        );
+      });
+      btn.addEventListener('mouseleave', () => this.popover.hide());
     });
 
     // Instant hover popovers on synergies showing all tiers + roster!
