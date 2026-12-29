@@ -179,15 +179,37 @@ const scene = new SceneManager(canvasRoot, {
       mapObjTipEl.style.display = 'none';
       return;
     }
+    const isStructure = info.objectId.startsWith('castle_') || info.objectId.startsWith('tower_');
+    const isRawStatus =
+      Boolean(info.ownerName) &&
+      (isStructure ||
+        info.ownerName!.startsWith('⚔') ||
+        info.ownerName!.startsWith('Захват:') ||
+        info.ownerName!.startsWith('❤') ||
+        info.ownerName!.startsWith('☠'));
     const ownerLine = info.ownerName
-      ? `<div class="mot-owner" style="color:${info.ownerColor ?? '#fbbf24'}">Владелец: ${info.ownerName}</div>`
+      ? `<div class="mot-owner" style="color:${info.ownerColor ?? '#fbbf24'}">${isRawStatus ? info.ownerName : `Владелец: ${info.ownerName}`}</div>`
       : `<div class="mot-owner" style="color:#94a3b8">Нейтральный объект</div>`;
-    const actionHint =
-      currentSnapshot.phase === 'BATTLE'
-        ? '<div class="mot-hint">[1] Рог: переключить отряд на захват</div>'
-        : selectedHeroUids.size > 0
-          ? '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>'
-          : '';
+
+    let actionHint = '';
+    if (currentSnapshot.phase === 'BATTLE') {
+      if (currentSnapshot.self.alive) {
+        if (isStructure) {
+          const ownPrefix = `castle_${currentSnapshot.self.playerIndex}`;
+          const ownTowerPrefix = `tower_${currentSnapshot.self.playerIndex}_`;
+          const isOwn = info.objectId === ownPrefix || info.objectId.startsWith(ownTowerPrefix);
+          if (!isOwn) actionHint = '<div class="mot-hint">[1] Рог: прорыв на строение</div>';
+        } else {
+          actionHint = '<div class="mot-hint">[1] Рог: переключить отряд на захват</div>';
+        }
+      }
+    } else if (currentSnapshot.self.alive && selectedHeroUids.size > 0) {
+      if (info.objectId === `castle_${currentSnapshot.self.playerIndex}`) {
+        actionHint = '<div class="mot-hint">ПКМ: 🛡 Охрана замка</div>';
+      } else if (!info.objectId.startsWith('tower_')) {
+        actionHint = '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>';
+      }
+    }
     mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${actionHint}`;
     mapObjTipEl.style.display = 'flex';
     mapObjTipEl.style.left = `${Math.round(Math.min(window.innerWidth - 260, sx + 16))}px`;
