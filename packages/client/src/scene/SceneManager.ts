@@ -701,6 +701,10 @@ export class SceneManager {
           const heroHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
           if (heroHits.length > 0) {
             const data = heroHits[0].object.userData as { heroUid: string };
+            if (e.ctrlKey || e.metaKey || e.shiftKey) {
+              this.callbacks.onSelectHeroes([data.heroUid], true);
+              return;
+            }
             this.dragHeroUid = data.heroUid;
             return;
           }
@@ -731,11 +735,8 @@ export class SceneManager {
               this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
             }
           }
-        } else if (e.shiftKey) {
-          const next = new Set(this.selectedHeroUids);
-          if (next.has(uid)) next.delete(uid);
-          else next.add(uid);
-          this.callbacks.onSelectHeroes([...next], false);
+        } else if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          this.callbacks.onSelectHeroes([uid], true);
         } else {
           this.callbacks.onSelectHero(uid);
         }
@@ -766,8 +767,8 @@ export class SceneManager {
               if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) captured.push(h.uid);
             }
           }
-          this.callbacks.onSelectHeroes(captured, e.shiftKey);
-        } else if (!this.dragMoved && e.button === 0 && !this.targetingMode) {
+          this.callbacks.onSelectHeroes(captured, e.ctrlKey || e.metaKey || e.shiftKey);
+        } else if (!this.dragMoved && e.button === 0 && !this.targetingMode && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
           this.handleLeftClickEmptyPlanning();
         }
         return;
