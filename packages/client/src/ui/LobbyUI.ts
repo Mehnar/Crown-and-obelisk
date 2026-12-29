@@ -122,7 +122,7 @@ export class LobbyUI {
 
         <div class="rules-box">
           <strong>Как играть:</strong> ${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой. У каждого <strong>Замок (${BALANCE.startingHp} HP)</strong>, <strong>Башни</strong> (×2.5 по призывам), <strong>Обелиск</strong> (+${BALANCE.obeliskStrikeGold}g, бафф и -${BALANCE.obeliskStrikeDamage} HP молния) и <strong>случайные объекты</strong> на реке (по 2 малых моста к объекту, по 1 большому к Обелиску). <strong>🥾 Пешие</strong> идут по мостам, <strong>🪽 Летающие</strong> — над водой и скалами.<br/>
-          <strong>Управление:</strong> <code>ЛКМ-рамка</code> — отряд, <code>ПКМ</code> / <code>Shift+ПКМ</code> — 2 точки бесплатно (в пути — бой до смерти и помощь союзникам). Камера: <code>WASD / ПКМ-драг / СКМ</code>, поворот <code>Q/E</code>. В бою: <code>[1] Рог</code> (объект/Обелиск — захват с возвратом, башня/замок — прорыв, враг — фокус) и <code>[2] Магия</code>.
+          <strong>Управление:</strong> <code>Ctrl/⌘+ЛКМ</code> или <code>рамка</code> — отряд, <code>ПКМ</code> / <code>Shift+ПКМ</code> — 2 точки бесплатно (в пути — бой до смерти и помощь союзникам). Камера: <code>WASD / ПКМ-драг / СКМ</code>, поворот <code>Q/E</code>. В бою: <code>[1] Рог</code> (объект/Обелиск — захват с возвратом, башня/замок — прорыв, враг — фокус) и <code>[2] Магия</code>.
         </div>
         <button id="co-lobby-rules" type="button" class="btn btn-sm btn-help" style="width:100%;">📖 Подробные правила, объекты и управление (H)</button>
       </div>
