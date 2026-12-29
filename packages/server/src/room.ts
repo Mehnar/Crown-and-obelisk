@@ -34,7 +34,7 @@ const EMOTE_PHRASES = ['ИЗИ!', 'ФЛЕКС!', 'СЮДА!', 'КТО ТУТ Б�
 
 export class GameRoom {
   public readonly roomCode: string;
-  public readonly playerCount: number;
+  public playerCount: number;
   public hostPlayerId: string;
   public slots: RoomSlot[];
   public engine: MatchEngine | null = null;
@@ -200,6 +200,137 @@ export class GameRoom {
     return this.slots.find((s) => s.sessionToken && s.sessionToken === token);
   }
 
+  private pickUniqueBotName(): string {
+    const used = new Set(this.slots.map((s) => s.name));
+    for (const candidate of BOT_NAMES) {
+      if (!used.has(candidate)) return candidate;
+    }
+    let idx = 1;
+    while (used.has(`ИИ-бот ${idx}`)) idx++;
+    return `ИИ-бот ${idx}`;
+  }
+
+  private pickBotFaction(slotIndex: number): FactionId {
+    const counts: Record<FactionId, number> = { light: 0, dark: 0, undead: 0 };
+    for (const s of this.slots) {
+      if (s.playerId) counts[s.faction] = (counts[s.faction] ?? 0) + 1;
+    }
+    const order: FactionId[] = ['light', 'dark', 'undead'];
+    let best: FactionId = DEFAULT_SLOT_FACTIONS[slotIndex % DEFAULT_SLOT_FACTIONS.length];
+    let bestCount = Infinity;
+    for (const f of order) {
+      if (counts[f] < bestCount) {
+        bestCount = counts[f];
+        best = f;
+      }
+    }
+    return best;
+  }
+
+  public setPlayerCount(requesterId: string, rawCount: number): string | null {
+    if (requesterId !== this.hostPlayerId) return 'Только хост может менять число участников.';
+    if (this.engine !== null) return 'Матч уже начался.';
+    if (rawCount !== 2 && rawCount !== 3 && rawCount !== 4) {
+      return 'Неверный формат матча (доступно 2–4 участника).';
+    }
+    const nextCount = rawCount;
+    if (nextCount === this.playerCount) return null;
+
+    if (nextCount > this.playerCount) {
+      for (let i = this.playerCount; i < nextCount; i++) {
+        this.slots.push({
+          slotIndex: i,
+          playerId: null,
+          sessionToken: null,
+          name: `Пустой слот ${i + 1}`,
+          faction: DEFAULT_SLOT_FACTIONS[i % DEFAULT_SLOT_FACTIONS.length],
+          isBot: false,
+          connected: false,
+        });
+      }
+    } else {
+      const humans = this.slots
+        .filter((s) => s.playerId !== null && !s.isBot)
+        .sort((a, b) => (a.playerId === this.hostPlayerId ? -1 : b.playerId === this.hostPlayerId ? 1 : a.slotIndex - b.slotIndex));
+      if (humans.length > nextCount) {
+        return 'В комнате больше живых игроков, чем выбранный формат.';
+      }
+      const bots = this.slots.filter((s) => s.isBot);
+      const nextSlots: RoomSlot[] = [];
+
+      for (const h of humans) {
+        nextSlots.push({ ...h, slotIndex: nextSlots.length });
+      }
+      for (const b of bots) {
+        if (nextSlots.length >= nextCount) break;
+        const idx = nextSlots.length;
+        nextSlots.push({ ...b, slotIndex: idx, playerId: `bot_${idx}` });
+      }
+      while (nextSlots.length < nextCount) {
+        const idx = nextSlots.length;
+        nextSlots.push({
+          slotIndex: idx,
+          playerId: null,
+          sessionToken: null,
+          name: `Пустой слот ${idx + 1}`,
+          faction: DEFAULT_SLOT_FACTIONS[idx % DEFAULT_SLOT_FACTIONS.length],
+          isBot: false,
+          connected: false,
+        });
+      }
+      this.slots = nextSlots;
+    }
+
+    this.playerCount = nextCount;
+    this.broadcastLobby();
+    return null;
+  }
+
+  public addBot(requesterId: string): string | null {
+    if (requesterId !== this.hostPlayerId) return 'Только хост может добавлять ботов.';
+    if (this.engine !== null) return 'Матч уже начался.';
+
+    let slot = this.slots.find((s) => !s.playerId && !s.isBot);
+    if (!slot && this.playerCount < 4) {
+      const idx = this.playerCount;
+      this.playerCount += 1;
+      slot = {
+        slotIndex: idx,
+        playerId: null,
+        sessionToken: null,
+        name: `Пустой слот ${idx + 1}`,
+        faction: DEFAULT_SLOT_FACTIONS[idx % DEFAULT_SLOT_FACTIONS.length],
+        isBot: false,
+        connected: false,
+      };
+      this.slots.push(slot);
+    }
+    if (!slot) return 'В комнате уже максимум 4 участника.';
+
+    const botName = this.pickUniqueBotName();
+    const botFaction = this.pickBotFaction(slot.slotIndex);
+    slot.isBot = true;
+    slot.playerId = `bot_${slot.slotIndex}`;
+    slot.sessionToken = null;
+    slot.name = botName;
+    slot.faction = botFaction;
+    slot.connected = true;
+    this.broadcastLobby();
+    return null;
+  }
+
+  public setSlotFaction(requesterId: string, slotIndex: number, faction: FactionId): string | null {
+    if (requesterId !== this.hostPlayerId) return 'Только хост может менять фракцию ботов.';
+    if (this.engine !== null) return 'Матч уже начался.';
+    if (!VALID_FACTIONS.has(faction)) return 'Неизвестная фракция.';
+    const slot = this.slots[slotIndex];
+    if (!slot) return 'Неверный слот.';
+    if (!slot.isBot) return 'Фракцию можно менять только у ботов.';
+    slot.faction = faction;
+    this.broadcastLobby();
+    return null;
+  }
+
   public toggleBot(requesterId: string, slotIndex: number): string | null {
     if (requesterId !== this.hostPlayerId) return 'Только хост может добавлять ботов.';
     if (this.engine !== null) return 'Матч уже начался.';
@@ -214,10 +345,13 @@ export class GameRoom {
       slot.name = `Пустой слот ${slot.slotIndex + 1}`;
       slot.connected = false;
     } else if (!slot.playerId) {
+      const botName = this.pickUniqueBotName();
+      const botFaction = this.pickBotFaction(slot.slotIndex);
       slot.isBot = true;
       slot.playerId = `bot_${slot.slotIndex}`;
       slot.sessionToken = null;
-      slot.name = BOT_NAMES[slot.slotIndex % BOT_NAMES.length];
+      slot.name = botName;
+      slot.faction = botFaction;
       slot.connected = true;
     } else {
       return 'Слот занят живым игроком.';
@@ -236,9 +370,12 @@ export class GameRoom {
     // Fill any empty slots automatically with bots so match shape matches playerCount
     for (const slot of this.slots) {
       if (!slot.playerId) {
+        const botName = this.pickUniqueBotName();
+        const botFaction = this.pickBotFaction(slot.slotIndex);
         slot.isBot = true;
         slot.playerId = `bot_${slot.slotIndex}`;
-        slot.name = BOT_NAMES[slot.slotIndex % BOT_NAMES.length];
+        slot.name = botName;
+        slot.faction = botFaction;
         slot.connected = true;
       }
     }
