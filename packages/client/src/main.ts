@@ -32,6 +32,8 @@ let inspectedUnit: InspectedUnitInfo | null = null;
 let activeBattleTargetMode: 'horn' | 'spell' | null = null;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
+let spectatePlayerId: string | null = null;
+let prevSelfAlive = true;
 // Disable browser right-click context menu globally across the entire game window
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -54,6 +56,8 @@ const HINT_PLANNING =
   'Ctrl/⌘+ЛКМ или рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила';
 const HINT_BATTLE =
   '[1] Боевой рог (объект/Обелиск: захват с возвратом • башня/замок: прорыв • враг: фокус • земля: сбор) • [2] Магия • WASD/ПКМ-драг: Камера • H: Правила';
+const HINT_SPECTATOR =
+  '👁 Режим наблюдения • Наведите на игрока сверху: синергии • Клик: камера и состав • ЛКМ по юниту: статы • WASD/ПКМ-драг: камера • H: правила';
 
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
@@ -114,9 +118,14 @@ function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): voi
 
 function syncHud(): void {
   if (!currentSnapshot) return;
-  hintBar.textContent = currentSnapshot.phase === 'BATTLE' ? HINT_BATTLE : HINT_PLANNING;
+  hintBar.textContent =
+    !currentSnapshot.self.alive && currentSnapshot.phase !== 'GAME_OVER'
+      ? HINT_SPECTATOR
+      : currentSnapshot.phase === 'BATTLE'
+        ? HINT_BATTLE
+        : HINT_PLANNING;
   battleHud.setMeterSuppressed(Boolean(inspectedUnit) && currentSnapshot.phase === 'BATTLE');
-  planningHud.update(currentSnapshot, selectedHeroUids, inspectedUnit, appendWaypointMode);
+  planningHud.update(currentSnapshot, selectedHeroUids, inspectedUnit, appendWaypointMode, spectatePlayerId);
 }
 
 const scene = new SceneManager(canvasRoot, {
@@ -272,6 +281,7 @@ const scene = new SceneManager(canvasRoot, {
 function leaveToMainMenu(skipConfirm = false): void {
   const hasOtherHumans = Boolean(
     currentSnapshot &&
+      currentSnapshot.self.alive &&
       currentSnapshot.phase !== 'GAME_OVER' &&
       currentSnapshot.players.some((p) => !p.isBot && p.id !== currentSnapshot!.self.id && p.alive),
   );
@@ -289,6 +299,8 @@ function leaveToMainMenu(skipConfirm = false): void {
   activeBattleTargetMode = null;
   cameraCenteredForPlayer = false;
   prevPhase = 'LOBBY';
+  spectatePlayerId = null;
+  prevSelfAlive = true;
   pendingQuickPlayCount = null;
   lastSeenMergeSeq = 0;
   onboardingOfferedForMatch = false;
@@ -437,7 +449,30 @@ const planningHud = new PlanningHUD(
       syncHud();
     },
     onFocusCastle() {
-      if (currentSnapshot) scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+      if (!currentSnapshot) return;
+      if (!currentSnapshot.self.alive) {
+        const watched = currentSnapshot.players.find((p) => p.id === spectatePlayerId && p.alive);
+        if (watched) scene.focusCastle(watched.playerIndex, currentSnapshot);
+        else scene.focusObelisk();
+        return;
+      }
+      scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+    },
+    onFocusObelisk() {
+      sound.click();
+      scene.focusObelisk();
+    },
+    onClickPlayerPill(playerId, playerIndex) {
+      if (!currentSnapshot) return;
+      sound.click();
+      scene.focusCastle(playerIndex, currentSnapshot);
+      if (!currentSnapshot.self.alive) {
+        const target = currentSnapshot.players.find((p) => p.id === playerId && p.alive);
+        if (target) {
+          spectatePlayerId = target.id;
+          syncHud();
+        }
+      }
     },
     onEmoteDance() {
       sound.click();
@@ -560,7 +595,13 @@ window.addEventListener('keydown', (e) => {
   if (!currentSnapshot) return;
 
   if (e.code === 'KeyC') {
-    scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+    if (!currentSnapshot.self.alive) {
+      const watched = currentSnapshot.players.find((p) => p.id === spectatePlayerId && p.alive);
+      if (watched) scene.focusCastle(watched.playerIndex, currentSnapshot);
+      else scene.focusObelisk();
+    } else {
+      scene.focusCastle(currentSnapshot.self.playerIndex, currentSnapshot);
+    }
     return;
   }
   if (e.code === 'KeyT') {
@@ -728,10 +769,33 @@ net.onMessage((msg) => {
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         sound.victory();
         onboardingOfferedForMatch = false;
+        spectatePlayerId = null;
+        prevSelfAlive = true;
         net.clearSavedRoom();
       }
       prevPhase = currentSnapshot.phase;
     }
+
+    if (!currentSnapshot.self.alive && currentSnapshot.phase !== 'GAME_OVER') {
+      const pickBestAlive = () =>
+        [...currentSnapshot!.players]
+          .filter((p) => p.alive)
+          .sort((a, b) => b.hp - a.hp || a.playerIndex - b.playerIndex)[0] ?? null;
+      if (prevSelfAlive) {
+        selectedHeroUids.clear();
+        inspectedUnit = null;
+        setTargeting(null);
+        const best = pickBestAlive();
+        spectatePlayerId = best?.id ?? null;
+        if (best) scene.focusCastle(best.playerIndex, currentSnapshot);
+        else scene.focusObelisk();
+        showToast('Ваш замок пал — включён режим наблюдения', 'info');
+      } else if (!spectatePlayerId || !currentSnapshot.players.some((p) => p.id === spectatePlayerId && p.alive)) {
+        const best = pickBestAlive();
+        spectatePlayerId = best?.id ?? null;
+      }
+    }
+    prevSelfAlive = currentSnapshot.self.alive;
 
     if (currentSnapshot.self.mergeSeq < lastSeenMergeSeq) {
       lastSeenMergeSeq = 0;

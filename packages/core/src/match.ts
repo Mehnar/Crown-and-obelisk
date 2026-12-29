@@ -462,6 +462,7 @@ export class MatchEngine {
         heroCountOnField: p.heroes.filter((h) => h.slotIndex !== null).length,
         doctrines: p.doctrines,
         synergies: syn.activeList,
+        dominantFaction: syn.dominantFaction,
         lastRoundDeployment: p.lastRoundDeployment,
         eliminatedAtRound: p.eliminatedAtRound,
       };
