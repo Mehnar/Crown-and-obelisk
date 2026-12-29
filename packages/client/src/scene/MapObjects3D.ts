@@ -22,6 +22,57 @@ export interface MapObjectVisual {
   flames: THREE.Sprite[];
   defaultAccentHex: number;
   baseFloatY: number[];
+  labelSprite: THREE.Sprite;
+  labelText: string;
+  lastLabelColor: string;
+}
+
+function drawObjLabelCanvas(canvas: HTMLCanvasElement, text: string, accentHex: string): void {
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
+  const tw = Math.min(W - 24, ctx.measureText(text).width);
+  const pillW = Math.max(82, tw + 24);
+  const pillH = 34;
+  const px = (W - pillW) / 2;
+  const py = (H - pillH) / 2;
+
+  ctx.fillStyle = 'rgba(8, 12, 20, 0.84)';
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, 9);
+  ctx.fill();
+
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, W / 2, H / 2 + 1, pillW - 14);
+}
+
+function createObjectLabelSprite(text: string, accentHex: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 240;
+  canvas.height = 46;
+  drawObjLabelCanvas(canvas, text, accentHex);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  mat.userData.ownedTexture = tex;
+  mat.userData.labelCanvas = canvas;
+  const sprite = new THREE.Sprite(mat);
+  sprite.renderOrder = 19;
+  sprite.scale.set(5.8, 1.12, 1);
+  return sprite;
 }
 
 export interface MapObjectBuilder {
@@ -314,6 +365,12 @@ export class MapObjects3DManager {
     collider.userData = { isMapObject: true, objectId: obj.id, objectKind: obj.kind };
     root.add(collider);
 
+    const labelText = def ? `${def.icon} ${def.shortName}` : obj.kind;
+    const defaultAccentStr = `#${builder.defaultAccentHex.toString(16).padStart(6, '0')}`;
+    const labelSprite = createObjectLabelSprite(labelText, defaultAccentStr);
+    labelSprite.position.set(0, builder.targetHeight + 1.15, 0);
+    root.add(labelSprite);
+
     this.group.add(root);
 
     const vis: MapObjectVisual = {
@@ -332,6 +389,9 @@ export class MapObjects3DManager {
       flames,
       defaultAccentHex: builder.defaultAccentHex,
       baseFloatY,
+      labelSprite,
+      labelText,
+      lastLabelColor: defaultAccentStr,
     };
     builder.onMount?.(vis);
     return vis;
@@ -378,6 +438,14 @@ export class MapObjects3DManager {
       pMat.color.setHex(colorHex);
       const s = Math.max(0.01, progress);
       vis.progressMesh.scale.set(s, 1, s);
+
+      const labelColorStr = `#${colorHex.toString(16).padStart(6, '0')}`;
+      if (vis.lastLabelColor !== labelColorStr) {
+        vis.lastLabelColor = labelColorStr;
+        const mat = vis.labelSprite.material as THREE.SpriteMaterial;
+        drawObjLabelCanvas(mat.userData.labelCanvas as HTMLCanvasElement, vis.labelText, labelColorStr);
+        (mat.userData.ownedTexture as THREE.CanvasTexture).needsUpdate = true;
+      }
 
       if (vis.beaconLight) {
         vis.beaconLight.color.setHex(colorHex);

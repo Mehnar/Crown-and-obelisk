@@ -70,6 +70,9 @@ export class SceneManager {
   private dragMoved = false;
   private downMouse = { x: 0, y: 0 };
   private lastMouse = { x: 0, y: 0 };
+  private lastPointerClient = { x: 0, y: 0 };
+  private pointerOnCanvas = false;
+  private lastHoverRefreshMs = 0;
   private downButton = -1;
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -502,6 +505,159 @@ export class SceneManager {
         this.floatingText.spawn(ev.text, ev.x, 9.5, ev.z, { color: '#60a5fa', size: 'lg', duration: 1.5 });
       }
     }
+
+    const nowMs = performance.now();
+    if (this.pointerOnCanvas && !this.targetingMode && !this.isPanDragging && nowMs - this.lastHoverRefreshMs >= 150) {
+      this.lastHoverRefreshMs = nowMs;
+      this.refreshBattleHover(this.lastPointerClient.x, this.lastPointerClient.y);
+    }
+  }
+
+  private tryHoverMapObjectOrCastle(clientX: number, clientY: number): boolean {
+    if (!this.lastSnapshot) return false;
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+
+    const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
+    if (objHits.length > 0) {
+      const ud = objHits[0].object.userData as { isMapObject?: boolean; isObelisk?: boolean; objectId?: string };
+      if (ud.isMapObject && ud.objectId) {
+        const placement = this.lastSnapshot.map.mapObjects.find((o) => o.id === ud.objectId);
+        const def = placement ? MAP_OBJECT_MAP[placement.kind] : undefined;
+        if (def) {
+          const st = this.mapObjectStatesLive.find((s) => s.id === ud.objectId);
+          let ownerName: string | null = null;
+          let ownerColor: string | null = null;
+          if (st?.contested) {
+            ownerName = '⚔ Спорный';
+            ownerColor = '#f59e0b';
+          } else if (st?.capturingPlayerId && st.capturingPlayerId !== st.ownerPlayerId && st.progress > 0) {
+            const cap = this.lastSnapshot.players.find((pl) => pl.id === st.capturingPlayerId);
+            ownerName = `Захват: ${cap?.name ?? ''} (${Math.round(st.progress * 100)}%)`;
+            ownerColor = cap?.color ?? '#38bdf8';
+          } else if (st?.ownerPlayerId) {
+            const owner = this.lastSnapshot.players.find((pl) => pl.id === st.ownerPlayerId);
+            ownerName = owner?.name ?? null;
+            ownerColor = owner?.color ?? null;
+          }
+          this.callbacks.onHoverMapObject?.(
+            {
+              objectId: ud.objectId,
+              name: `${def.icon} ${def.name}`,
+              ownerName,
+              ownerColor,
+              description: def.description,
+            },
+            clientX,
+            clientY,
+          );
+          return true;
+        }
+      } else if (ud.isObelisk) {
+        let ownerName: string | null = null;
+        let ownerColor: string | null = null;
+        if (this.obeliskState.contested) {
+          ownerName = '⚔ Спорный';
+          ownerColor = '#f59e0b';
+        } else if (this.obeliskState.ownerPlayerIndex !== null) {
+          const owner = this.lastSnapshot.players.find((pl) => pl.playerIndex === this.obeliskState.ownerPlayerIndex);
+          ownerName = owner?.name ?? null;
+          ownerColor = owner?.color ?? null;
+        } else if (this.obeliskState.capturingPlayerIndex !== null && this.obeliskState.progress > 0) {
+          const cap = this.lastSnapshot.players.find((pl) => pl.playerIndex === this.obeliskState.capturingPlayerIndex);
+          ownerName = `Захват: ${cap?.name ?? ''} (${Math.round(this.obeliskState.progress * 100)}%)`;
+          ownerColor = cap?.color ?? '#38bdf8';
+        }
+        this.callbacks.onHoverMapObject?.(
+          {
+            objectId: 'obelisk',
+            name: '✦ Обелиск Власти',
+            ownerName,
+            ownerColor,
+            description: '+15% урон, +15% скорость, +20% осадный урон, +2g каждые 10с (до 4g/раунд) и молния -2 HP врагу.',
+          },
+          clientX,
+          clientY,
+        );
+        return true;
+      }
+    }
+
+    const pt = this.raycastGround();
+    if (pt) {
+      for (const c of this.lastSnapshot.map.corners) {
+        if (Math.hypot(pt.x - c.castlePos.x, pt.z - c.castlePos.z) <= 6.8) {
+          const p = this.lastSnapshot.players.find((pl) => pl.playerIndex === c.playerIndex);
+          if (!p) continue;
+          const liveCastle =
+            this.currentPhase === 'BATTLE'
+              ? this.lastBattleFrame?.castles.find((bc) => bc.playerIndex === p.playerIndex)
+              : null;
+          const alive = liveCastle ? liveCastle.alive : p.alive;
+          const hp = liveCastle ? Math.max(0, Math.round(liveCastle.hp)) : p.hp;
+          const shieldTxt = liveCastle?.shieldActive ? ' • 🛡 Щит' : '';
+          this.callbacks.onHoverMapObject?.(
+            {
+              objectId: `castle_${p.playerIndex}`,
+              name: `🏰 Замок: ${p.name}${p.isBot ? ' (ИИ)' : ''}`,
+              ownerName: alive ? `❤ ${hp}/100 HP${shieldTxt}` : '☠ Разрушен',
+              ownerColor: p.color,
+              description: `Ратуша ур. ${p.townHallLevel} • Укрепления ур. ${p.fortificationsLevel} • Гильдия ур. ${p.guildLevel}`,
+            },
+            clientX,
+            clientY,
+          );
+          return true;
+        }
+      }
+
+      if (this.currentPhase === 'BATTLE' && this.lastBattleFrame) {
+        for (const t of this.lastBattleFrame.towers) {
+          if (!t.alive) continue;
+          if (Math.hypot(pt.x - t.x, pt.z - t.z) <= 3.6) {
+            const p = this.lastSnapshot.players.find((pl) => pl.playerIndex === t.playerIndex);
+            this.callbacks.onHoverMapObject?.(
+              {
+                objectId: t.id,
+                name: `🗼 Башня: ${p?.name ?? ''}`,
+                ownerName: `❤ ${Math.max(0, Math.round(t.hp))}/${Math.round(t.maxHp)} HP`,
+                ownerColor: p?.color ?? '#94a3b8',
+                description: 'Защитная башня (×2.5 урона по призывам)',
+              },
+              clientX,
+              clientY,
+            );
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  private refreshBattleHover(clientX: number, clientY: number): void {
+    this.updateMouseNdc(clientX, clientY);
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
+    if (bHits.length > 0) {
+      this.callbacks.onHoverMapObject?.(null, 0, 0);
+      this.renderer.domElement.style.cursor = 'pointer';
+      const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+      if (info) {
+        const p = this.projectObjectTop(bHits[0].object);
+        this.callbacks.onHoverUnit?.(info, p.x, p.y);
+      } else {
+        this.callbacks.onHoverUnit?.(null, 0, 0);
+      }
+      return;
+    }
+    this.callbacks.onHoverUnit?.(null, 0, 0);
+    if (this.tryHoverMapObjectOrCastle(clientX, clientY)) {
+      this.renderer.domElement.style.cursor = 'help';
+      return;
+    }
+    this.callbacks.onHoverMapObject?.(null, 0, 0);
+    this.renderer.domElement.style.cursor = 'default';
   }
 
   public focusCastle(playerIndex: number, snapshot: ClientSnapshot): void {
@@ -657,6 +813,7 @@ export class SceneManager {
 
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
     dom.addEventListener('mouseleave', () => {
+      this.pointerOnCanvas = false;
       this.callbacks.onHoverUnit?.(null, 0, 0);
       this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.callbacks.onTargetingPreview?.(null);
@@ -905,10 +1062,13 @@ export class SceneManager {
       }
 
       if (e.target !== dom) {
+        this.pointerOnCanvas = false;
         this.callbacks.onHoverUnit?.(null, 0, 0);
         this.callbacks.onHoverMapObject?.(null, 0, 0);
         return;
       }
+      this.pointerOnCanvas = true;
+      this.lastPointerClient = { x: e.clientX, y: e.clientY };
 
       this.raycaster.setFromCamera(this.mouseNdc, this.camera);
       if (this.currentPhase === 'PLANNING') {
@@ -942,46 +1102,9 @@ export class SceneManager {
         }
         this.callbacks.onHoverUnit?.(null, 0, 0);
 
-        const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
-        if (objHits.length > 0 && this.lastSnapshot) {
-          const ud = objHits[0].object.userData as { isMapObject?: boolean; isObelisk?: boolean; objectId?: string };
-          if (ud.isMapObject && ud.objectId) {
-            const placement = this.lastSnapshot.map.mapObjects.find((o) => o.id === ud.objectId);
-            const def = placement ? MAP_OBJECT_MAP[placement.kind] : undefined;
-            if (def) {
-              const st = this.mapObjectStatesLive.find((s) => s.id === ud.objectId);
-              const owner = st?.ownerPlayerId
-                ? this.lastSnapshot.players.find((pl) => pl.id === st.ownerPlayerId)
-                : undefined;
-              dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
-              this.callbacks.onHoverMapObject?.(
-                {
-                  objectId: ud.objectId,
-                  name: `${def.icon} ${def.name}`,
-                  ownerName: owner ? owner.name : 'Нейтральный',
-                  ownerColor: owner ? owner.color : '#94a3b8',
-                  description: def.description,
-                },
-                e.clientX,
-                e.clientY,
-              );
-              return;
-            }
-          } else if (ud.isObelisk) {
-            dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
-            this.callbacks.onHoverMapObject?.(
-              {
-                objectId: 'obelisk',
-                name: '✦ Обелиск Власти',
-                ownerName: 'Центр арены',
-                ownerColor: '#38bdf8',
-                description: '+15% урон, +15% скорость, +20% осадный урон, +2g каждые 10с (до 4g/раунд) и молния -2 HP врагу.',
-              },
-              e.clientX,
-              e.clientY,
-            );
-            return;
-          }
+        if (this.tryHoverMapObjectOrCastle(e.clientX, e.clientY)) {
+          dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
+          return;
         }
         this.callbacks.onHoverMapObject?.(null, 0, 0);
 
@@ -995,21 +1118,7 @@ export class SceneManager {
         this.mapMesh.setHoveredSlot(null, this.selectedHeroUids.size === 1);
         dom.style.cursor = 'default';
       } else if (this.currentPhase === 'BATTLE') {
-        this.callbacks.onHoverMapObject?.(null, 0, 0);
-        const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
-        if (bHits.length > 0) {
-          dom.style.cursor = 'pointer';
-          const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
-          if (info) {
-            const p = this.projectObjectTop(bHits[0].object);
-            this.callbacks.onHoverUnit?.(info, p.x, p.y);
-          } else {
-            this.callbacks.onHoverUnit?.(null, 0, 0);
-          }
-        } else {
-          dom.style.cursor = 'default';
-          this.callbacks.onHoverUnit?.(null, 0, 0);
-        }
+        this.refreshBattleHover(e.clientX, e.clientY);
       } else {
         dom.style.cursor = 'default';
         this.callbacks.onHoverUnit?.(null, 0, 0);
