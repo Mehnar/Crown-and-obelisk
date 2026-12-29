@@ -125,6 +125,18 @@ export class NetClient {
     this.send({ type: 'set_faction', faction });
   }
 
+  public setPlayerCount(playerCount: 2 | 3 | 4): void {
+    this.send({ type: 'set_player_count', playerCount });
+  }
+
+  public addBot(): void {
+    this.send({ type: 'add_bot' });
+  }
+
+  public setSlotFaction(slotIndex: number, faction: FactionId): void {
+    this.send({ type: 'set_slot_faction', slotIndex, faction });
+  }
+
   public toggleBot(slotIndex: number): void {
     this.send({ type: 'toggle_bot', slotIndex });
   }
