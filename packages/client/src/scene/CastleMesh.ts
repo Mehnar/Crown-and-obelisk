@@ -11,6 +11,8 @@ interface CastleVisual {
   spriteMesh: THREE.Mesh;
   castleFaction: FactionId;
   hpBar: HpBarSprite;
+  nameSprite: THREE.Sprite;
+  lastNameKey: string;
   shieldDome: THREE.Mesh;
   baseRing: THREE.Mesh;
   towers: Array<{
@@ -83,6 +85,53 @@ const CASTLE_BY_FACTION: Record<FactionId, string> = {
 };
 const DEFAULT_FACTION_BY_INDEX: FactionId[] = ['light', 'dark', 'undead', 'light'];
 
+function drawCastleNameCanvas(canvas: HTMLCanvasElement, label: string, colorHex: string): void {
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+  const tw = Math.min(W - 28, ctx.measureText(label).width);
+  const pillW = Math.max(88, tw + 28);
+  const pillH = 38;
+  const px = (W - pillW) / 2;
+  const py = (H - pillH) / 2;
+
+  ctx.fillStyle = 'rgba(8, 12, 20, 0.86)';
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, 10);
+  ctx.fill();
+
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, W / 2, H / 2 + 1, pillW - 18);
+}
+
+function createCastleNameSprite(): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 52;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  mat.userData.ownedTexture = tex;
+  mat.userData.nameCanvas = canvas;
+  const sprite = new THREE.Sprite(mat);
+  sprite.renderOrder = 22;
+  sprite.scale.set(8.4, 1.7, 1);
+  return sprite;
+}
+
 export class CastleManager {
   public readonly group = new THREE.Group();
   private castles = new Map<number, CastleVisual>();
@@ -108,6 +157,17 @@ export class CastleManager {
       vis.spriteMesh.scale.set(13.2 * thScale, 13.2 * thScale, 1);
       vis.spriteMesh.position.y = 6.2 * thScale;
       vis.keepGroup.visible = p.alive;
+      vis.nameSprite.visible = p.alive;
+      vis.nameSprite.position.y = 14.9 * thScale;
+      const nameLabel = `${p.name}${p.isBot ? ' (ИИ)' : ''}`;
+      const nameKey = `${nameLabel}|${vis.colorHex}`;
+      if (vis.lastNameKey !== nameKey) {
+        vis.lastNameKey = nameKey;
+        const mat = vis.nameSprite.material as THREE.SpriteMaterial;
+        const canvas = mat.userData.nameCanvas as HTMLCanvasElement;
+        drawCastleNameCanvas(canvas, nameLabel, vis.colorHex);
+        (mat.userData.ownedTexture as THREE.CanvasTexture).needsUpdate = true;
+      }
 
       const desiredFaction: FactionId =
         p.cosmeticFaction ?? DEFAULT_FACTION_BY_INDEX[p.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
@@ -138,6 +198,7 @@ export class CastleManager {
       vis.shieldDome.visible = c.shieldActive;
       vis.lowHp = c.alive && c.hp / Math.max(1, c.maxHp) < 0.5;
       vis.keepGroup.visible = c.alive;
+      vis.nameSprite.visible = c.alive;
     }
 
     for (const vis of this.castles.values()) {
@@ -231,6 +292,10 @@ export class CastleManager {
       hpBar.sprite.position.set(0, 13.2, 0);
       keepGroup.add(hpBar.sprite);
 
+      const nameSprite = createCastleNameSprite();
+      nameSprite.position.set(0, 14.9, 0);
+      keepGroup.add(nameSprite);
+
       root.add(keepGroup);
 
       // Defensive watchtowers
@@ -299,6 +364,8 @@ export class CastleManager {
         spriteMesh,
         castleFaction: defaultFaction,
         hpBar,
+        nameSprite,
+        lastNameKey: '',
         shieldDome,
         baseRing,
         towers,
