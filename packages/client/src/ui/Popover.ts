@@ -15,7 +15,7 @@ export class HoverPopover {
     return this.el;
   }
 
-  public show(anchor: HTMLElement, html: string): void {
+  public show(anchor: HTMLElement, html: string, placement: 'auto' | 'below' = 'auto'): void {
     this.el.innerHTML = html;
     this.el.style.display = 'block';
     this.el.style.left = '0px';
@@ -31,8 +31,10 @@ export class HoverPopover {
     let left = aRect.left + aRect.width / 2 - pRect.width / 2;
     let top = aRect.top - pRect.height - 10;
 
-    // If inside the left rail (narrow left column), prefer right side
-    if (aRect.left < 260 && aRect.top < vh - 220) {
+    if (placement === 'below') {
+      top = aRect.bottom + 8;
+    } else if (aRect.left < 260 && aRect.top < vh - 220) {
+      // If inside the left rail (narrow left column), prefer right side
       left = aRect.right + 12;
       top = Math.min(vh - pRect.height - pad, Math.max(pad, aRect.top - 6));
     } else if (top < pad) {
