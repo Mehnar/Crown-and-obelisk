@@ -206,6 +206,7 @@ export interface SelfPlayerState {
   lastRoundGoldEarned: number;
   lastRoundObeliskGold: number;
   lastRoundDamageTaken: number;
+  eliminatedAtRound: number | null;
   synergies: ComputedPlayerSynergies;
 }
 
@@ -227,6 +228,7 @@ export interface PublicEnemyView {
   heroCountOnField: number;
   doctrines: string[];
   synergies: ActiveSynergyInfo[];
+  dominantFaction: FactionId;
   lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }

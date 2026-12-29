@@ -13,11 +13,13 @@ import {
 } from '@crown/data';
 import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, StarLevel, WaypointTarget } from '@crown/data';
 import type {
+  ActiveSynergyInfo,
   BattleFrame,
   ClientSnapshot,
   HeroInstance,
   InspectedUnitInfo,
   PlanningCommand,
+  PublicEnemyView,
 } from '../clientTypes.js';
 import { classIcon, factionIcon, mergeStars } from './icons.js';
 import type { HoverPopover } from './Popover.js';
@@ -33,6 +35,8 @@ export interface PlanningCallbacks {
   onClearInspect: () => void;
   onToggleMute: () => void;
   onFocusCastle: () => void;
+  onFocusObelisk?: () => void;
+  onClickPlayerPill?: (playerId: string, playerIndex: number) => void;
   onEmoteDance?: () => void;
   onOpenOnboarding?: () => void;
   onLeaveMatch?: () => void;
@@ -284,6 +288,36 @@ function computeHeroLiveStats(
   return { hp, baseHp, dmg, baseDmg, dps, armor, baseArmor, range, baseRange, speed, baseSpeed, traits };
 }
 
+function sortSynergies(list: ActiveSynergyInfo[]): ActiveSynergyInfo[] {
+  return [...list].sort((a, b) => {
+    const aAct = a.activeTierCount !== null ? 1 : 0;
+    const bAct = b.activeTierCount !== null ? 1 : 0;
+    if (aAct !== bAct) return bAct - aAct;
+    const aDef = SYNERGY_MAP[a.id];
+    const bDef = SYNERGY_MAP[b.id];
+    if (aAct === 1) {
+      const aTierIdx = aDef ? aDef.tiers.findIndex((t) => t.count === a.activeTierCount) : 0;
+      const bTierIdx = bDef ? bDef.tiers.findIndex((t) => t.count === b.activeTierCount) : 0;
+      if (aTierIdx !== bTierIdx) return bTierIdx - aTierIdx;
+      return b.count - a.count;
+    }
+    const aRatio = a.nextTierCount > 0 ? a.count / a.nextTierCount : 0;
+    const bRatio = b.nextTierCount > 0 ? b.count / b.nextTierCount : 0;
+    if (Math.abs(aRatio - bRatio) > 0.001) return bRatio - aRatio;
+    return b.count - a.count;
+  });
+}
+
+function resolveSpectatedPlayer(snapshot: ClientSnapshot, spectatePlayerId: string | null): PublicEnemyView | null {
+  if (spectatePlayerId) {
+    const exact = snapshot.players.find((p) => p.id === spectatePlayerId && p.alive);
+    if (exact) return exact;
+  }
+  const alive = snapshot.players.filter((p) => p.alive);
+  if (alive.length === 0) return null;
+  return [...alive].sort((a, b) => b.hp - a.hp || a.playerIndex - b.playerIndex)[0];
+}
+
 function statCell(icon: string, label: string, val: string | number, buffed: boolean, title: string): string {
   return `<span title="${title}" class="${buffed ? 'stat-buffed' : ''}">${icon} <strong>${val}</strong>${label}</span>`;
 }
@@ -305,6 +339,7 @@ export class PlanningHUD {
   private lastSelectedHeroUid: string | null = null;
   private selectedHeroUids = new Set<string>();
   private appendWaypointMode = false;
+  private spectatePlayerId: string | null = null;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -480,15 +515,38 @@ export class PlanningHUD {
     selectedHeroUids: Set<string>,
     inspectedUnit: InspectedUnitInfo | null = null,
     appendWaypointMode = false,
+    spectatePlayerId: string | null = null,
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
+    const isSpectator = !snapshot.self.alive;
     this.lastSnapshot = snapshot;
     this.selectedHeroUids = new Set(selectedHeroUids);
     this.appendWaypointMode = appendWaypointMode;
+    this.spectatePlayerId = spectatePlayerId;
     const singleUid = selectedHeroUids.size === 1 ? [...selectedHeroUids][0] : null;
     this.lastSelectedHeroUid = singleUid;
-    this.renderTopBar(snapshot);
-    this.renderLeftRail(snapshot);
+    const watched = isSpectator ? resolveSpectatedPlayer(snapshot, spectatePlayerId) : null;
+
+    this.renderTopBar(snapshot, watched);
+    this.renderLeftRail(snapshot, watched);
+
+    this.bottomEl.classList.toggle('spectator-dock', isSpectator);
+
+    if (isSpectator) {
+      if (snapshot.phase === 'GAME_OVER') {
+        this.bottomEl.style.display = 'none';
+      } else {
+        this.bottomEl.style.display = 'flex';
+        this.renderSpectatorDock(snapshot, watched);
+      }
+      if (inspectedUnit) {
+        this.renderReadonlyInspector(snapshot, inspectedUnit);
+      } else {
+        this.inspectorKey = '';
+        this.rightEl.style.display = 'none';
+      }
+      return;
+    }
 
     if (isPlanning) {
       this.bottomEl.style.display = 'flex';
@@ -544,9 +602,108 @@ export class PlanningHUD {
     }
   }
 
-  private renderTopBar(snapshot: ClientSnapshot): void {
+  private buildPlayerPopoverHtml(snapshot: ClientSnapshot, playerId: string): string {
+    const p = snapshot.players.find((pl) => pl.id === playerId);
+    if (!p) return '';
+    const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
+    const syns = sortSynergies(p.synergies ?? []);
+    const dominantSpell = SPELL_BY_FACTION[p.dominantFaction ?? 'light'];
+    const ownedObjs = (snapshot.mapObjectStates ?? []).filter((o) => o.ownerPlayerId === p.id);
+
+    const synsHtml =
+      syns.length === 0
+        ? `<div class="muted-note">${p.alive ? 'Пока нет героев на поле' : `Выбыл на раунде ${p.eliminatedAtRound ?? snapshot.round}`}</div>`
+        : `<div class="player-pop-syns">
+            ${syns
+              .map((s) => {
+                const def = SYNERGY_MAP[s.id];
+                const color = def?.color ?? '#94a3b8';
+                const active = s.activeTierCount !== null;
+                const maxTier = def ? def.tiers[def.tiers.length - 1].count : s.nextTierCount;
+                const isMax = active && s.activeTierCount === maxTier;
+                const isAlmost = !active && s.count === s.nextTierCount - 1;
+                const icon =
+                  s.kind === 'faction'
+                    ? factionIcon(s.id as FactionId, 14)
+                    : classIcon(s.id as ClassId, 14);
+                const badge = isMax
+                  ? `<span class="syn-tier-pill" style="background:${color}33;border-color:${color};color:${color}">МАКС</span>`
+                  : active
+                    ? `<span class="syn-tier-pill" style="background:${color}22;border-color:${color};color:${color}">АКТИВНА</span>`
+                    : isAlmost
+                      ? `<span class="syn-almost-pill">Ещё 1!</span>`
+                      : '';
+                return `<div class="player-pop-syn ${active ? 'is-active' : ''}" style="border-left-color:${color}">
+                  <div class="player-pop-syn-row">
+                    <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${badge}</span>
+                    <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
+                  </div>
+                  ${active ? `<div class="player-pop-syn-desc">${s.description}</div>` : ''}
+                </div>`;
+              })
+              .join('')}
+          </div>`;
+
+    const doctrinesHtml =
+      p.doctrines.length > 0
+        ? `<div class="player-pop-chips">
+            ${p.doctrines
+              .map((id) => {
+                const a = ARTIFACT_MAP[id];
+                return a
+                  ? `<span class="player-pop-chip" style="border-color:${a.color}88;color:${a.color}">${a.name}</span>`
+                  : '';
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    const objsHtml =
+      ownedObjs.length > 0
+        ? `<div class="player-pop-chips">
+            ${ownedObjs
+              .map((o) => {
+                const d = MAP_OBJECT_MAP[o.kind];
+                return d
+                  ? `<span class="player-pop-chip" style="border-color:${d.color}88;color:${d.color}">${d.icon} ${d.shortName}</span>`
+                  : '';
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    const footText =
+      !snapshot.self.alive && p.alive
+        ? 'Клик — наблюдать за игроком и его синергиями'
+        : 'Клик — перевести камеру на замок';
+
+    return `
+      <div class="player-pop-head">
+        <div class="player-pop-identity">
+          <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
+          <div>
+            <strong style="font-size:14px;color:${p.color}">${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}${!p.alive ? ' <span style="color:#f87171;font-size:11px;">(ВЫБЫЛ)</span>' : ''}</strong>
+            <div class="player-pop-meta">❤ ${p.hp} • 🪙 ${p.gold} • ⚔ ${p.heroCountOnField}/${maxUnits} • Р${p.townHallLevel}/У${p.fortificationsLevel}/Г${p.guildLevel}</div>
+          </div>
+        </div>
+      </div>
+      <div class="side-title" style="margin-top:2px;">⚡ Синергии</div>
+      ${synsHtml}
+      <div class="spell-foot" style="margin-top:2px;">
+        ${factionIcon(dominantSpell.faction, 14)}
+        <span>Магия: <strong style="color:${dominantSpell.color}">${dominantSpell.name}</strong></span>
+      </div>
+      ${doctrinesHtml}
+      ${objsHtml}
+      <div class="player-pop-foot">${footText}</div>
+    `;
+  }
+
+  private renderTopBar(snapshot: ClientSnapshot, watched: PublicEnemyView | null): void {
+    const isSpectator = !snapshot.self.alive;
+    const watchedId = watched?.id ?? '';
     const newKey =
-      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|` +
+      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|${watchedId}|` +
       snapshot.players
         .map(
           (p) =>
@@ -575,7 +732,9 @@ export class PlanningHUD {
             <span>${snapshot.self.ready ? 'Отмена' : 'ГОТОВ'}</span>
             <span class="kbd kbd-light">G</span>
           </button>`
-        : '';
+        : isSpectator && snapshot.phase !== 'GAME_OVER'
+          ? `<div class="panel spec-top-badge">👁 Наблюдение</div>`
+          : '';
 
     this.topEl.innerHTML = `
       <div class="top-group">
@@ -585,12 +744,16 @@ export class PlanningHUD {
           <span>${phaseLabel}</span>
           <span class="phase-timer">${snapshot.phaseTimerSec}с</span>
         </div>
-        <button id="co-cam-home" class="btn btn-icon-kbd" title="К моему замку (C)">
-          <span>🏰</span><span class="kbd">C</span>
-        </button>
-        <button id="co-emote-dance" class="btn btn-icon-kbd" title="Порофлить / Танец (T)">
-          <span>🕺</span><span class="kbd">T</span>
-        </button>
+        ${
+          !isSpectator
+            ? `<button id="co-cam-home" class="btn btn-icon-kbd" title="К моему замку (C)">
+                <span>🏰</span><span class="kbd">C</span>
+              </button>
+              <button id="co-emote-dance" class="btn btn-icon-kbd" title="Порофлить / Танец (T)">
+                <span>🕺</span><span class="kbd">T</span>
+              </button>`
+            : ''
+        }
         <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
         <button id="co-help" class="btn btn-icon-kbd btn-help" title="Правила и обучение (H)"><span style="font-weight:900;font-size:12px;">? Правила</span></button>
         <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню"><span style="font-size:11px;font-weight:800;">Выход</span></button>
@@ -598,13 +761,14 @@ export class PlanningHUD {
 
       <div class="top-group players-strip ${snapshot.players.length >= 4 ? 'players-4' : ''}">
         ${snapshot.players
-          .map(
-            (p) => `
-          <div class="player-pill ${p.id === snapshot.self.id ? 'is-self' : ''} ${!p.alive ? 'is-dead' : ''}">
+          .map((p) => {
+            const isSpec = isSpectator && p.id === watchedId;
+            return `
+          <div class="player-pill ${p.id === snapshot.self.id ? 'is-self' : ''} ${!p.alive ? 'is-dead' : ''} ${isSpec ? 'is-spectating' : ''}" data-player-id="${p.id}" data-player-index="${p.playerIndex}">
             <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
             <div style="flex:1;min-width:0;">
               <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                <span class="pill-name">${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}</span>
+                <span class="pill-name">${isSpec ? '👁 ' : ''}${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}</span>
                 <span class="pill-lvl">Р${p.townHallLevel}/У${p.fortificationsLevel}/Г${p.guildLevel}</span>
               </div>
               <div class="pill-stats">
@@ -612,8 +776,8 @@ export class PlanningHUD {
               </div>
             </div>
           </div>
-        `,
-          )
+        `;
+          })
           .join('')}
       </div>
 
@@ -630,40 +794,91 @@ export class PlanningHUD {
     this.topEl.querySelector('#co-ready-btn')?.addEventListener('click', () => {
       this.cb.onCommand({ type: 'set_ready', ready: !snapshot.self.ready });
     });
+
+    this.topEl.querySelectorAll<HTMLElement>('.player-pill[data-player-id]').forEach((pill) => {
+      const pid = pill.dataset.playerId!;
+      const pIdx = Number(pill.dataset.playerIndex);
+      pill.addEventListener('mouseenter', () => {
+        if (!this.lastSnapshot) return;
+        const html = this.buildPlayerPopoverHtml(this.lastSnapshot, pid);
+        if (html) this.popover.show(pill, html, 'below');
+      });
+      pill.addEventListener('mouseleave', () => this.popover.hide());
+      pill.addEventListener('click', () => {
+        this.popover.hide();
+        this.cb.onClickPlayerPill?.(pid, pIdx);
+      });
+    });
   }
 
-  private renderLeftRail(snapshot: ClientSnapshot): void {
-    const p = snapshot.self;
-    const rawSynList = p.synergies.activeList;
-    // Sort Underlords-style: active synergies first (highest tier, highest count), then closest to activating
-    const synList = [...rawSynList].sort((a, b) => {
-      const aAct = a.activeTierCount !== null ? 1 : 0;
-      const bAct = b.activeTierCount !== null ? 1 : 0;
-      if (aAct !== bAct) return bAct - aAct;
-      const aDef = SYNERGY_MAP[a.id];
-      const bDef = SYNERGY_MAP[b.id];
-      if (aAct === 1) {
-        const aTierIdx = aDef ? aDef.tiers.findIndex((t) => t.count === a.activeTierCount) : 0;
-        const bTierIdx = bDef ? bDef.tiers.findIndex((t) => t.count === b.activeTierCount) : 0;
-        if (aTierIdx !== bTierIdx) return bTierIdx - aTierIdx;
-        return b.count - a.count;
-      }
-      const aRatio = a.nextTierCount > 0 ? a.count / a.nextTierCount : 0;
-      const bRatio = b.nextTierCount > 0 ? b.count / b.nextTierCount : 0;
-      if (Math.abs(aRatio - bRatio) > 0.001) return bRatio - aRatio;
-      return b.count - a.count;
+  private renderSpectatorDock(snapshot: ClientSnapshot, watched: PublicEnemyView | null): void {
+    const alivePlayers = snapshot.players.filter((p) => p.alive);
+    const watchedId = watched?.id ?? '';
+    const newKey =
+      `spec|${snapshot.round}|${snapshot.self.eliminatedAtRound ?? ''}|${watchedId}|` +
+      alivePlayers.map((p) => `${p.id}:${p.hp}:${p.heroCountOnField}`).join(',');
+    if (newKey === this.bottomKey) return;
+    this.bottomKey = newKey;
+
+    this.bottomEl.innerHTML = `
+      <div class="panel spec-bar">
+        <div class="spec-badge">
+          <strong>👁 РЕЖИМ НАБЛЮДЕНИЯ</strong>
+          <span>Вы выбыли на раунде ${snapshot.self.eliminatedAtRound ?? snapshot.round}</span>
+        </div>
+        <div class="spec-players">
+          ${alivePlayers
+            .map((p) => {
+              const active = p.id === watchedId;
+              return `<button type="button" class="btn btn-sm spec-player-btn ${active ? 'btn-active' : ''}" data-spec-pid="${p.id}" data-spec-idx="${p.playerIndex}">
+                <img class="spec-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
+                <span class="color-dot" style="background:${p.color};margin-right:0;width:8px;height:8px;"></span>
+                <strong>${p.name}</strong>
+                <span class="spec-stats">❤ ${p.hp} • ⚔ ${p.heroCountOnField}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="spec-actions">
+          <button type="button" id="co-spec-obelisk" class="btn btn-sm">🔷 Обелиск</button>
+          <button type="button" id="co-spec-leave" class="btn btn-sm btn-leave">Выйти</button>
+        </div>
+      </div>
+    `;
+
+    this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-spec-pid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onClickPlayerPill?.(btn.dataset.specPid!, Number(btn.dataset.specIdx));
+      });
     });
+    this.bottomEl.querySelector('#co-spec-obelisk')?.addEventListener('click', () => this.cb.onFocusObelisk?.());
+    this.bottomEl.querySelector('#co-spec-leave')?.addEventListener('click', () => this.cb.onLeaveMatch?.());
+  }
+
+  private renderLeftRail(snapshot: ClientSnapshot, watched: PublicEnemyView | null): void {
+    const isSpectator = !snapshot.self.alive;
+    this.leftEl.classList.toggle('is-spectator', isSpectator);
+
+    const p = snapshot.self;
+    const rawSynList = isSpectator ? (watched?.synergies ?? []) : p.synergies.activeList;
+    const synList = sortSynergies(rawSynList);
     const activeSynCount = synList.filter((s) => s.activeTierCount !== null).length;
-    const dominantSpell = SPELL_BY_FACTION[p.synergies.dominantFaction];
-    const fieldCount = p.heroes.filter((h) => h.slotIndex !== null).length;
-    const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
-    const pendingEvos = p.heroes.filter(needsEvolutionChoice);
+    const dominantSpell = SPELL_BY_FACTION[isSpectator ? (watched?.dominantFaction ?? 'light') : p.synergies.dominantFaction];
+    const fieldCount = isSpectator
+      ? (watched?.heroCountOnField ?? 0)
+      : p.heroes.filter((h) => h.slotIndex !== null).length;
+    const maxUnits = isSpectator
+      ? getEffectiveMaxUnits(watched?.townHallLevel ?? 1, watched?.doctrines ?? [])
+      : getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
+    const doctrines = isSpectator ? (watched?.doctrines ?? []) : p.doctrines;
+    const itemInventory = isSpectator ? [] : p.itemInventory;
+    const pendingEvos = isSpectator ? [] : p.heroes.filter(needsEvolutionChoice);
 
     const mapObjSig = (snapshot.mapObjectStates ?? []).map((o) => `${o.id}:${o.ownerPlayerId ?? ''}`).join(',');
     const newKey =
-      `${snapshot.phase}|${fieldCount}|${maxUnits}|${dominantSpell.id}|${this.selectedHeroUids.size}|${this.appendWaypointMode ? 1 : 0}|${mapObjSig}|${pendingEvos.map((h) => `${h.uid}:${h.star}`).join(',')}|` +
+      `${isSpectator ? `spec:${watched?.id ?? ''}` : 'self'}|${snapshot.phase}|${fieldCount}|${maxUnits}|${dominantSpell.id}|${this.selectedHeroUids.size}|${this.appendWaypointMode ? 1 : 0}|${mapObjSig}|${pendingEvos.map((h) => `${h.uid}:${h.star}`).join(',')}|` +
       synList.map((s) => `${s.id}:${s.count}:${s.activeTierCount ?? 0}:${s.nextTierCount}`).join(',') +
-      `|${p.doctrines.join(',')}|${p.itemInventory.join(',')}`;
+      `|${doctrines.join(',')}|${itemInventory.join(',')}`;
     if (newKey === this.leftKey) return;
     this.leftKey = newKey;
     this.popover.hide();
@@ -679,12 +894,13 @@ export class PlanningHUD {
                   const def = MAP_OBJECT_MAP[mo.kind];
                   const owner = mo.ownerPlayerId ? snapshot.players.find((pl) => pl.id === mo.ownerPlayerId) : null;
                   const dotColor = owner?.color ?? '#475569';
-                  return `<button class="obj-row ${this.selectedHeroUids.size > 0 && snapshot.phase === 'PLANNING' ? 'clickable' : ''}" data-obj-assign="${mo.id}" title="${def?.description ?? ''}">
+                  const canAssign = !isSpectator && this.selectedHeroUids.size > 0 && snapshot.phase === 'PLANNING';
+                  return `<button class="obj-row ${canAssign ? 'clickable' : ''}" data-obj-assign="${mo.id}" title="${def?.description ?? ''}">
                     <span class="obj-ico">${def?.icon ?? '⚑'}</span>
                     <span class="obj-name">${def?.shortName ?? mo.kind}</span>
                     <span class="obj-owner" style="color:${owner ? owner.color : '#94a3b8'}">
                       <span class="color-dot" style="background:${dotColor};margin-right:0;width:7px;height:7px;"></span>
-                      ${owner ? (owner.id === p.id ? 'Ваш' : owner.name.slice(0, 8)) : 'Нейтр.'}
+                      ${owner ? (!isSpectator && owner.id === p.id ? 'Ваш' : owner.name.slice(0, 8)) : 'Нейтр.'}
                     </span>
                   </button>`;
                 })
@@ -692,6 +908,22 @@ export class PlanningHUD {
             </div>
           </div>`
         : '';
+
+    const synTitleHtml = isSpectator
+      ? watched
+        ? `<div class="side-title">👁 <span style="color:${watched.color}">${watched.name}</span> (${fieldCount}/${maxUnits})</div>`
+        : `<div class="side-title">👁 Наблюдение</div>`
+      : `<div class="side-title">⚡ Синергии (${fieldCount}/${maxUnits})</div>`;
+
+    const synNoteText = isSpectator
+      ? 'Режим наблюдения • кликните игрока сверху или снизу для смены'
+      : 'Собирай уникальных героев — комбо дают мощные баффы!';
+
+    const emptySynText = isSpectator
+      ? watched
+        ? 'У игрока пока нет героев на поле.'
+        : 'Нет живых игроков.'
+      : 'Купите героев внизу, чтобы собрать синергии.';
 
     this.leftEl.innerHTML = `
       ${
@@ -708,13 +940,13 @@ export class PlanningHUD {
 
       <div class="panel side-box syn-panel">
         <div class="syn-panel-head">
-          <div class="side-title">⚡ Синергии (${fieldCount}/${maxUnits})</div>
+          ${synTitleHtml}
           <span class="syn-active-count ${activeSynCount > 0 ? 'has-active' : ''}">Активно: ${activeSynCount}</span>
         </div>
-        <div class="syn-note">Собирай уникальных героев — комбо дают мощные баффы!</div>
+        <div class="syn-note">${synNoteText}</div>
         ${
           synList.length === 0
-            ? `<div class="muted-note">Купите героев внизу, чтобы собрать синергии.</div>`
+            ? `<div class="muted-note">${emptySynText}</div>`
             : synList
                 .map((s) => {
                   const def = SYNERGY_MAP[s.id];
@@ -729,7 +961,6 @@ export class PlanningHUD {
                       ? factionIcon(s.id as FactionId, 16)
                       : classIcon(s.id as ClassId, 16);
 
-                  // Underlords-style segmented tier pips (e.g. ▪▪▪ | ▪▪)
                   let pipsHtml = '';
                   if (def) {
                     let prevReq = 0;
@@ -756,7 +987,7 @@ export class PlanningHUD {
                         : '';
 
                   return `
-                    <div class="syn-item ${active ? `active syn-tier-${tierIdx + 1}` : ''} ${isAlmost ? 'syn-almost' : ''}" data-syn-id="${s.id}" style="--syn-color:${color};border-left-color:${color}">
+                    <div class="syn-item ${active ? `active syn-tier-${tierIdx + 1}` : ''} ${isAlmost ? 'syn-almost' : ''}" data-syn-id="${s.id}" data-syn-count="${s.count}" style="--syn-color:${color};border-left-color:${color}">
                       <div class="syn-row-head">
                         <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${badgeHtml}</span>
                         <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;font-size:12px;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
@@ -775,11 +1006,11 @@ export class PlanningHUD {
       </div>
 
       ${
-        p.doctrines.length > 0 || p.itemInventory.length > 0
+        doctrines.length > 0 || itemInventory.length > 0
           ? `
         <div class="panel side-box">
-          <div class="side-title">Доктрины и сумка</div>
-          ${p.doctrines
+          <div class="side-title">${isSpectator ? 'Доктрины игрока' : 'Доктрины и сумка'}</div>
+          ${doctrines
             .map((id) => {
               const a = ARTIFACT_MAP[id];
               return a
@@ -787,7 +1018,7 @@ export class PlanningHUD {
                 : '';
             })
             .join('')}
-          ${p.itemInventory
+          ${itemInventory
             .map((id) => {
               const a = ARTIFACT_MAP[id];
               return a
@@ -807,7 +1038,7 @@ export class PlanningHUD {
 
     this.leftEl.querySelectorAll<HTMLButtonElement>('[data-obj-assign]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (this.selectedHeroUids.size === 0 || snapshot.phase !== 'PLANNING') return;
+        if (isSpectator || this.selectedHeroUids.size === 0 || snapshot.phase !== 'PLANNING') return;
         this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: btn.dataset.objAssign! }, this.appendWaypointMode);
       });
     });
@@ -819,10 +1050,7 @@ export class PlanningHUD {
         const def = SYNERGY_MAP[synId];
         if (!def) return;
         const roster = heroesForSynergy(synId, def.kind);
-        const count =
-          def.kind === 'faction'
-            ? p.synergies.factionCounts[synId as FactionId]
-            : p.synergies.classCounts[synId as ClassId];
+        const count = Number(el.dataset.synCount ?? '0');
         this.popover.show(
           el,
           `
