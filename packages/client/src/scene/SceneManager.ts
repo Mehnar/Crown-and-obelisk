@@ -45,9 +45,9 @@ export class SceneManager {
   private currentTarget = new THREE.Vector3(0, 0, 12);
   private desiredYaw = 0;
   private currentYaw = 0;
-  private desiredDist = 72;
-  private currentDist = 72;
-  private camPitch = 0.84;
+  private desiredDist = 132;
+  private currentDist = 132;
+  private camPitch = 0.80;
   private shakeIntensity = 0;
 
   // Uses physical KeyboardEvent.code (KeyW, KeyA, KeyS, KeyD, KeyQ, KeyE...) so Russian layout works!
@@ -91,32 +91,33 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.02;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x284359);
-    this.scene.fog = new THREE.FogExp2(0x304d63, 0.0034);
+    this.scene.background = new THREE.Color(0x141b22);
+    this.scene.fog = new THREE.Fog(0x19222b, 138, 285);
 
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 280);
+    this.camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 2.0, 520);
 
-    const hemi = new THREE.HemisphereLight(0xfff7dc, 0x3b4d32, 1.15);
+    const hemi = new THREE.HemisphereLight(0x88a4bf, 0x242822, 0.76);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff0c2, 1.9);
-    sun.position.set(40, 62, 32);
+    const sun = new THREE.DirectionalLight(0xe6dcc8, 2.15);
+    sun.position.set(50, 42, 34);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 170;
-    const d = 52;
+    sun.shadow.camera.far = 190;
+    const d = 58;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xbae6fd, 0.65);
-    rim.position.set(-40, 30, -36);
+    const rim = new THREE.DirectionalLight(0x6d93ba, 0.78);
+    rim.position.set(-44, 26, -38);
     this.scene.add(rim);
 
     this.mapMesh = new MapMesh();
@@ -128,11 +129,14 @@ export class SceneManager {
     this.effects.onScreenShake = (intensity) => {
       this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
     };
-    this.units.onUnitHit = (x, z, color) => {
-      this.effects.spawnBurst(x, 1.1, z, color, 3, 3.2, 8, 0.3);
+    this.units.onUnitHit = (x, z, faction) => {
+      this.effects.spawnHitFeedback(x, z, faction);
     };
-    this.units.onUnitDied = (x, z, color, isBig) => {
-      this.effects.spawnBurst(x, 1.0, z, color, isBig ? 14 : 7, isBig ? 6.5 : 4, 7, isBig ? 0.8 : 0.5);
+    this.units.onUnitDied = (x, z, faction, isBig) => {
+      this.effects.spawnDeathFeedback(x, z, faction, isBig);
+    };
+    this.units.onBattleDecal = (x, z, kind) => {
+      this.effects.spawnGroundDecal(x, z, kind);
     };
     this.castles.onLowHpSmoke = (x, z) => {
       this.effects.spawnBurst(x, 4.5, z, 0x334155, 1, 1.6, -2.8, 1.4);
@@ -459,12 +463,12 @@ export class SceneManager {
     if (!c) return;
     this.desiredTarget.set(c.castlePos.x * 0.42, 0, c.castlePos.z * 0.42);
     this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 74;
+    this.desiredDist = 136;
   }
 
   public focusObelisk(): void {
     this.desiredTarget.set(0, 0, 0);
-    this.desiredDist = 56;
+    this.desiredDist = 104;
   }
 
   public previewBenchDrag(
@@ -822,7 +826,7 @@ export class SceneManager {
         if (e.shiftKey) {
           this.desiredYaw -= dx * 0.008;
         } else {
-          const panSpeed = this.desiredDist * 0.0016;
+          const panSpeed = this.desiredDist * 0.00095;
           const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
           const right = new THREE.Vector3(Math.cos(this.desiredYaw), 0, -Math.sin(this.desiredYaw));
           this.desiredTarget.addScaledVector(right, -dx * panSpeed);
@@ -975,7 +979,7 @@ export class SceneManager {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.desiredDist = Math.max(22, Math.min(118, this.desiredDist + e.deltaY * 0.05));
+        this.desiredDist = Math.max(46, Math.min(215, this.desiredDist + e.deltaY * 0.09));
       },
       { passive: false },
     );
@@ -1088,7 +1092,7 @@ export class SceneManager {
     if (this.currentPhase === 'LOBBY') {
       this.desiredYaw += 0.08 * dt;
       this.desiredTarget.set(0, 0, 0);
-      this.desiredDist = 78;
+      this.desiredDist = 142;
     } else {
       const pan = 38 * dt;
       const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
@@ -1107,6 +1111,10 @@ export class SceneManager {
     this.currentYaw += (this.desiredYaw - this.currentYaw) * damp;
     this.currentDist += (this.desiredDist - this.currentDist) * damp;
     if (this.shakeIntensity > 0) this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.2);
+
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.currentDist + 24;
+    fog.far = this.currentDist + 148;
 
     this.updateCameraTransform();
 

@@ -4,7 +4,13 @@ import type { FactionId } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MatchPhase } from '../clientTypes.js';
 import { clearAndDisposeGroup, disposeObject3D } from './dispose.js';
 import { HpBarSprite } from './HpBarSprite.js';
-import { buildSpriteRig, SHARED_SPRITE_GEOS } from './SpriteRig.js';
+import {
+  buildSpriteRig,
+  setSpriteEmissive,
+  setSpriteOpacity,
+  setSpritePose,
+  SHARED_SPRITE_GEOS,
+} from './SpriteRig.js';
 import type { SpriteRig } from './SpriteRig.js';
 
 interface UnitVisual {
@@ -27,7 +33,12 @@ interface UnitVisual {
   lastAttackSeq: number;
   attackTimer: number;
   attackDur: number;
+  hitStopTimer: number;
+  hitPoseTimer: number;
   hitFlashTimer: number;
+  recoilTimer: number;
+  recoilDirX: number;
+  recoilDirZ: number;
   flipCooldown: number;
   danceTimer: number;
   dancePhase: number;
@@ -61,12 +72,12 @@ interface SlashArcFx {
 }
 
 const FACTION_ACCENT: Record<FactionId, number> = {
-  light: 0xfde047,
-  dark: 0xf43f5e,
-  undead: 0x34d399,
+  light: 0xd9b86c,
+  dark: 0xc93545,
+  undead: 0x3ba87a,
 };
 
-const sharedSlashGeo = new THREE.TorusGeometry(1.15, 0.09, 4, 14, Math.PI * 0.85);
+const sharedSlashGeo = new THREE.TorusGeometry(1.15, 0.085, 4, 14, Math.PI * 0.85);
 const SHARED_GEOS: ReadonlySet<THREE.BufferGeometry> = new Set([
   sharedSlashGeo,
   ...SHARED_SPRITE_GEOS,
@@ -85,8 +96,9 @@ export class UnitManager {
   private pickableBattleAll: THREE.Object3D[] = [];
   private selfPlayerId = '';
   private lastPlanningKey = '';
-  public onUnitHit?: (x: number, z: number, color: string) => void;
-  public onUnitDied?: (x: number, z: number, color: string, isBig: boolean) => void;
+  public onUnitHit?: (x: number, z: number, faction: FactionId) => void;
+  public onUnitDied?: (x: number, z: number, faction: FactionId, isBig: boolean) => void;
+  public onBattleDecal?: (x: number, z: number, kind: 'blood' | 'ichor' | 'scorch') => void;
 
   constructor() {
     this.group.add(this.planningGroup);
@@ -225,8 +237,8 @@ export class UnitManager {
         // Crisp 6-sided HEX selection ring
         if (isSelected) {
           const selRing = new THREE.Mesh(
-            new THREE.RingGeometry(1.38, 1.64, 6),
-            new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+            new THREE.RingGeometry(1.38, 1.62, 6),
+            new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.88, side: THREE.DoubleSide }),
           );
           selRing.rotation.x = -Math.PI / 2;
           selRing.rotation.z = selfCorner.angle;
@@ -238,8 +250,8 @@ export class UnitManager {
         const needsEvo = (h.star >= 2 && !h.tier2Branch) || (h.star >= 3 && !h.tier3Branch);
         if (needsEvo) {
           const evoRing = new THREE.Mesh(
-            new THREE.RingGeometry(1.58, 1.82, 6),
-            new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
+            new THREE.RingGeometry(1.58, 1.80, 6),
+            new THREE.MeshBasicMaterial({ color: 0xdcb04c, transparent: true, opacity: 0.86, side: THREE.DoubleSide }),
           );
           evoRing.rotation.x = -Math.PI / 2;
           evoRing.rotation.z = selfCorner.angle;
@@ -277,7 +289,7 @@ export class UnitManager {
       }
     }
 
-    // Translucent enemy HD-2D ghosts from last round
+    // Translucent enemy ghosts from last round
     for (const enemy of snapshot.players) {
       if (enemy.id === snapshot.self.id || !enemy.alive) continue;
       const corner = snapshot.map.corners[enemy.playerIndex];
@@ -377,12 +389,13 @@ export class UnitManager {
         let auraRing: THREE.Mesh | null = null;
         if (!isSum && u.auraRadius > 0) {
           auraRing = new THREE.Mesh(
-            new THREE.RingGeometry(u.auraRadius - 0.14, u.auraRadius, 32),
+            new THREE.RingGeometry(u.auraRadius - 0.12, u.auraRadius, 36),
             new THREE.MeshBasicMaterial({
-              color: u.star === 3 ? 0xfbbf24 : FACTION_ACCENT[u.faction],
+              color: u.star === 3 ? 0xc89d4c : FACTION_ACCENT[u.faction],
               transparent: true,
-              opacity: 0.22,
+              opacity: 0.16,
               side: THREE.DoubleSide,
+              depthWrite: false,
             }),
           );
           auraRing.rotation.x = -Math.PI / 2;
@@ -428,8 +441,13 @@ export class UnitManager {
           flightHeight: u.isFlying ? 0.9 : 0,
           lastAttackSeq: u.attackSeq,
           attackTimer: 0,
-          attackDur: 0.26,
+          attackDur: 0.34,
+          hitStopTimer: 0,
+          hitPoseTimer: 0,
           hitFlashTimer: 0,
+          recoilTimer: 0,
+          recoilDirX: 0,
+          recoilDirZ: 0,
           flipCooldown: 0,
           danceTimer: 0,
           dancePhase: 0,
@@ -441,8 +459,19 @@ export class UnitManager {
       }
 
       if (u.hp < vis.lastHp - 1) {
-        vis.hitFlashTimer = 0.14;
-        this.onUnitHit?.(u.x, u.z, '#fde68a');
+        const dmg = vis.lastHp - u.hp;
+        vis.hitFlashTimer = 0.13;
+        vis.hitPoseTimer = 0.24;
+        vis.recoilTimer = 0.18;
+        vis.recoilDirX = -Math.sin(vis.attackFacing);
+        vis.recoilDirZ = -Math.cos(vis.attackFacing);
+        if (vis.attackTimer <= 0) {
+          setSpritePose(vis.rig, 'hit');
+        }
+        this.onUnitHit?.(u.x, u.z, vis.rig.faction);
+        if (dmg >= vis.lastMaxHp * 0.09) {
+          this.onBattleDecal?.(u.x, u.z, vis.rig.faction === 'undead' ? 'ichor' : 'blood');
+        }
       }
       vis.lastHp = u.hp;
       vis.lastMaxHp = u.maxHp;
@@ -472,9 +501,12 @@ export class UnitManager {
 
       if (u.attackSeq > vis.lastAttackSeq) {
         vis.lastAttackSeq = u.attackSeq;
+        vis.attackDur = 0.34;
         vis.attackTimer = vis.attackDur;
+        vis.hitStopTimer = 0.045;
         vis.attackFacing = u.facing;
         vis.pendingAttackFlip = true;
+        setSpritePose(vis.rig, 'attack');
         if (vis.rig.classId === 'tank' || vis.rig.classId === 'assassin') {
           this.spawnSlashArc(vis.rig.root.position.x, vis.rig.root.position.z, u.facing, vis.rig.faction);
         }
@@ -490,18 +522,27 @@ export class UnitManager {
 
     for (const [id, vis] of this.battleUnits.entries()) {
       if (!seen.has(id)) {
-        this.triggerDeath(vis, '#94a3b8');
+        this.triggerDeath(vis);
         this.battleUnits.delete(id);
       }
     }
   }
 
-  private triggerDeath(vis: UnitVisual, color: string): void {
+  private triggerDeath(vis: UnitVisual): void {
     vis.hpBar.sprite.visible = false;
     if (vis.auraRing) vis.auraRing.visible = false;
+    vis.rig.baseMedallion.visible = false;
     vis.rig.stunStars.visible = false;
+    setSpritePose(vis.rig, 'hit');
     vis.rig.material.transparent = true;
-    this.onUnitDied?.(vis.rig.root.position.x, vis.rig.root.position.z, color, vis.star >= 2);
+    vis.rig.material.depthWrite = false;
+    vis.rig.material.needsUpdate = true;
+    this.onUnitDied?.(vis.rig.root.position.x, vis.rig.root.position.z, vis.rig.faction, vis.star >= 2);
+    this.onBattleDecal?.(
+      vis.rig.root.position.x,
+      vis.rig.root.position.z,
+      vis.rig.faction === 'undead' ? 'ichor' : 'blood',
+    );
     this.dyingUnits.push({
       rig: vis.rig,
       age: 0,
@@ -514,11 +555,11 @@ export class UnitManager {
     const mat = new THREE.MeshBasicMaterial({
       color: FACTION_ACCENT[faction],
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.85,
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(sharedSlashGeo, mat);
-    mesh.position.set(x + Math.sin(facing) * 0.85, 1.35, z + Math.cos(facing) * 0.85);
+    mesh.position.set(x + Math.sin(facing) * 0.9, 1.4, z + Math.cos(facing) * 0.9);
     mesh.rotation.x = Math.PI / 2;
     mesh.rotation.z = -facing + Math.PI * 0.5;
     this.group.add(mesh);
@@ -534,7 +575,7 @@ export class UnitManager {
         const meta = this.planningRigs[i];
         const rig = meta.rig;
         rig.billboard.rotation.y = cameraYaw;
-        const breath = Math.sin(timeSec * 2.2 + i * 0.8);
+        const breath = Math.sin(timeSec * 2.1 + i * 0.8);
 
         if (meta.danceTimer > 0) {
           meta.danceTimer = Math.max(0, meta.danceTimer - dt);
@@ -552,10 +593,10 @@ export class UnitManager {
           rig.spriteMesh.position.y = rig.baseHeight * 0.48 + hoverY;
           rig.spriteMesh.scale.set(rig.baseHeight, rig.baseHeight * (1 + breath * 0.012), 1);
           (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = rig.isGhost
-            ? 0.12
+            ? 0.22
             : meta.isFlying
-              ? 0.22
-              : 0.36;
+              ? 0.55
+              : 0.88;
         }
       }
     }
@@ -571,8 +612,7 @@ export class UnitManager {
       const movingTarget = dist > 0.06 ? 1 : 0;
       vis.moveAmount += (movingTarget - vis.moveAmount) * Math.min(1, dt * 10);
 
-      // Update facing: ALWAYS face the exact attack target immediately during/on attacks
-      // and when standing still in combat; smooth with short cooldown while walking.
+      // Update facing: ALWAYS face exact attack target on attacks and standing still
       vis.flipCooldown = Math.max(0, vis.flipCooldown - dt);
       const isAttackingOrIdle = vis.pendingAttackFlip || vis.attackTimer > 0 || dist <= 0.08;
       if (vis.danceTimer > 0) {
@@ -593,38 +633,74 @@ export class UnitManager {
         applySpriteFacing(vis, dx / dirLen, dz / dirLen, camRightX, camRightZ, false, 0.22);
       }
 
-      // Grounded weighty stride + smooth altitude lerp for flying / Magic Carpet units!
+      // Grounded weighty stride + smooth altitude lerp for flying / Magic Carpet units
       const targetFlyH = vis.isFlying ? 0.92 : 0;
       vis.flightHeight += (targetFlyH - vis.flightHeight) * Math.min(1, dt * 6);
-      const breath = Math.sin(timeSec * 2.5 + vis.animSeed);
+      const breath = Math.sin(timeSec * 2.4 + vis.animSeed);
       const danceHop = vis.danceTimer > 0 ? Math.abs(Math.sin(timeSec * 12 + vis.dancePhase)) * 0.55 : 0;
       const strideBob =
         vis.isFlying
           ? vis.flightHeight + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.14 + danceHop
-          : vis.flightHeight + Math.abs(Math.sin(timeSec * 7.4 + vis.animSeed)) * 0.075 * vis.moveAmount + danceHop;
-      (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = vis.isFlying ? 0.22 : 0.36;
+          : vis.flightHeight + Math.abs(Math.sin(timeSec * 6.8 + vis.animSeed)) * 0.08 * vis.moveAmount + danceHop;
+      (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = vis.isFlying ? 0.55 : 0.88;
       vis.hpBar.sprite.position.y = rig.baseHeight + 0.35 + vis.flightHeight;
 
-      // Crisp directional lunge along target vector (zero goofy sideways tilt!)
-      let lungeOffsetX = 0;
-      let lungeOffsetZ = 0;
+      // Weighty Battle Brothers attack curve: windup -> hit-stop impact lunge -> settle
+      let offsetX = 0;
+      let offsetZ = 0;
       let scalePunch = 1;
+      let attackLean = 0;
       if (vis.attackTimer > 0) {
-        vis.attackTimer = Math.max(0, vis.attackTimer - dt);
-        const p = Math.sin((1 - vis.attackTimer / vis.attackDur) * Math.PI);
-        lungeOffsetX = Math.sin(vis.attackFacing) * 0.42 * p;
-        lungeOffsetZ = Math.cos(vis.attackFacing) * 0.42 * p;
-        scalePunch = 1 + 0.06 * p;
+        const progress = 1 - vis.attackTimer / vis.attackDur;
+        if (vis.hitStopTimer > 0 && progress >= 0.26 && progress <= 0.45) {
+          vis.hitStopTimer = Math.max(0, vis.hitStopTimer - dt);
+        } else {
+          vis.attackTimer = Math.max(0, vis.attackTimer - dt);
+        }
+        const pNow = 1 - vis.attackTimer / vis.attackDur;
+        let lunge = 0;
+        if (pNow < 0.22) {
+          const w = pNow / 0.22;
+          lunge = -0.14 * Math.sin(w * Math.PI * 0.5);
+          attackLean = -0.04 * w;
+        } else if (pNow < 0.52) {
+          const s = (pNow - 0.22) / 0.30;
+          const eased = 1 - (1 - s) * (1 - s);
+          lunge = -0.14 + 0.70 * eased;
+          scalePunch = 1 + 0.085 * Math.sin(s * Math.PI);
+          attackLean = -0.04 + 0.09 * eased;
+        } else {
+          const r = (pNow - 0.52) / 0.48;
+          const easeOut = 1 - r;
+          lunge = 0.56 * easeOut * easeOut;
+          attackLean = 0.05 * easeOut;
+        }
+        offsetX += Math.sin(vis.attackFacing) * lunge;
+        offsetZ += Math.cos(vis.attackFacing) * lunge;
       }
 
-      rig.billboard.position.set(lungeOffsetX, 0, lungeOffsetZ);
+      // Impact recoil + crisp micro-shudder
+      if (vis.recoilTimer > 0) {
+        vis.recoilTimer = Math.max(0, vis.recoilTimer - dt);
+        const rt = 1 - vis.recoilTimer / 0.18;
+        const knock = 0.30 * Math.sin(rt * Math.PI);
+        const shudder = Math.sin(timeSec * 65 + vis.animSeed) * 0.045 * (1 - rt);
+        offsetX += vis.recoilDirX * knock + shudder;
+        offsetZ += vis.recoilDirZ * knock;
+      }
+
+      // Pose state machine: attack -> hit -> idle
+      vis.hitPoseTimer = Math.max(0, vis.hitPoseTimer - dt);
+      const desiredPose = vis.attackTimer > 0 ? 'attack' : vis.hitPoseTimer > 0 ? 'hit' : 'idle';
+      setSpritePose(rig, desiredPose);
+
+      rig.billboard.position.set(offsetX, 0, offsetZ);
       rig.spriteMesh.position.y = rig.baseHeight * 0.48 + strideBob;
+      const walkTilt = rig.isFloating ? 0 : Math.sin(timeSec * 6.8 + vis.animSeed) * 0.032 * vis.moveAmount;
       rig.spriteMesh.rotation.z =
         vis.danceTimer > 0
           ? Math.sin(timeSec * 12 + vis.dancePhase) * 0.16
-          : rig.isFloating
-            ? 0
-            : Math.sin(timeSec * 7.4 + vis.animSeed) * 0.03 * vis.moveAmount;
+          : walkTilt - attackLean;
       rig.spriteMesh.scale.set(
         rig.baseHeight * scalePunch,
         rig.baseHeight * scalePunch * (1 + breath * 0.012),
@@ -634,17 +710,15 @@ export class UnitManager {
       if (vis.hitFlashTimer > 0) {
         vis.hitFlashTimer = Math.max(0, vis.hitFlashTimer - dt);
         if (vis.hitFlashTimer > 0) {
-          rig.material.emissive.setHex(0xffe4b5);
-          rig.material.emissiveIntensity = 0.68;
+          setSpriteEmissive(rig, 0xffdfb5, 0.55);
         } else {
-          rig.material.emissive.setHex(0x000000);
-          rig.material.emissiveIntensity = 0;
+          setSpriteEmissive(rig, 0x000000, 0);
         }
       }
 
       rig.stunStars.visible = vis.stunned;
       if (vis.stunned) rig.stunStars.rotation.y = timeSec * 5.0;
-      if (vis.auraRing && vis.auraRing.visible) vis.auraRing.rotation.z = timeSec * 0.5;
+      if (vis.auraRing && vis.auraRing.visible) vis.auraRing.rotation.z = timeSec * 0.4;
     }
 
     for (let i = this.dyingUnits.length - 1; i >= 0; i--) {
@@ -652,10 +726,10 @@ export class UnitManager {
       du.age += dt;
       const t = Math.min(1, du.age / du.duration);
       du.rig.billboard.rotation.y = cameraYaw;
-      du.rig.spriteMesh.rotation.z = du.fallDir * t * (Math.PI * 0.42);
-      du.rig.spriteMesh.position.y = du.rig.baseHeight * 0.48 * (1 - t * 0.65);
-      du.rig.material.opacity = 1 - t;
-      (du.rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = 0.36 * (1 - t);
+      du.rig.spriteMesh.rotation.z = du.fallDir * t * (Math.PI * 0.44);
+      du.rig.spriteMesh.position.y = du.rig.baseHeight * 0.48 * (1 - t * 0.68);
+      setSpriteOpacity(du.rig, 1 - t);
+      (du.rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = 0.72 * (1 - t);
       if (t >= 1) {
         this.group.remove(du.rig.root);
         disposeObject3D(du.rig.root, SHARED_GEOS);
@@ -668,7 +742,7 @@ export class UnitManager {
       arc.age += dt;
       const t = Math.min(1, arc.age / arc.duration);
       arc.mesh.scale.setScalar(0.85 + t * 0.7);
-      (arc.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.92;
+      (arc.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
       if (t >= 1) {
         this.group.remove(arc.mesh);
         (arc.mesh.material as THREE.Material).dispose();

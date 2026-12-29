@@ -8,15 +8,111 @@ import { buildHexBridges } from './BridgeBuilder.js';
 
 const envLoader = new THREE.TextureLoader();
 const envCache = new Map<string, THREE.Texture>();
+const envDepthMatCache = new Map<string, THREE.MeshDepthMaterial>();
+let groundBumpTexCache: THREE.CanvasTexture | null = null;
+let envContactShadowTexCache: THREE.CanvasTexture | null = null;
+let mistWispTexCache: THREE.CanvasTexture | null = null;
+
 function loadEnvTex(name: string): THREE.Texture {
   const existing = envCache.get(name);
   if (existing) return existing;
   const tex = envLoader.load(`/sprites/hd2d/${name}.png`);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
   envCache.set(name, tex);
+  return tex;
+}
+
+function loadEnvDepthMat(name: string, tex: THREE.Texture): THREE.MeshDepthMaterial {
+  const existing = envDepthMatCache.get(name);
+  if (existing) return existing;
+  const mat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: tex,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+  });
+  envDepthMatCache.set(name, mat);
+  return mat;
+}
+
+function getEnvContactShadowTex(): THREE.CanvasTexture {
+  if (envContactShadowTexCache) return envContactShadowTexCache;
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(S / 2, S / 2, 6, S / 2, S / 2, S / 2);
+  grad.addColorStop(0.0, 'rgba(5, 7, 11, 0.72)');
+  grad.addColorStop(0.5, 'rgba(5, 7, 11, 0.34)');
+  grad.addColorStop(1.0, 'rgba(5, 7, 11, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  envContactShadowTexCache = tex;
+  return tex;
+}
+
+function getGroundDetailBumpTexture(): THREE.CanvasTexture {
+  if (groundBumpTexCache) return groundBumpTexCache;
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, S, S);
+
+  // Deterministic tileable grit / damp soil micro-texture
+  for (let i = 0; i < 2400; i++) {
+    const x = (i * 73 + (i % 19) * 11) % S;
+    const y = (i * 137 + (i % 23) * 7) % S;
+    const r = 1 + (i % 3);
+    const v = 92 + ((i * 29) % 72);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+    ctx.fillRect(x, y, r, r);
+  }
+  for (let i = 0; i < 260; i++) {
+    const x = (i * 97 + 13) % S;
+    const y = (i * 61 + 29) % S;
+    const rw = 4 + (i % 9);
+    const rh = 2 + (i % 5);
+    const v = i % 2 === 0 ? 64 : 182;
+    ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rw, rh, (i % 7) * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  groundBumpTexCache = tex;
+  return tex;
+}
+
+function getMistWispTexture(): THREE.CanvasTexture {
+  if (mistWispTexCache) return mistWispTexCache;
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(S / 2, S / 2, 12, S / 2, S / 2, S / 2);
+  grad.addColorStop(0.0, 'rgba(130, 152, 174, 0.85)');
+  grad.addColorStop(0.45, 'rgba(92, 114, 136, 0.42)');
+  grad.addColorStop(1.0, 'rgba(42, 56, 70, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  mistWispTexCache = tex;
   return tex;
 }
 
@@ -60,11 +156,11 @@ function drawHexPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: n
 }
 
 /**
- * Generates a rich 1024x1024 illustrated battlefield texture aligned 1-to-1 with world coordinates:
- * meadow grass, roads, winding river & moat ring, stone object pads, etched hex grid & wildflowers.
+ * Generates a high-detail 2048x2048 grimdark highland battlefield texture aligned 1-to-1 with world coordinates:
+ * muted olive-slate turf, damp peat mud, worn trails, cracked flagstone plazas, dark stormy river & bronze hex grid.
  */
 function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture {
-  const S = 1024;
+  const S = 2048;
   const c = document.createElement('canvas');
   c.width = S;
   c.height = S;
@@ -74,137 +170,218 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
   const toV = (wz: number) => ((wz + R) / (R * 2)) * S;
   const pxHexR = (map.hexRadius / (R * 2)) * S;
 
-  // Base warm sunlit meadow radial gradient
-  const grad = ctx.createRadialGradient(S / 2, S / 2, 40, S / 2, S / 2, S * 0.52);
-  grad.addColorStop(0, '#6a964e');
-  grad.addColorStop(0.55, '#4e793e');
-  grad.addColorStop(0.92, '#3a5f32');
-  grad.addColorStop(1, '#2a4526');
+  // Base muted grimdark highland turf gradient
+  const grad = ctx.createRadialGradient(S / 2, S / 2, 80, S / 2, S / 2, S * 0.52);
+  grad.addColorStop(0, '#414c3a');
+  grad.addColorStop(0.55, '#333c2f');
+  grad.addColorStop(0.88, '#262e25');
+  grad.addColorStop(1, '#1b211c');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
 
-  // Painterly grass dabs (deterministic!)
-  for (let i = 0; i < 1800; i++) {
+  // Broad painterly damp peat mud & mossy slate patches
+  for (let i = 0; i < 420; i++) {
     const a = (i * 2.39996) % (Math.PI * 2);
-    const rad = Math.sqrt((i % 997) / 997) * (S * 0.48);
+    const rad = Math.sqrt((i % 389) / 389) * (S * 0.48);
     const px = S / 2 + Math.cos(a) * rad;
     const py = S / 2 + Math.sin(a) * rad;
-    const rw = 10 + (i % 15);
-    const rh = 5 + (i % 8);
+    const rw = 44 + (i % 72);
+    const rh = 24 + (i % 46);
     ctx.fillStyle =
-      i % 4 === 0
-        ? 'rgba(148, 198, 92, 0.22)'
-        : i % 4 === 1
-          ? 'rgba(42, 74, 34, 0.22)'
-          : 'rgba(116, 164, 72, 0.16)';
+      i % 3 === 0
+        ? 'rgba(44, 36, 28, 0.30)'
+        : i % 3 === 1
+          ? 'rgba(54, 64, 52, 0.24)'
+          : 'rgba(28, 34, 28, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(px, py, rw, rh, (i % 7) * 0.4, 0, Math.PI * 2);
+    ctx.ellipse(px, py, rw, rh, (i % 11) * 0.32, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Soft castle courtyard stone pads
-  for (const corner of map.corners) {
-    const x2 = toU(corner.castlePos.x);
-    const y2 = toV(corner.castlePos.z);
-    ctx.fillStyle = '#8b816d';
-    ctx.strokeStyle = '#574f40';
-    ctx.lineWidth = 6;
+  // Worn dirt road trails connecting castles -> bridges -> objects -> Obelisk
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const drawTrail = (x0: number, z0: number, x1: number, z1: number, w: number) => {
+    ctx.strokeStyle = 'rgba(46, 38, 29, 0.44)';
+    ctx.lineWidth = w;
     ctx.beginPath();
-    ctx.arc(x2, y2, (8.6 / (R * 2)) * S, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(toU(x0), toV(z0));
+    ctx.lineTo(toU(x1), toV(z1));
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(72, 62, 48, 0.24)';
+    ctx.lineWidth = w * 0.56;
+    ctx.beginPath();
+    ctx.moveTo(toU(x0), toV(z0));
+    ctx.lineTo(toU(x1), toV(z1));
+    ctx.stroke();
+  };
+  for (const corner of map.corners) {
+    drawTrail(corner.castlePos.x, corner.castlePos.z, 0, 0, 62);
+  }
+  for (const obj of map.mapObjects ?? []) {
+    drawTrail(obj.x, obj.z, 0, 0, 38);
+  }
+  ctx.restore();
+
+  // Fine muted grass tufts, crushed rock & soil grain
+  for (let i = 0; i < 4200; i++) {
+    const a = (i * 2.39996) % (Math.PI * 2);
+    const rad = Math.sqrt((i % 1999) / 1999) * (S * 0.49);
+    const px = S / 2 + Math.cos(a) * rad;
+    const py = S / 2 + Math.sin(a) * rad;
+    const rw = 6 + (i % 16);
+    const rh = 3 + (i % 9);
+    ctx.fillStyle =
+      i % 5 === 0
+        ? 'rgba(84, 92, 66, 0.16)'
+        : i % 5 === 1
+          ? 'rgba(30, 34, 28, 0.24)'
+          : i % 5 === 2
+            ? 'rgba(62, 54, 42, 0.18)'
+            : 'rgba(74, 84, 62, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(px, py, rw, rh, (i % 7) * 0.42, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Winding river & central moat ring (multi-layered banks -> shallow aqua -> deep water -> foam ripples)
+  // Dark weathered flagstone courtyard pads under castles
+  const drawFlagstonePad = (wx: number, wz: number, worldR: number, rimWidth: number) => {
+    const cx = toU(wx);
+    const cy = toV(wz);
+    const pr = (worldR / (R * 2)) * S;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, pr, 0, Math.PI * 2);
+    ctx.fillStyle = '#4a4f55';
+    ctx.fill();
+    ctx.clip();
+
+    // Stone slab grid lines inside pad
+    ctx.strokeStyle = 'rgba(20, 24, 28, 0.55)';
+    ctx.lineWidth = 3;
+    const step = 30;
+    for (let y = cy - pr; y <= cy + pr; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(cx - pr, y);
+      ctx.lineTo(cx + pr, y);
+      ctx.stroke();
+      const offset = (Math.round((y - cy) / step) % 2) * (step * 0.5);
+      for (let x = cx - pr + offset; x <= cx + pr; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + step);
+        ctx.stroke();
+      }
+    }
+    // Wet mossy grime vignette inside courtyard
+    const vg = ctx.createRadialGradient(cx, cy, pr * 0.25, cx, cy, pr);
+    vg.addColorStop(0, 'rgba(92, 98, 106, 0.14)');
+    vg.addColorStop(1, 'rgba(22, 26, 30, 0.48)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(cx - pr, cy - pr, pr * 2, pr * 2);
+    ctx.restore();
+
+    ctx.strokeStyle = '#272b30';
+    ctx.lineWidth = rimWidth;
+    ctx.beginPath();
+    ctx.arc(cx, cy, pr, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  for (const corner of map.corners) {
+    drawFlagstonePad(corner.castlePos.x, corner.castlePos.z, 8.6, 10);
+  }
+
+  // Dark stormy river & central moat ring
   const riverAndBridgeTiles = map.hexTiles.filter((t) => t.kind === 'river' || t.kind === 'bridge');
-  // 1) Earthy dark river bank rim
-  ctx.fillStyle = '#5c4d35';
+  // 1) Wet mud bank rim
+  ctx.fillStyle = '#2e2820';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.24);
     ctx.fill();
   }
-  // 2) Shallow sandy-aqua shore
-  ctx.fillStyle = '#388e9c';
+  // 2) Dark slate shallows
+  ctx.fillStyle = '#223944';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.12);
     ctx.fill();
   }
-  // 3) Deep vibrant cerulean river channel
-  ctx.fillStyle = '#1b5d88';
+  // 3) Deep stormy channel
+  ctx.fillStyle = '#132431';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.98);
     ctx.fill();
   }
-  // 4) Crisp water highlight ripples
-  ctx.strokeStyle = 'rgba(186, 230, 253, 0.38)';
-  ctx.lineWidth = 2;
+  // 4) Restrained cold water ripples
+  ctx.strokeStyle = 'rgba(148, 184, 210, 0.22)';
+  ctx.lineWidth = 3;
   for (const t of riverAndBridgeTiles) {
     const cx = toU(t.x);
     const cy = toV(t.z);
     const phase = (t.q * 13 + t.r * 7) % 5;
     ctx.beginPath();
-    ctx.arc(cx + (phase - 2) * 2.5, cy + ((phase % 3) - 1) * 3, pxHexR * 0.35, 0.2, 2.2);
+    ctx.arc(cx + (phase - 2) * 5, cy + ((phase % 3) - 1) * 6, pxHexR * 0.35, 0.2, 2.2);
     ctx.stroke();
   }
 
-  // Neutral object island stone plazas
+  // Neutral object island weathered stone plazas
   for (const obj of map.mapObjects ?? []) {
-    const ox = toU(obj.x);
-    const oy = toV(obj.z);
-    const padR = (4.8 / (R * 2)) * S;
-    ctx.fillStyle = '#8b8370';
-    ctx.strokeStyle = '#4e4637';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.arc(ox, oy, padR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(226, 212, 180, 0.28)';
-    ctx.beginPath();
-    ctx.arc(ox, oy, padR * 0.72, 0, Math.PI * 2);
-    ctx.fill();
+    drawFlagstonePad(obj.x, obj.z, 4.8, 8);
   }
 
-  // Central ancient runic Obelisk stone plaza
+  // Central dark basalt Obelisk plaza
   const pRad = (8.2 / (R * 2)) * S;
-  ctx.fillStyle = '#6f7782';
+  drawFlagstonePad(0, 0, 8.2, 10);
+  ctx.fillStyle = 'rgba(42, 49, 58, 0.62)';
   ctx.beginPath();
   ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 3;
-  ctx.globalAlpha = 0.48;
-  ctx.beginPath();
-  ctx.arc(S / 2, S / 2, pRad - 11, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = 'rgba(92, 174, 218, 0.38)';
   ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, pRad - 22, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#63707f';
+  ctx.lineWidth = 6;
   ctx.beginPath();
   ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Subtle etched warm-ivory hex grid drawn 1-to-1 from map.hexTiles
-  ctx.strokeStyle = 'rgba(255, 244, 200, 0.14)';
-  ctx.lineWidth = 1.25;
+  // Subtle bronze-ivory etched hex grid drawn 1-to-1 from map.hexTiles
+  ctx.strokeStyle = 'rgba(202, 184, 146, 0.14)';
+  ctx.lineWidth = 1.6;
   for (const tile of map.hexTiles) {
     if (tile.kind === 'river') continue;
     drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR);
     ctx.stroke();
   }
 
-  // Wildflowers sprinkled safely on arena meadow tiles
-  const flCols = ['#fef08a', '#fbcfe8', '#e0f2fe', '#ffffff'];
+  // Small dark pebbles & muted dry grass tufts on arena tiles (NO bright wildflowers!)
   for (let i = 0; i < map.hexTiles.length; i++) {
     const t = map.hexTiles[i];
-    if (t.kind !== 'arena' || (Math.abs(t.q * 31 + t.r * 17) % 5) !== 0) continue;
-    const fx = toU(t.x) + ((i % 7) - 3) * 2.5;
-    const fy = toV(t.z) + ((i % 5) - 2) * 2.5;
-    ctx.fillStyle = flCols[i % flCols.length];
-    ctx.beginPath();
-    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    if (t.kind !== 'arena') continue;
+    const h = Math.abs(t.q * 31 + t.r * 17);
+    if (h % 3 === 0) {
+      const fx = toU(t.x) + ((i % 7) - 3) * 6;
+      const fy = toV(t.z) + ((i % 5) - 2) * 6;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 72, 68, 0.55)' : 'rgba(92, 96, 86, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, 4 + (i % 4), 2.5 + (i % 3), (i % 6) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (h % 5 === 0) {
+      const tx = toU(t.x) + ((i % 9) - 4) * 5;
+      const ty = toV(t.z) + ((i % 7) - 3) * 5;
+      ctx.strokeStyle = 'rgba(96, 98, 68, 0.36)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx - 4, ty - 7);
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx + 3, ty - 8);
+      ctx.stroke();
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -263,15 +440,15 @@ export class MapMesh {
     this.group.add(this.movePreviewGroup);
     this.group.add(this.cloudsGroup);
 
-    // Warm sunlit sky dome
-    const skyGeo = new THREE.SphereGeometry(220, 24, 16);
+    // Overcast twilight sky dome
+    const skyGeo = new THREE.SphereGeometry(280, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x1f4b7a) },
-        midColor: { value: new THREE.Color(0x4b7fa3) },
-        horizonColor: { value: new THREE.Color(0xe6c897) },
+        topColor: { value: new THREE.Color(0x0d141c) },
+        midColor: { value: new THREE.Color(0x1a2530) },
+        horizonColor: { value: new THREE.Color(0x293542) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -296,52 +473,50 @@ export class MapMesh {
     });
     this.group.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Soft clouds below/around horizon
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.95,
-      flatShading: true,
+    // Low slow-drifting storm-mist wisps hovering gently around outer rim
+    const mistTex = getMistWispTexture();
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      color: 0x324252,
       transparent: true,
-      opacity: 0.66,
+      opacity: 0.16,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const dist = 68 + (i % 3) * 16;
-      const cloud = new THREE.Group();
-      for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.5 + (p === 1 ? 1.5 : 0), 0), cloudMat);
-        puff.scale.set(1.4, 0.55, 1.0);
-        puff.position.set((p - 1) * 3.2, p === 1 ? 0.8 : 0, 0);
-        cloud.add(puff);
-      }
-      cloud.position.set(Math.cos(a) * dist, -6 - (i % 3) * 2.5, Math.sin(a) * dist);
-      cloud.rotation.y = a + Math.PI / 2;
-      this.cloudsGroup.add(cloud);
+    const mistGeo = new THREE.PlaneGeometry(34, 18);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const dist = 54 + (i % 4) * 12;
+      const wisp = new THREE.Mesh(mistGeo, mistMat);
+      wisp.position.set(Math.cos(a) * dist, 0.5 + (i % 4) * 1.4, Math.sin(a) * dist);
+      wisp.rotation.x = -Math.PI * 0.36;
+      wisp.rotation.z = a;
+      this.cloudsGroup.add(wisp);
     }
 
-    // Floating sunlit pollen / golden motes
-    const count = 90;
+    // Subtle overcast ash / mist motes
+    const count = 80;
     const pos = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * 48;
+      const r = Math.random() * 52;
       pos[i * 3] = Math.cos(a) * r;
-      pos[i * 3 + 1] = 1.2 + Math.random() * 12;
+      pos[i * 3 + 1] = 1.0 + Math.random() * 11;
       pos[i * 3 + 2] = Math.sin(a) * r;
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dustPoints = new THREE.Points(
       dustGeo,
-      new THREE.PointsMaterial({ color: 0xfef08a, size: 0.42, transparent: true, opacity: 0.58 }),
+      new THREE.PointsMaterial({ color: 0x9aa8b8, size: 0.28, transparent: true, opacity: 0.26, depthWrite: false }),
     );
     this.group.add(this.dustPoints);
 
-    // HD-2D Ancient Runic Obelisk billboard standee!
+    // Ancient Runic Obelisk billboard standee with silhouette cast shadow
     this.obeliskBillboard = new THREE.Group();
     const obShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(3.4, 20),
-      new THREE.MeshBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.34, depthWrite: false }),
+      new THREE.CircleGeometry(3.8, 20),
+      new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.78, depthWrite: false }),
     );
     obShadow.rotation.x = -Math.PI / 2;
     obShadow.position.y = 0.06;
@@ -352,12 +527,15 @@ export class MapMesh {
       new THREE.PlaneGeometry(7.8, 9.4),
       new THREE.MeshStandardMaterial({
         map: obTex,
+        color: 0xb8c2cc,
         alphaTest: 0.42,
-        roughness: 0.72,
+        roughness: 0.88,
         side: THREE.DoubleSide,
       }),
     );
     obPlane.position.y = 4.55;
+    obPlane.castShadow = true;
+    obPlane.customDepthMaterial = loadEnvDepthMat('obelisk_hd2d', obTex);
     this.obeliskBillboard.add(obPlane);
     this.group.add(this.obeliskBillboard);
 
@@ -370,11 +548,11 @@ export class MapMesh {
     this.group.add(this.obeliskCollider);
 
     // Obelisk capture radius ring + progress fill
-    const ringGeo = new THREE.RingGeometry(7.15, 7.68, 48);
+    const ringGeo = new THREE.RingGeometry(7.15, 7.62, 48);
     ringGeo.rotateX(-Math.PI / 2);
     this.obeliskRing = new THREE.Mesh(
       ringGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }),
     );
     this.obeliskRing.position.y = 0.1;
     this.group.add(this.obeliskRing);
@@ -449,21 +627,25 @@ export class MapMesh {
     }
 
     const rimCylinder = new THREE.Mesh(
-      new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius - 0.6, 2.6, 56),
-      new THREE.MeshStandardMaterial({ color: 0x5c5345, roughness: 0.94, flatShading: true }),
+      new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius + 0.6, 2.2, 56),
+      new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.96, flatShading: true }),
     );
-    rimCylinder.position.y = -1.34;
+    rimCylinder.position.y = -1.14;
     rimCylinder.receiveShadow = true;
     rimCylinder.userData.isIsland = true;
     this.group.add(rimCylinder);
 
     const battlefieldTex = buildIllustratedBattlefieldTexture(map);
+    const bumpTex = getGroundDetailBumpTexture();
     const discGeo = new THREE.CircleGeometry(map.arenaRadius + 1.4, 72);
     const discMat = new THREE.MeshStandardMaterial({
       map: battlefieldTex,
-      roughness: 0.95,
-      metalness: 0.02,
+      bumpMap: bumpTex,
+      bumpScale: 0.24,
+      roughness: 0.93,
+      metalness: 0.03,
     });
+    // Only tag battlefieldTex as ownedTexture; bumpTex is cached and shared!
     discMat.userData.ownedTexture = battlefieldTex;
     const disc = new THREE.Mesh(discGeo, discMat);
     disc.rotation.x = -Math.PI / 2;
@@ -473,22 +655,23 @@ export class MapMesh {
     this.group.add(disc);
 
     const trim = new THREE.Mesh(
-      new THREE.TorusGeometry(map.arenaRadius + 1.2, 0.9, 6, 56),
-      new THREE.MeshStandardMaterial({ color: 0x6b604e, roughness: 0.9, flatShading: true }),
+      new THREE.TorusGeometry(map.arenaRadius + 1.3, 0.85, 6, 56),
+      new THREE.MeshStandardMaterial({ color: 0x31353b, roughness: 0.92, flatShading: true }),
     );
     trim.rotation.x = Math.PI / 2;
-    trim.position.y = -0.35;
+    trim.position.y = -0.32;
     trim.userData.isIsland = true;
     this.group.add(trim);
 
-    const cliff = new THREE.Mesh(
-      new THREE.ConeGeometry(map.arenaRadius - 0.8, 22, 24),
-      new THREE.MeshStandardMaterial({ color: 0x4b4034, roughness: 0.98, flatShading: true }),
+    // Extended misty borderland floor grounding the plateau in a highland gorge
+    const borderland = new THREE.Mesh(
+      new THREE.CircleGeometry(240, 48),
+      new THREE.MeshStandardMaterial({ color: 0x141b22, roughness: 1.0, metalness: 0.0 }),
     );
-    cliff.rotation.x = Math.PI;
-    cliff.position.y = -12.6;
-    cliff.userData.isIsland = true;
-    this.group.add(cliff);
+    borderland.rotation.x = -Math.PI / 2;
+    borderland.position.y = -1.6;
+    borderland.userData.isIsland = true;
+    this.group.add(borderland);
   }
 
   private rebuildBridges(map: ArenaMap): void {
@@ -510,8 +693,8 @@ export class MapMesh {
       root.position.set(obs.x, 0, obs.z);
 
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(obs.radius * 1.12, 16),
-        new THREE.MeshBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.34, depthWrite: false }),
+        new THREE.CircleGeometry(obs.radius * 1.24, 16),
+        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.72, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.05;
@@ -522,12 +705,15 @@ export class MapMesh {
         new THREE.PlaneGeometry(size, size),
         new THREE.MeshStandardMaterial({
           map: tex,
+          color: 0xb8c2cc,
           alphaTest: 0.42,
           roughness: 0.88,
           side: THREE.DoubleSide,
         }),
       );
       mesh.position.y = size * 0.46;
+      mesh.castShadow = true;
+      mesh.customDepthMaterial = loadEnvDepthMat(texName, tex);
       if (i % 2 === 1) mesh.scale.x = -1;
       bill.add(mesh);
       root.add(bill);
@@ -549,36 +735,38 @@ export class MapMesh {
       root.position.set(obj.x, 0, obj.z);
 
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(2.9, 18),
-        new THREE.MeshBasicMaterial({ color: 0x05080f, transparent: true, opacity: 0.36, depthWrite: false }),
+        new THREE.CircleGeometry(3.2, 18),
+        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.72, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.05;
       root.add(shadow);
 
-      const ringGeo = new THREE.RingGeometry(obj.captureRadius - 0.42, obj.captureRadius, 40);
+      const ringGeo = new THREE.RingGeometry(obj.captureRadius - 0.38, obj.captureRadius, 40);
       ringGeo.rotateX(-Math.PI / 2);
       const ring = new THREE.Mesh(
         ringGeo,
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(def.color).getHex(),
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.58,
           side: THREE.DoubleSide,
+          depthWrite: false,
         }),
       );
       ring.position.y = 0.1;
       root.add(ring);
 
-      const progGeo = new THREE.CircleGeometry(obj.captureRadius - 0.42, 40);
+      const progGeo = new THREE.CircleGeometry(obj.captureRadius - 0.38, 40);
       progGeo.rotateX(-Math.PI / 2);
       const progressMesh = new THREE.Mesh(
         progGeo,
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(def.color).getHex(),
           transparent: true,
-          opacity: 0.2,
+          opacity: 0.18,
           side: THREE.DoubleSide,
+          depthWrite: false,
         }),
       );
       progressMesh.position.y = 0.07;
@@ -592,12 +780,15 @@ export class MapMesh {
         new THREE.PlaneGeometry(spriteSize, spriteSize),
         new THREE.MeshStandardMaterial({
           map: tex,
+          color: 0xb8c2cc,
           alphaTest: 0.42,
-          roughness: 0.76,
+          roughness: 0.88,
           side: THREE.DoubleSide,
         }),
       );
       plane.position.y = spriteSize * 0.46;
+      plane.castShadow = true;
+      plane.customDepthMaterial = loadEnvDepthMat(def.spriteId, tex);
       billboard.add(plane);
       root.add(billboard);
 

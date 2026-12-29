@@ -69,62 +69,62 @@ interface MaterialPalette {
 }
 
 /**
- * Warm sunlit HD-2D palette matching the painted battlefield disc (`y = 0.01`).
+ * Weathered dark highland stone & aged oak palette matching the grimdark overcast battlefield.
  */
 function createPalette(): MaterialPalette {
   return {
     stoneDeck: new THREE.MeshStandardMaterial({
-      color: 0x9aa4ae,
-      roughness: 0.78,
-      metalness: 0.06,
-      flatShading: true,
-    }),
-    stoneTrim: new THREE.MeshStandardMaterial({
-      color: 0x697480,
-      roughness: 0.84,
+      color: 0x5c646d,
+      roughness: 0.72,
       metalness: 0.08,
       flatShading: true,
     }),
+    stoneTrim: new THREE.MeshStandardMaterial({
+      color: 0x3d444d,
+      roughness: 0.76,
+      metalness: 0.1,
+      flatShading: true,
+    }),
     stonePier: new THREE.MeshStandardMaterial({
-      color: 0x525b66,
-      roughness: 0.9,
-      metalness: 0.06,
+      color: 0x2b3038,
+      roughness: 0.88,
+      metalness: 0.08,
       flatShading: true,
     }),
     woodDeck: new THREE.MeshStandardMaterial({
-      color: 0xa47142,
-      roughness: 0.86,
+      color: 0x57412f,
+      roughness: 0.88,
       metalness: 0.03,
       flatShading: true,
     }),
     woodDeckAlt: new THREE.MeshStandardMaterial({
-      color: 0x855830,
-      roughness: 0.9,
+      color: 0x423123,
+      roughness: 0.92,
       metalness: 0.03,
       flatShading: true,
     }),
     woodRail: new THREE.MeshStandardMaterial({
-      color: 0x5c3c20,
-      roughness: 0.92,
+      color: 0x2e2117,
+      roughness: 0.94,
       metalness: 0.05,
       flatShading: true,
     }),
     iron: new THREE.MeshStandardMaterial({
-      color: 0x3b424d,
+      color: 0x252a31,
       roughness: 0.44,
       metalness: 0.72,
       flatShading: true,
     }),
     runeGlow: new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.9,
+      color: 0x67c5e8,
+      emissive: 0x2a94c4,
+      emissiveIntensity: 0.65,
       roughness: 0.25,
     }),
     lanternGlow: new THREE.MeshStandardMaterial({
-      color: 0xffe4a0,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.1,
+      color: 0xfbd38d,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.9,
       roughness: 0.22,
     }),
   };
