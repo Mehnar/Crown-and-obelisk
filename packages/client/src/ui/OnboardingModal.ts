@@ -55,7 +55,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     title: 'Выбор отряда, 2 точки и ИИ в бою',
     icon: '🧭',
     bullets: [
-      '<strong>ЛКМ-рамка</strong> выделяет группу героев (<code>Shift + ЛКМ</code> добавляет). <strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>. Все приказы и перестановки <strong>бесплатны</strong>.',
+      '<strong>Ctrl/⌘ + ЛКМ</strong> (на macOS — <code>⌘</code> или <code>Ctrl</code>, также <code>Shift + ЛКМ</code>) или <strong>ЛКМ-рамка</strong> выделяют группу героев. <strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>. Все приказы и перестановки <strong>бесплатны</strong>.',
       'В пути юниты обязаны дойти до точек: встретив врага в радиусе атаки, <strong>бьются до смерти одного из них</strong>; если рядом дерётся союзник — <strong>обязаны помочь</strong> (или перехватить врага на пути).',
       'После всех точек и зачистки врагов отряд идёт бить <strong>ближайший замок до щита</strong>, затем — <strong>следующий замок</strong>.',
     ],
@@ -227,7 +227,7 @@ export class OnboardingModal {
           <h4>🧭 Цикл раунда и бесплатные приказы</h4>
           <ul class="onb-list">
             <li><strong>${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой</strong> (итоги раунда: ${BALANCE.roundSummarySec}с).</li>
-            <li><strong>ЛКМ-рамка</strong> выделяет отряд (<code>Shift + ЛКМ</code> добавляет героя). <strong>ПКМ</strong> по объекту/Обелиску/замку врага (или своему замку — <strong>🛡 Охрана</strong>) ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>.</li>
+            <li><strong>Ctrl/⌘ + ЛКМ</strong> (на macOS — <code>⌘</code> или <code>Ctrl</code>, также <code>Shift + ЛКМ</code>) или <strong>ЛКМ-рамка</strong> выделяют отряд. <strong>ПКМ</strong> по объекту/Обелиску/замку врага (или своему замку — <strong>🛡 Охрана</strong>) ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+2-я точка</strong>) добавляет <strong>точку ②</strong>.</li>
             <li>Все перестановки и назначение маршрутов <strong>полностью бесплатны</strong>.</li>
           </ul>
         </div>
