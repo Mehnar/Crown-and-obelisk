@@ -99,11 +99,16 @@ export class BattleHUD {
   }
 
   public updateFromSnapshot(snapshot: ClientSnapshot): void {
-    if (snapshot.phase === 'BATTLE' && snapshot.self.alive) {
-      this.barEl.style.display = 'flex';
+    if (snapshot.phase === 'BATTLE') {
       this.obeliskEl.style.display = 'flex';
       this.logEl.style.display = this.logs.length > 0 ? 'flex' : 'none';
-      this.renderControls(snapshot, snapshot.battleControls?.[snapshot.self.id] ?? null);
+      if (snapshot.self.alive) {
+        this.barEl.style.display = 'flex';
+        this.renderControls(snapshot, snapshot.battleControls?.[snapshot.self.id] ?? null);
+      } else {
+        this.barEl.style.display = 'none';
+        this.activeMode = null;
+      }
     } else {
       this.barEl.style.display = 'none';
       this.obeliskEl.style.display = 'none';
@@ -210,9 +215,11 @@ export class BattleHUD {
   }
 
   public updateFromBattleFrame(snapshot: ClientSnapshot, frame: BattleFrame): void {
-    if (snapshot.phase !== 'BATTLE' || !snapshot.self.alive) return;
-    const ctrl = frame.controls[snapshot.self.id] ?? null;
-    this.renderControls(snapshot, ctrl);
+    if (snapshot.phase !== 'BATTLE') return;
+    if (snapshot.self.alive) {
+      const ctrl = frame.controls[snapshot.self.id] ?? null;
+      this.renderControls(snapshot, ctrl);
+    }
 
     // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms)
     const now = performance.now();

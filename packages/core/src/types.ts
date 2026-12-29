@@ -576,6 +576,7 @@ export interface PublicEnemyView {
   heroCountOnField: number;
   doctrines: string[];
   synergies: ActiveSynergyInfo[];
+  dominantFaction: FactionId;
   lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }

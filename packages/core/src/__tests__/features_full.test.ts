@@ -163,4 +163,33 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
       }
     }
   });
+
+  it('exposes live synergies (active + in-progress) and dominantFaction on PublicEnemyView for hover & spectator mode', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'spec', name: 'Eliminated', isBot: false },
+        { id: 'p2', name: 'ActiveFoe', isBot: false },
+      ],
+      1234,
+    );
+    const spec = engine.getPlayer('spec')!;
+    spec.alive = false;
+    spec.hp = 0;
+    spec.eliminatedAtRound = 3;
+    spec.heroes = [];
+
+    const p2 = engine.getPlayer('p2')!;
+    p2.heroes = [
+      { uid: 'u1', defId: 'dark_orc', star: 1, slotIndex: 0, benchIndex: null, route: 'center', waypoints: [{ kind: 'obelisk' }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'u2', defId: 'dark_bomber', star: 1, slotIndex: 1, benchIndex: null, route: 'center', waypoints: [{ kind: 'obelisk' }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'u3', defId: 'dark_warlock', star: 1, slotIndex: 2, benchIndex: null, route: 'center', waypoints: [{ kind: 'obelisk' }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+    ];
+
+    const snap = engine.getClientSnapshot('spec');
+    expect(snap.self.alive).toBe(false);
+    const foeView = snap.players.find((p) => p.id === 'p2')!;
+    expect(foeView.dominantFaction).toBe('dark');
+    expect(foeView.synergies.some((s) => s.id === 'dark' && s.count === 3 && s.activeTierCount === 3)).toBe(true);
+    expect(foeView.synergies.some((s) => s.id === 'tank' && s.count === 1 && s.activeTierCount === null)).toBe(true);
+  });
 });
