@@ -36,7 +36,8 @@ export class HeroHoverTag {
       inBattle && info.hp !== undefined && info.maxHp !== undefined
         ? `${info.hp}/${info.maxHp}`
         : `${info.maxHp ?? def.stats.hp}`;
-    const key = `${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpText}|${info.route ?? ''}|${info.isEnemy ? 1 : 0}`;
+    const isSpectator = !snapshot.self.alive;
+    const key = `${isSpectator ? 1 : 0}|${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpText}|${info.route ?? ''}|${info.isEnemy ? 1 : 0}`;
 
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -45,9 +46,11 @@ export class HeroHoverTag {
         ? `<img class="hero-hover-portrait" src="${pSrc}" alt="" draggable="false" />`
         : `<span class="hero-hover-portrait-fb">${factionIcon(def.faction, 22)}</span>`;
 
-      const ownerLine = info.isEnemy
-        ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#ef4444'};margin-right:0;"></span>Враг • ${owner?.name ?? ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
-        : `<span class="hero-hover-owner is-own">Ваш герой</span>`;
+      const ownerLine = isSpectator
+        ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#94a3b8'};margin-right:0;"></span>${owner?.name ?? ''}${owner?.isBot ? ' (ИИ)' : ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
+        : info.isEnemy
+          ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#ef4444'};margin-right:0;"></span>Враг • ${owner?.name ?? ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
+          : `<span class="hero-hover-owner is-own">Ваш герой</span>`;
 
       const routeIcon =
         info.route === 'center'
