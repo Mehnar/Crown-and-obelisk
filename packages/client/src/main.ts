@@ -51,7 +51,7 @@ mapObjTipEl.className = 'map-obj-tip';
 mapObjTipEl.style.display = 'none';
 
 const HINT_PLANNING =
-  'ЛКМ-рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила';
+  'Ctrl/⌘+ЛКМ или рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила';
 const HINT_BATTLE =
   '[1] Боевой рог (объект/Обелиск: захват с возвратом • башня/замок: прорыв • враг: фокус • земля: сбор) • [2] Магия • WASD/ПКМ-драг: Камера • H: Правила';
 
@@ -133,7 +133,11 @@ const scene = new SceneManager(canvasRoot, {
   onSelectHeroes(uids, additive) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     if (additive) {
-      const next = new Set(selectedHeroUids);
+      const next = new Set(
+        [...selectedHeroUids].filter((id) =>
+          currentSnapshot!.self.heroes.some((h) => h.uid === id && h.slotIndex !== null),
+        ),
+      );
       for (const id of uids) {
         if (next.has(id) && uids.length === 1) next.delete(id);
         else next.add(id);
@@ -385,6 +389,25 @@ const planningHud = new PlanningHUD(
         scene.applySnapshot(currentSnapshot, selectedHeroUids);
         syncHud();
       }
+    },
+    onToggleSelectHero(uid) {
+      if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+      const targetHero = currentSnapshot.self.heroes.find((h) => h.uid === uid && h.slotIndex !== null);
+      if (!targetHero) return;
+      const next = new Set(
+        [...selectedHeroUids].filter((id) =>
+          currentSnapshot!.self.heroes.some((h) => h.uid === id && h.slotIndex !== null),
+        ),
+      );
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      selectedHeroUids = next;
+      appendWaypointMode = false;
+      scene.setAppendWaypointMode(false);
+      if (selectedHeroUids.size > 0) inspectedUnit = null;
+      sound.click();
+      scene.applySnapshot(currentSnapshot, selectedHeroUids);
+      syncHud();
     },
     onToggleAppendWaypoint(active) {
       appendWaypointMode = active;
