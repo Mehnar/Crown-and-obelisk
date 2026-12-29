@@ -583,7 +583,7 @@ export class PlanningHUD {
             <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
             <div style="flex:1;min-width:0;">
               <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                <span class="pill-name">${p.name}</span>
+                <span class="pill-name">${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}</span>
                 <span class="pill-lvl">Р${p.townHallLevel}/У${p.fortificationsLevel}/Г${p.guildLevel}</span>
               </div>
               <div class="pill-stats">

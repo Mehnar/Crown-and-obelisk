@@ -7,6 +7,9 @@ export interface LobbyCallbacks {
   onQuickPlay: (name: string, playerCount: 2 | 3 | 4, faction: FactionId) => void;
   onJoinRoom: (code: string, name: string, faction: FactionId) => void;
   onSelectFaction?: (faction: FactionId) => void;
+  onSetPlayerCount?: (playerCount: 2 | 3 | 4) => void;
+  onAddBot?: () => void;
+  onSetSlotFaction?: (slotIndex: number, faction: FactionId) => void;
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
   onLeaveRoom?: () => void;
@@ -105,11 +108,11 @@ export class LobbyUI {
 
         <div class="lobby-row">
           <select id="co-count" class="lobby-select">
-            <option value="3" selected>3 игрока (основной)</option>
-            <option value="2">2 игрока (дуэль)</option>
-            <option value="4">4 игрока (квартет)</option>
+            <option value="3" selected>3 игрока (друзья / + ИИ)</option>
+            <option value="2">2 игрока (1 на 1)</option>
+            <option value="4">4 игрока (друзья / + ИИ)</option>
           </select>
-          <button id="co-create" class="btn" style="flex:1">Создать комнату с друзьями</button>
+          <button id="co-create" class="btn" style="flex:1">Создать комнату (PvP / + ИИ)</button>
         </div>
 
         <div class="lobby-row">
@@ -177,11 +180,21 @@ export class LobbyUI {
     const mySlot = lobby.slots.find((s) => s.playerId === myPlayerId);
     const activeFaction: FactionId = mySlot?.faction ?? this.selectedFaction;
 
+    const humanCount = lobby.slots.filter((s) => s.playerId !== null && !s.isBot).length;
+    const botCount = lobby.slots.filter((s) => s.isBot).length;
+    const emptyCount = lobby.slots.filter((s) => !s.playerId && !s.isBot).length;
+    const canAddBot = emptyCount > 0 || lobby.playerCount < 4;
+    const totalBotsAtStart = botCount + emptyCount;
+    const startLabel =
+      totalBotsAtStart > 0
+        ? `Начать матч (${humanCount} ${pluralRu(humanCount, 'игрок', 'игрока', 'игроков')} + ${totalBotsAtStart} ИИ)`
+        : `Начать матч (${humanCount} ${pluralRu(humanCount, 'игрок', 'игрока', 'игроков')})`;
+
     this.el.innerHTML = `
       <div class="panel lobby-card">
         <div class="lobby-title">
           <h1>КОМНАТА: <span style="letter-spacing:0.16em">${lobby.roomCode}</span></h1>
-          <p>Отправьте ссылку друзьям или добавьте ботов для теста</p>
+          <p>Пригласите друзей по ссылке и добавьте умных ИИ-ботов (2–4 участника)</p>
         </div>
 
         ${this.renderFactionPickerHtml(activeFaction)}
@@ -190,6 +203,24 @@ export class LobbyUI {
           <input class="lobby-input" readonly value="${escapeAttr(inviteUrl)}" />
           <button id="co-copy" class="btn">Копировать</button>
         </div>
+
+        ${
+          isHost
+            ? `
+          <div class="lobby-host-controls">
+            <div class="lobby-count-group">
+              <span class="lobby-count-label">Формат:</span>
+              ${([2, 3, 4] as const)
+                .map(
+                  (cnt) => `<button type="button" class="btn btn-sm ${lobby.playerCount === cnt ? 'btn-active' : ''}" data-player-count="${cnt}" ${cnt < humanCount ? 'disabled title="В комнате больше живых игроков"' : ''}>${cnt}</button>`,
+                )
+                .join('')}
+            </div>
+            <button type="button" id="co-add-bot" class="btn btn-sm btn-gold" ${canAddBot ? '' : 'disabled title="Максимум 4 участника"'}>+ Добавить ИИ-бота</button>
+          </div>
+        `
+            : ''
+        }
 
         <div class="slot-list">
           ${lobby.slots
@@ -204,12 +235,26 @@ export class LobbyUI {
                       : 'В СЕТИ'
                     : 'ОФЛАЙН'
                   : 'Свободно';
-              const botBtn =
-                isHost && !s.isHost && (!s.playerId || s.isBot)
-                  ? `<button class="btn btn-sm" data-toggle-bot="${s.slotIndex}">${s.isBot ? 'Убрать бота' : '+ Бот'}</button>`
-                  : `<span style="color:var(--text-muted);font-size:11px">${status}</span>`;
-
               const slotFaction: FactionId = s.faction ?? 'light';
+
+              let rightHtml = `<span style="color:var(--text-muted);font-size:11px">${status}</span>`;
+              if (isHost && !s.isHost) {
+                if (s.isBot) {
+                  rightHtml = `
+                    <div class="slot-actions">
+                      <select class="bot-faction-select" data-bot-faction="${s.slotIndex}" title="Фракция бота">
+                        <option value="light" ${slotFaction === 'light' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.light)}</option>
+                        <option value="dark" ${slotFaction === 'dark' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.dark)}</option>
+                        <option value="undead" ${slotFaction === 'undead' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.undead)}</option>
+                      </select>
+                      <button type="button" class="btn btn-sm" data-toggle-bot="${s.slotIndex}">Убрать</button>
+                    </div>
+                  `;
+                } else if (!s.playerId) {
+                  rightHtml = `<button type="button" class="btn btn-sm" data-toggle-bot="${s.slotIndex}">+ ИИ-бот</button>`;
+                }
+              }
+
               return `
                 <div class="slot-item">
                   <div class="slot-identity">
@@ -220,7 +265,7 @@ export class LobbyUI {
                       <span class="slot-faction-name">${escapeHtml(FACTION_NAMES[slotFaction])}</span>
                     </div>
                   </div>
-                  ${botBtn}
+                  ${rightHtml}
                 </div>
               `;
             })
@@ -228,8 +273,14 @@ export class LobbyUI {
         </div>
 
         ${
+          isHost && emptyCount > 0
+            ? `<div class="lobby-autofill-note">Свободные слоты (${emptyCount}) при старте займут ИИ-боты (или уменьшите формат выше).</div>`
+            : ''
+        }
+
+        ${
           isHost
-            ? `<button id="co-start" class="btn btn-gold" style="padding:11px;font-size:15px;">Начать матч (${lobby.playerCount} игроков)</button>`
+            ? `<button id="co-start" class="btn btn-gold" style="padding:11px;font-size:15px;">${escapeHtml(startLabel)}</button>`
             : `<div style="text-align:center;color:var(--text-muted);font-size:13px;">Ожидаем, пока хост начнёт матч...</div>`
         }
         <button id="co-leave-room" class="btn" style="padding:9px;font-size:13px;">← Выйти в главное меню</button>
@@ -242,6 +293,25 @@ export class LobbyUI {
         this.selectedFaction = faction;
         localStorage.setItem('co_player_faction', faction);
         this.cb.onSelectFaction?.(faction);
+      });
+    });
+
+    this.el.querySelectorAll<HTMLButtonElement>('[data-player-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const count = Number(btn.dataset.playerCount) as 2 | 3 | 4;
+        this.cb.onSetPlayerCount?.(count);
+      });
+    });
+
+    this.el.querySelector('#co-add-bot')?.addEventListener('click', () => {
+      this.cb.onAddBot?.();
+    });
+
+    this.el.querySelectorAll<HTMLSelectElement>('[data-bot-faction]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const slotIndex = Number(sel.dataset.botFaction);
+        const faction = sel.value as FactionId;
+        this.cb.onSetSlotFaction?.(slotIndex, faction);
       });
     });
 
@@ -264,6 +334,14 @@ export class LobbyUI {
       this.cb.onLeaveRoom?.();
     });
   }
+}
+
+function pluralRu(n: number, one: string, few: string, many: string): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+  return many;
 }
 
 function escapeHtml(s: string): string {

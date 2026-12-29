@@ -134,6 +134,15 @@ wss.on('connection', (ws) => {
     if (msg.type === 'set_faction') {
       const err = room.setFaction(playerId, msg.faction);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
+    } else if (msg.type === 'set_player_count') {
+      const err = room.setPlayerCount(playerId, msg.playerCount);
+      if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
+    } else if (msg.type === 'add_bot') {
+      const err = room.addBot(playerId);
+      if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
+    } else if (msg.type === 'set_slot_faction') {
+      const err = room.setSlotFaction(playerId, msg.slotIndex, msg.faction);
+      if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
     } else if (msg.type === 'toggle_bot') {
       const err = room.toggleBot(playerId, msg.slotIndex);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
