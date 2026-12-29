@@ -24,6 +24,9 @@ export type C2SMessage =
   | { type: 'join_room'; roomCode: string; name: string; faction?: FactionId; sessionToken?: string }
   | { type: 'reconnect'; roomCode: string; sessionToken: string }
   | { type: 'set_faction'; faction: FactionId }
+  | { type: 'set_player_count'; playerCount: 2 | 3 | 4 }
+  | { type: 'add_bot' }
+  | { type: 'set_slot_faction'; slotIndex: number; faction: FactionId }
   | { type: 'toggle_bot'; slotIndex: number }
   | { type: 'start_match' }
   | { type: 'restart_match' }

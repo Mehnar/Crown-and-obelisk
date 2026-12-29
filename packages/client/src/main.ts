@@ -325,6 +325,18 @@ const lobbyUi = new LobbyUI({
     sound.click();
     net.setFaction(faction);
   },
+  onSetPlayerCount: (count) => {
+    sound.click();
+    net.setPlayerCount(count);
+  },
+  onAddBot: () => {
+    sound.click();
+    net.addBot();
+  },
+  onSetSlotFaction: (slotIndex, faction) => {
+    sound.click();
+    net.setSlotFaction(slotIndex, faction);
+  },
   onToggleBot: (slotIndex) => {
     sound.click();
     net.toggleBot(slotIndex);
