@@ -1687,7 +1687,7 @@ export class PlanningHUD {
 
     const showFullWarning = performance.now() < this.fieldFullWarningUntil;
     const newKey =
-      `${p.gold}|${p.freeRerollsLeft}|${p.freeRepositionsLeft}|${p.townHallLevel}|${p.fortificationsLevel}|${p.guildLevel}|` +
+      `${snapshot.round}|${p.gold}|${p.freeRerollsLeft}|${p.freeRepositionsLeft}|${p.townHallLevel}|${p.fortificationsLevel}|${p.guildLevel}|` +
       `${p.doctrines.join(',')}|${p.shop.join(',')}|${ownedSig}|${selectedHeroUid ?? ''}|${showFullWarning ? 1 : 0}|` +
       `${Object.values(p.synergies.factionCounts).join(',')}|${Object.values(p.synergies.classCounts).join(',')}`;
     if (newKey === this.bottomKey) return;
@@ -1976,8 +1976,18 @@ export class PlanningHUD {
           extra = 'Горячая клавиша: <span class="kbd">F</span>';
         } else if (kind === 'fort') {
           const fc = BALANCE.fortifications;
+          const rScale = 1 + Math.max(0, snapshot.round - (fc.towerRoundScaleStart - 1)) * fc.towerRoundScalePerRound;
+          const scaleNote =
+            snapshot.round >= fc.towerRoundScaleStart
+              ? ` Сейчас (р.${snapshot.round}): ×${rScale.toFixed(1)} HP и урона.`
+              : ` С р.${fc.towerRoundScaleStart}: +${Math.round(fc.towerRoundScalePerRound * 100)}% HP и урона за раунд.`;
           title = `Укрепления (Lv${p.fortificationsLevel})`;
-          body = `Защитные башни перед вашим Замком (×2.5 урона по призывам): Lv1 — ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP / ${fc.towerDamage[1]} ур.), Lv2 — ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP / ${fc.towerDamage[2]} ур.), Lv3 — ${fc.towerCount[3]} усил. баш. (${fc.towerHp[3]} HP / ${fc.towerDamage[3]} ур.).`;
+          body =
+            `Защитные башни перед вашим Замком (R=${fc.towerRange}, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
+            scaleNote +
+            `<br>• <strong>Lv1:</strong> ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP, ${fc.towerArmor[1]} бр., ${fc.towerDamage[1]} ур.)` +
+            `<br>• <strong>Lv2 (${fc.upgradeCosts[2]}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +
+            `<br>• <strong>Lv3 (${fc.upgradeCosts[3]}g):</strong> ${fc.towerCount[3]} крист. баш. (${fc.towerHp[3]} HP, ${fc.towerArmor[3]} бр., ${fc.towerDamage[3]} ур., замедление -${Math.round(fc.towerSlowFactor[3] * 100)}% + сплеш R=${fc.towerSplashRadius[3]} на ${Math.round(fc.towerSplashRatio * 100)}%).`;
         } else {
           title = `Гильдия (Lv${p.guildLevel})`;
           body = 'Усиливает глобальную магию [2] в бою (урон, лечение и DoT): Lv1 ×1.0 → Lv2 ×1.45 → Lv3 ×1.95.';
