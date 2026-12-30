@@ -2751,7 +2751,7 @@ export class PlanningHUD {
               : ` С р.${fc.towerRoundScaleStart}: +${Math.round(fc.towerRoundScalePerRound * 100)}% HP и урона за раунд (макс. ×${maxScaleStr}).`;
           title = `Укрепления (Lv${p.fortificationsLevel})`;
           body =
-            `Защитные башни перед вашим Замком (R=${fc.towerRange} + ответный огонь по атакующим башню, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
+            `Защитные башни перед вашим Замком (R=${fc.towerRange} = 4 гекса, взаимное прикрытие союзных башен и замка, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
             scaleNote +
             `<br>• <strong>Lv1:</strong> ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP, ${fc.towerArmor[1]} бр., ${fc.towerDamage[1]} ур.)` +
             `<br>• <strong>Lv2 (${c2}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +

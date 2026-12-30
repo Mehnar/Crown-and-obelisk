@@ -83,7 +83,7 @@ export const BALANCE: BalanceConfig = {
     towerHp: { 1: 950, 2: 1450, 3: 2100 },
     towerArmor: { 1: 20, 2: 35, 3: 50 },
     towerDamage: { 1: 70, 2: 100, 3: 135 },
-    towerRange: 14.0,
+    towerRange: 15.3, // 4 hexes center-to-center (4 * 2.2 * sqrt(3) ≈ 15.24)
     towerAtkCooldown: 0.85,
     towerRoundScaleStart: 3,
     towerRoundScalePerRound: 0.08,
