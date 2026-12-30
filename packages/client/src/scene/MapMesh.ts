@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import type { ArenaMap, ClientSnapshot, MapObjectRuntimeState, Vec2 } from '../clientTypes.js';
+type ArenaHexTile = ArenaMap['hexTiles'][number];
 import { clearAndDisposeGroup } from './dispose.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
@@ -47,8 +48,8 @@ function getEnvContactShadowTex(): THREE.CanvasTexture {
   c.height = S;
   const ctx = c.getContext('2d')!;
   const grad = ctx.createRadialGradient(S / 2, S / 2, 6, S / 2, S / 2, S / 2);
-  grad.addColorStop(0.0, 'rgba(5, 7, 11, 0.72)');
-  grad.addColorStop(0.5, 'rgba(5, 7, 11, 0.34)');
+  grad.addColorStop(0.0, 'rgba(5, 7, 11, 0.58)');
+  grad.addColorStop(0.5, 'rgba(5, 7, 11, 0.26)');
   grad.addColorStop(1.0, 'rgba(5, 7, 11, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
@@ -170,16 +171,16 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
   const toV = (wz: number) => ((wz + R) / (R * 2)) * S;
   const pxHexR = (map.hexRadius / (R * 2)) * S;
 
-  // Base muted grimdark highland turf gradient
+  // Base sunlit highland meadow radial gradient
   const grad = ctx.createRadialGradient(S / 2, S / 2, 80, S / 2, S / 2, S * 0.52);
-  grad.addColorStop(0, '#414c3a');
-  grad.addColorStop(0.55, '#333c2f');
-  grad.addColorStop(0.88, '#262e25');
-  grad.addColorStop(1, '#1b211c');
+  grad.addColorStop(0, '#728858');
+  grad.addColorStop(0.55, '#5e7348');
+  grad.addColorStop(0.88, '#4b5e3b');
+  grad.addColorStop(1, '#3a4930');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
 
-  // Broad painterly damp peat mud & mossy slate patches
+  // Broad painterly loam & sunlit turf variation patches
   for (let i = 0; i < 420; i++) {
     const a = (i * 2.39996) % (Math.PI * 2);
     const rad = Math.sqrt((i % 389) / 389) * (S * 0.48);
@@ -189,10 +190,10 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     const rh = 24 + (i % 46);
     ctx.fillStyle =
       i % 3 === 0
-        ? 'rgba(44, 36, 28, 0.30)'
+        ? 'rgba(116, 102, 74, 0.24)'
         : i % 3 === 1
-          ? 'rgba(54, 64, 52, 0.24)'
-          : 'rgba(28, 34, 28, 0.28)';
+          ? 'rgba(128, 150, 94, 0.26)'
+          : 'rgba(68, 86, 54, 0.20)';
     ctx.beginPath();
     ctx.ellipse(px, py, rw, rh, (i % 11) * 0.32, 0, Math.PI * 2);
     ctx.fill();
@@ -203,13 +204,13 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   const drawTrail = (x0: number, z0: number, x1: number, z1: number, w: number) => {
-    ctx.strokeStyle = 'rgba(46, 38, 29, 0.44)';
+    ctx.strokeStyle = 'rgba(118, 100, 74, 0.46)';
     ctx.lineWidth = w;
     ctx.beginPath();
     ctx.moveTo(toU(x0), toV(z0));
     ctx.lineTo(toU(x1), toV(z1));
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(72, 62, 48, 0.24)';
+    ctx.strokeStyle = 'rgba(154, 134, 100, 0.34)';
     ctx.lineWidth = w * 0.56;
     ctx.beginPath();
     ctx.moveTo(toU(x0), toV(z0));
@@ -224,7 +225,7 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
   }
   ctx.restore();
 
-  // Fine muted grass tufts, crushed rock & soil grain
+  // Fine sunlit grass tufts, crushed rock & soil grain
   for (let i = 0; i < 4200; i++) {
     const a = (i * 2.39996) % (Math.PI * 2);
     const rad = Math.sqrt((i % 1999) / 1999) * (S * 0.49);
@@ -234,87 +235,266 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     const rh = 3 + (i % 9);
     ctx.fillStyle =
       i % 5 === 0
-        ? 'rgba(84, 92, 66, 0.16)'
+        ? 'rgba(148, 166, 106, 0.20)'
         : i % 5 === 1
-          ? 'rgba(30, 34, 28, 0.24)'
+          ? 'rgba(74, 88, 58, 0.18)'
           : i % 5 === 2
-            ? 'rgba(62, 54, 42, 0.18)'
-            : 'rgba(74, 84, 62, 0.14)';
+            ? 'rgba(124, 110, 82, 0.18)'
+            : 'rgba(132, 148, 96, 0.18)';
     ctx.beginPath();
     ctx.ellipse(px, py, rw, rh, (i % 7) * 0.42, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Dark weathered flagstone courtyard pads under castles
-  const drawFlagstonePad = (wx: number, wz: number, worldR: number, rimWidth: number) => {
-    const cx = toU(wx);
-    const cy = toV(wz);
-    const pr = (worldR / (R * 2)) * S;
+  // Exact axial neighbor deltas matching drawHexPath edge k (k = 0..5)
+  const HEX_EDGE_NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
+    [0, 1],   // edge 0 (normal 60°)
+    [-1, 1],  // edge 1 (normal 120°)
+    [-1, 0],  // edge 2 (normal 180°)
+    [0, -1],  // edge 3 (normal 240°)
+    [1, -1],  // edge 4 (normal 300°)
+    [1, 0],   // edge 5 (normal 0°)
+  ];
+
+  const traceHexSubpath = (cx: number, cy: number, r: number) => {
+    for (let k = 0; k < 6; k++) {
+      const ang = Math.PI / 6 + (Math.PI / 3) * k;
+      const hx = cx + Math.cos(ang) * r;
+      const hy = cy + Math.sin(ang) * r;
+      if (k === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+  };
+
+  const drawHexClusterFlagstone = (
+    tiles: ArenaHexTile[],
+    centerX: number,
+    centerZ: number,
+    opts: {
+      baseHex: string;
+      rimHex: string;
+      curbHex: string;
+      slabStroke: string;
+      innerGridStroke: string;
+      excludeGridKeys?: Set<string>;
+      vignetteRadiusWorld: number;
+    },
+  ) => {
+    if (tiles.length === 0) return;
+    const tileSet = new Set(tiles.map((t) => `${t.q},${t.r}`));
+    const excludeKeys = opts.excludeGridKeys ?? new Set<string>();
+
+    // Pass 1: Outer foundation footing so adjacent hexes fuse cleanly
+    ctx.fillStyle = opts.rimHex;
+    for (const t of tiles) {
+      drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.07);
+      ctx.fill();
+    }
+
+    // Bounds for masonry clipping strokes
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const t of tiles) {
+      const u = toU(t.x);
+      const v = toV(t.z);
+      if (u - pxHexR < minX) minX = u - pxHexR;
+      if (u + pxHexR > maxX) maxX = u + pxHexR;
+      if (v - pxHexR < minY) minY = v - pxHexR;
+      if (v + pxHexR > maxY) maxY = v + pxHexR;
+    }
+
+    // Pass 2: Compound clipped masonry surface
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, pr, 0, Math.PI * 2);
-    ctx.fillStyle = '#4a4f55';
+    for (const t of tiles) {
+      traceHexSubpath(toU(t.x), toV(t.z), pxHexR * 0.99);
+    }
+    ctx.fillStyle = opts.baseHex;
     ctx.fill();
     ctx.clip();
 
-    // Stone slab grid lines inside pad
-    ctx.strokeStyle = 'rgba(20, 24, 28, 0.55)';
-    ctx.lineWidth = 3;
-    const step = 30;
-    for (let y = cy - pr; y <= cy + pr; y += step) {
+    // Running-bond flagstone slab lines
+    ctx.strokeStyle = opts.slabStroke;
+    ctx.lineWidth = 2.4;
+    const step = 26;
+    for (let y = Math.floor(minY / step) * step; y <= maxY + step; y += step) {
       ctx.beginPath();
-      ctx.moveTo(cx - pr, y);
-      ctx.lineTo(cx + pr, y);
+      ctx.moveTo(minX - step, y);
+      ctx.lineTo(maxX + step, y);
       ctx.stroke();
-      const offset = (Math.round((y - cy) / step) % 2) * (step * 0.5);
-      for (let x = cx - pr + offset; x <= cx + pr; x += step) {
+      const offset = (Math.round(y / step) % 2) * (step * 0.5);
+      for (let x = Math.floor(minX / step) * step + offset; x <= maxX + step; x += step) {
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x, y + step);
         ctx.stroke();
       }
     }
-    // Wet mossy grime vignette inside courtyard
-    const vg = ctx.createRadialGradient(cx, cy, pr * 0.25, cx, cy, pr);
-    vg.addColorStop(0, 'rgba(92, 98, 106, 0.14)');
-    vg.addColorStop(1, 'rgba(22, 26, 30, 0.48)');
+
+    // Deterministic stone-block tone dabs & mossy mortar specks
+    for (const t of tiles) {
+      const cx = toU(t.x);
+      const cy = toV(t.z);
+      const seed = Math.abs(t.q * 61 + t.r * 131 + 23);
+      for (let k = 0; k < 6; k++) {
+        const ang = ((seed + k * 41) * 2.1) % (Math.PI * 2);
+        const rad = pxHexR * (0.14 + ((seed + k * 17) % 62) * 0.01);
+        const px = cx + Math.cos(ang) * rad;
+        const py = cy + Math.sin(ang) * rad;
+        ctx.fillStyle =
+          k % 3 === 0
+            ? 'rgba(220, 224, 222, 0.14)'
+            : k % 3 === 1
+              ? 'rgba(42, 48, 54, 0.16)'
+              : 'rgba(92, 114, 62, 0.16)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, pxHexR * 0.16, pxHexR * 0.10, ang * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Radial AO shading under building center -> sunlit courtyard edges
+    const vcx = toU(centerX);
+    const vcy = toV(centerZ);
+    const vr = (opts.vignetteRadiusWorld / (R * 2)) * S;
+    const vg = ctx.createRadialGradient(vcx, vcy, vr * 0.15, vcx, vcy, vr);
+    vg.addColorStop(0, 'rgba(30, 36, 42, 0.28)');
+    vg.addColorStop(0.55, 'rgba(182, 186, 184, 0.14)');
+    vg.addColorStop(1, 'rgba(46, 52, 60, 0.24)');
     ctx.fillStyle = vg;
-    ctx.fillRect(cx - pr, cy - pr, pr * 2, pr * 2);
+    ctx.fillRect(minX - 10, minY - 10, maxX - minX + 20, maxY - minY + 20);
+
+    // Subtle interior stone-mortar hex grid lines (skip building plinth hexes)
+    ctx.strokeStyle = opts.innerGridStroke;
+    ctx.lineWidth = 1.6;
+    for (const t of tiles) {
+      if (excludeKeys.has(`${t.q},${t.r}`)) continue;
+      drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR);
+      ctx.stroke();
+    }
     ctx.restore();
 
-    ctx.strokeStyle = '#272b30';
-    ctx.lineWidth = rimWidth;
-    ctx.beginPath();
-    ctx.arc(cx, cy, pr, 0, Math.PI * 2);
-    ctx.stroke();
+    // Pass 3: Carved exterior stone curb along outer cluster boundary ONLY
+    ctx.lineCap = 'round';
+    for (const t of tiles) {
+      const cx = toU(t.x);
+      const cy = toV(t.z);
+      for (let k = 0; k < 6; k++) {
+        const [dq, dr] = HEX_EDGE_NEIGHBORS[k];
+        if (tileSet.has(`${t.q + dq},${t.r + dr}`)) continue;
+        const a0 = Math.PI / 6 + (Math.PI / 3) * k;
+        const a1 = Math.PI / 6 + (Math.PI / 3) * ((k + 1) % 6);
+        // Outer dark curb
+        ctx.strokeStyle = opts.curbHex;
+        ctx.lineWidth = 5.5;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a0) * pxHexR * 0.99, cy + Math.sin(a0) * pxHexR * 0.99);
+        ctx.lineTo(cx + Math.cos(a1) * pxHexR * 0.99, cy + Math.sin(a1) * pxHexR * 0.99);
+        ctx.stroke();
+        // Inner stone chamfer highlight
+        ctx.strokeStyle = 'rgba(225, 230, 235, 0.28)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a0) * pxHexR * 0.94, cy + Math.sin(a0) * pxHexR * 0.94);
+        ctx.lineTo(cx + Math.cos(a1) * pxHexR * 0.94, cy + Math.sin(a1) * pxHexR * 0.94);
+        ctx.stroke();
+      }
+    }
   };
 
+  const drawBuildingPlinthHex = (cx: number, cy: number, accentStroke?: string) => {
+    ctx.fillStyle = '#686f76';
+    drawHexPath(ctx, cx, cy, pxHexR * 0.95);
+    ctx.fill();
+    ctx.strokeStyle = '#393f46';
+    ctx.lineWidth = 4.0;
+    ctx.stroke();
+    if (accentStroke) {
+      ctx.strokeStyle = accentStroke;
+      ctx.lineWidth = 3.0;
+      drawHexPath(ctx, cx, cy, pxHexR * 0.78);
+      ctx.stroke();
+    }
+  };
+
+  // Castle hex-cluster courtyards fused with fortified watchtower bastion hexes
+  const towerHexKeys = new Set<string>();
   for (const corner of map.corners) {
-    drawFlagstonePad(corner.castlePos.x, corner.castlePos.z, 8.6, 10);
+    const castleTiles = map.hexTiles.filter((t) => t.kind === 'castle' && t.playerIndex === corner.playerIndex);
+    const courtyardTiles: ArenaHexTile[] = [...castleTiles];
+    const courtyardSet = new Set(courtyardTiles.map((t) => `${t.q},${t.r}`));
+    const excludeGridKeys = new Set<string>();
+
+    for (const ct of castleTiles) {
+      if (Math.hypot(ct.x - corner.castlePos.x, ct.z - corner.castlePos.z) <= 3.8) {
+        excludeGridKeys.add(`${ct.q},${ct.r}`);
+      }
+    }
+
+    const bastionCenters: Array<{ u: number; v: number }> = [];
+    for (const tp of corner.towerPositions) {
+      let bestTile: ArenaHexTile | null = null;
+      let bestDist = map.hexRadius * 1.15;
+      for (const t of map.hexTiles) {
+        if (t.kind !== 'arena') continue;
+        const d = Math.hypot(t.x - tp.x, t.z - tp.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTile = t;
+        }
+      }
+      if (bestTile) {
+        const key = `${bestTile.q},${bestTile.r}`;
+        if (!courtyardSet.has(key)) {
+          courtyardTiles.push(bestTile);
+          courtyardSet.add(key);
+        }
+        towerHexKeys.add(key);
+        excludeGridKeys.add(key);
+        bastionCenters.push({ u: toU(bestTile.x), v: toV(bestTile.z) });
+      }
+    }
+
+    drawHexClusterFlagstone(courtyardTiles, corner.castlePos.x, corner.castlePos.z, {
+      baseHex: '#82878a',
+      rimHex: '#4f555c',
+      curbHex: '#3b4148',
+      slabStroke: 'rgba(42, 48, 54, 0.38)',
+      innerGridStroke: 'rgba(40, 46, 52, 0.24)',
+      excludeGridKeys,
+      vignetteRadiusWorld: 9.4,
+    });
+
+    for (const bc of bastionCenters) {
+      drawBuildingPlinthHex(bc.u, bc.v);
+    }
   }
 
-  // Dark stormy river & central moat ring
+  // Clear highland river & central moat ring
   const riverAndBridgeTiles = map.hexTiles.filter((t) => t.kind === 'river' || t.kind === 'bridge');
-  // 1) Wet mud bank rim
-  ctx.fillStyle = '#2e2820';
+  // 1) Bank rim
+  ctx.fillStyle = '#6c5e48';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.24);
     ctx.fill();
   }
-  // 2) Dark slate shallows
-  ctx.fillStyle = '#223944';
+  // 2) Shallows
+  ctx.fillStyle = '#3d768e';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.12);
     ctx.fill();
   }
-  // 3) Deep stormy channel
-  ctx.fillStyle = '#132431';
+  // 3) Deep channel
+  ctx.fillStyle = '#26536d';
   for (const t of riverAndBridgeTiles) {
     drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.98);
     ctx.fill();
   }
-  // 4) Restrained cold water ripples
-  ctx.strokeStyle = 'rgba(148, 184, 210, 0.22)';
+  // 4) Daylight water ripples
+  ctx.strokeStyle = 'rgba(205, 232, 248, 0.34)';
   ctx.lineWidth = 3;
   for (const t of riverAndBridgeTiles) {
     const cx = toU(t.x);
@@ -325,39 +505,182 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     ctx.stroke();
   }
 
-  // Neutral object island weathered stone plazas
+  // Neutral object island 7-hex carved stone courtyards + central plinth
   for (const obj of map.mapObjects ?? []) {
-    drawFlagstonePad(obj.x, obj.z, 4.8, 8);
+    const objTiles = map.hexTiles.filter((t) => t.kind === 'object_pad' && t.objectId === obj.id);
+    const centerKey = `${obj.q},${obj.r}`;
+    drawHexClusterFlagstone(objTiles, obj.x, obj.z, {
+      baseHex: '#808589',
+      rimHex: '#4c535a',
+      curbHex: '#394047',
+      slabStroke: 'rgba(42, 48, 54, 0.38)',
+      innerGridStroke: 'rgba(40, 46, 52, 0.24)',
+      excludeGridKeys: new Set([centerKey]),
+      vignetteRadiusWorld: 5.4,
+    });
+    drawBuildingPlinthHex(toU(obj.x), toV(obj.z), 'rgba(226, 204, 152, 0.42)');
   }
 
-  // Central dark basalt Obelisk plaza
-  const pRad = (8.2 / (R * 2)) * S;
-  drawFlagstonePad(0, 0, 8.2, 10);
-  ctx.fillStyle = 'rgba(42, 49, 58, 0.62)';
+  // Central Obelisk 19-hex carved stone plaza + runic center plinth & inner flat-top hex inlay
+  const obTiles = map.hexTiles.filter((t) => t.kind === 'obelisk');
+  drawHexClusterFlagstone(obTiles, 0, 0, {
+    baseHex: '#6f7883',
+    rimHex: '#454f5b',
+    curbHex: '#323a44',
+    slabStroke: 'rgba(34, 42, 50, 0.42)',
+    innerGridStroke: 'rgba(40, 52, 64, 0.26)',
+    excludeGridKeys: new Set(['0,0']),
+    vignetteRadiusWorld: 8.6,
+  });
+  drawBuildingPlinthHex(toU(0), toV(0), 'rgba(110, 200, 242, 0.62)');
+  const runeHexR = (5.4 / (R * 2)) * S;
+  ctx.strokeStyle = 'rgba(110, 200, 242, 0.36)';
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(92, 174, 218, 0.38)';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(S / 2, S / 2, pRad - 22, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = '#63707f';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(S / 2, S / 2, pRad, 0, Math.PI * 2);
+  for (let k = 0; k < 6; k++) {
+    const ang = (Math.PI / 3) * k;
+    const hx = toU(0) + Math.cos(ang) * runeHexR;
+    const hy = toV(0) + Math.sin(ang) * runeHexR;
+    if (k === 0) ctx.moveTo(hx, hy);
+    else ctx.lineTo(hx, hy);
+  }
+  ctx.closePath();
   ctx.stroke();
 
-  // Subtle bronze-ivory etched hex grid drawn 1-to-1 from map.hexTiles
-  ctx.strokeStyle = 'rgba(202, 184, 146, 0.14)';
+  // Full-hex impassable rocky bedrock & rubble beds for rock tiles (matches river hex ownership)
+  const rockTiles = map.hexTiles.filter((t) => t.kind === 'rock');
+  // 1) Outer scree rim (merges contiguous 2–3 hex rock clusters smoothly)
+  ctx.fillStyle = '#686458';
+  for (const t of rockTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.07);
+    ctx.fill();
+  }
+  // 2) Full rocky bedrock hex body
+  for (const t of rockTiles) {
+    const cx = toU(t.x);
+    const cy = toV(t.z);
+    const rGrad = ctx.createRadialGradient(cx, cy, pxHexR * 0.12, cx, cy, pxHexR);
+    rGrad.addColorStop(0, '#5e6264');
+    rGrad.addColorStop(1, '#454a4d');
+    ctx.fillStyle = rGrad;
+    drawHexPath(ctx, cx, cy, pxHexR * 0.99);
+    ctx.fill();
+  }
+  // 3) Deterministic rocky rubble, stone slabs & moss crevices filling the whole hex
+  for (const t of rockTiles) {
+    const cx = toU(t.x);
+    const cy = toV(t.z);
+    const seed = Math.abs(t.q * 73 + t.r * 137 + 17);
+    ctx.save();
+    drawHexPath(ctx, cx, cy, pxHexR * 0.97);
+    ctx.clip();
+    const stoneColors = ['#6f726e', '#383d40', '#7a7467'];
+    for (let k = 0; k < 12; k++) {
+      const ang = ((seed + k * 53) * 2.39996) % (Math.PI * 2);
+      const rad = pxHexR * (0.15 + ((seed + k * 29) % 100) / 100 * 0.70);
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+      const rw = pxHexR * (0.16 + ((seed + k * 13) % 14) * 0.014);
+      const rh = rw * (0.52 + ((seed + k * 7) % 10) * 0.03);
+      ctx.fillStyle = stoneColors[(seed + k) % stoneColors.length];
+      ctx.beginPath();
+      ctx.ellipse(px, py, rw, rh, ((seed + k * 19) % 12) * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(84, 110, 50, 0.50)';
+    for (let k = 0; k < 4; k++) {
+      const ang = ((seed + k * 97 + 11) * 1.9) % (Math.PI * 2);
+      const rad = pxHexR * (0.28 + ((seed + k * 41) % 55) * 0.01);
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+      ctx.beginPath();
+      ctx.ellipse(px, py, pxHexR * 0.22, pxHexR * 0.13, ang * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 4) Clear impassable rocky hex outline
+  ctx.strokeStyle = 'rgba(32, 36, 40, 0.64)';
+  ctx.lineWidth = 3.0;
+  for (const t of rockTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.99);
+    ctx.stroke();
+  }
+
+  // Full-hex impassable woodland floor beds for tree tiles (matches river hex ownership)
+  const treeTiles = map.hexTiles.filter((t) => t.kind === 'tree');
+  // 1) Outer mossy woodland verge (merges contiguous forest groves smoothly)
+  ctx.fillStyle = '#3d522d';
+  for (const t of treeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.07);
+    ctx.fill();
+  }
+  // 2) Deep shaded forest floor filling 100% of the hex
+  for (const t of treeTiles) {
+    const cx = toU(t.x);
+    const cy = toV(t.z);
+    const tGrad = ctx.createRadialGradient(cx, cy, pxHexR * 0.12, cx, cy, pxHexR);
+    tGrad.addColorStop(0, '#22331b');
+    tGrad.addColorStop(1, '#2f4424');
+    ctx.fillStyle = tGrad;
+    drawHexPath(ctx, cx, cy, pxHexR * 0.99);
+    ctx.fill();
+  }
+  // 3) Deterministic undergrowth, moss, leaf loam & canopy shadow pools filling all 6 hex corners
+  for (const t of treeTiles) {
+    const cx = toU(t.x);
+    const cy = toV(t.z);
+    const seed = Math.abs(t.q * 89 + t.r * 149 + 31);
+    ctx.save();
+    drawHexPath(ctx, cx, cy, pxHexR * 0.97);
+    ctx.clip();
+    const forestColors = [
+      'rgba(74, 58, 38, 0.42)',
+      'rgba(66, 94, 42, 0.50)',
+      'rgba(16, 26, 15, 0.42)',
+    ];
+    for (let k = 0; k < 14; k++) {
+      const ang = ((seed + k * 47) * 2.39996) % (Math.PI * 2);
+      const rad = pxHexR * (0.12 + ((seed + k * 31) % 100) / 100 * 0.72);
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+      const rw = pxHexR * (0.18 + ((seed + k * 11) % 15) * 0.015);
+      const rh = rw * (0.58 + ((seed + k * 17) % 10) * 0.03);
+      ctx.fillStyle = forestColors[(seed + k) % forestColors.length];
+      ctx.beginPath();
+      ctx.ellipse(px, py, rw, rh, ((seed + k * 23) % 12) * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 4) Clear impassable forest hex outline
+  ctx.strokeStyle = 'rgba(22, 36, 18, 0.58)';
+  ctx.lineWidth = 2.8;
+  for (const t of treeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.99);
+    ctx.stroke();
+  }
+
+  // Subtle ivory-bronze etched hex grid drawn 1-to-1 from map.hexTiles (walkable meadow tiles only)
+  ctx.strokeStyle = 'rgba(235, 224, 190, 0.18)';
   ctx.lineWidth = 1.6;
   for (const tile of map.hexTiles) {
-    if (tile.kind === 'river') continue;
+    if (
+      tile.kind === 'river' ||
+      tile.kind === 'rock' ||
+      tile.kind === 'tree' ||
+      tile.kind === 'castle' ||
+      tile.kind === 'object_pad' ||
+      tile.kind === 'obelisk' ||
+      towerHexKeys.has(`${tile.q},${tile.r}`)
+    ) {
+      continue;
+    }
     drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR);
     ctx.stroke();
   }
 
-  // Small dark pebbles & muted dry grass tufts on arena tiles (NO bright wildflowers!)
+  // Small weathered pebbles & muted grass tufts on arena tiles
   for (let i = 0; i < map.hexTiles.length; i++) {
     const t = map.hexTiles[i];
     if (t.kind !== 'arena') continue;
@@ -365,7 +688,7 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     if (h % 3 === 0) {
       const fx = toU(t.x) + ((i % 7) - 3) * 6;
       const fy = toV(t.z) + ((i % 5) - 2) * 6;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 72, 68, 0.55)' : 'rgba(92, 96, 86, 0.42)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(118, 124, 116, 0.48)' : 'rgba(148, 150, 138, 0.42)';
       ctx.beginPath();
       ctx.ellipse(fx, fy, 4 + (i % 4), 2.5 + (i % 3), (i % 6) * 0.5, 0, Math.PI * 2);
       ctx.fill();
@@ -373,7 +696,7 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     if (h % 5 === 0) {
       const tx = toU(t.x) + ((i % 9) - 4) * 5;
       const ty = toV(t.z) + ((i % 7) - 3) * 5;
-      ctx.strokeStyle = 'rgba(96, 98, 68, 0.36)';
+      ctx.strokeStyle = 'rgba(142, 154, 98, 0.36)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
@@ -497,9 +820,9 @@ export class MapMesh {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x0d141c) },
-        midColor: { value: new THREE.Color(0x1a2530) },
-        horizonColor: { value: new THREE.Color(0x293542) },
+        topColor: { value: new THREE.Color(0x2c4764) },
+        midColor: { value: new THREE.Color(0x4b6c89) },
+        horizonColor: { value: new THREE.Color(0x7694ad) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -528,9 +851,9 @@ export class MapMesh {
     const mistTex = getMistWispTexture();
     const mistMat = new THREE.MeshBasicMaterial({
       map: mistTex,
-      color: 0x324252,
+      color: 0x7a96b0,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.13,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -559,15 +882,24 @@ export class MapMesh {
     dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dustPoints = new THREE.Points(
       dustGeo,
-      new THREE.PointsMaterial({ color: 0x9aa8b8, size: 0.28, transparent: true, opacity: 0.26, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xdbe6f0, size: 0.28, transparent: true, opacity: 0.24, depthWrite: false }),
     );
     this.group.add(this.dustPoints);
 
-    // Ancient Runic Obelisk billboard standee with silhouette cast shadow
+    // Ancient Runic Obelisk billboard standee with hex-grounded pedestal & silhouette cast shadow
     this.obeliskBillboard = new THREE.Group();
+    const obHexShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(2.6, 6),
+      new THREE.MeshBasicMaterial({ color: 0x0e141b, transparent: true, opacity: 0.28, depthWrite: false }),
+    );
+    obHexShadow.rotation.x = -Math.PI / 2;
+    obHexShadow.rotation.z = Math.PI / 6;
+    obHexShadow.position.y = 0.048;
+    this.group.add(obHexShadow);
+
     const obShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(3.8, 20),
-      new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.78, depthWrite: false }),
+      new THREE.CircleGeometry(4.4, 20),
+      new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.56, depthWrite: false }),
     );
     obShadow.rotation.x = -Math.PI / 2;
     obShadow.position.y = 0.06;
@@ -575,31 +907,31 @@ export class MapMesh {
 
     const obTex = loadEnvTex('obelisk_hd2d');
     const obPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.8, 9.4),
+      new THREE.PlaneGeometry(9.2, 11.0),
       new THREE.MeshStandardMaterial({
         map: obTex,
-        color: 0xb8c2cc,
+        color: 0xedf2f7,
         alphaTest: 0.42,
-        roughness: 0.88,
+        roughness: 0.85,
         side: THREE.DoubleSide,
       }),
     );
-    obPlane.position.y = 4.55;
+    obPlane.position.y = 5.25;
     obPlane.castShadow = true;
     obPlane.customDepthMaterial = loadEnvDepthMat('obelisk_hd2d', obTex);
     this.obeliskBillboard.add(obPlane);
     this.group.add(this.obeliskBillboard);
 
     this.obeliskCollider = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.5, 5.5, 9.5, 10),
+      new THREE.CylinderGeometry(5.6, 5.6, 11.0, 10),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    this.obeliskCollider.position.y = 4.75;
+    this.obeliskCollider.position.y = 5.5;
     this.obeliskCollider.userData = { isObelisk: true };
     this.group.add(this.obeliskCollider);
 
-    // Obelisk capture radius ring + progress fill
-    const ringGeo = new THREE.RingGeometry(7.15, 7.62, 48);
+    // Obelisk flat-top hex capture radius ring + progress fill aligned with 19-hex plaza
+    const ringGeo = new THREE.RingGeometry(8.15, 8.65, 6);
     ringGeo.rotateX(-Math.PI / 2);
     this.obeliskRing = new THREE.Mesh(
       ringGeo,
@@ -608,7 +940,7 @@ export class MapMesh {
     this.obeliskRing.position.y = 0.1;
     this.group.add(this.obeliskRing);
 
-    const progGeo = new THREE.CircleGeometry(7.15, 48);
+    const progGeo = new THREE.CircleGeometry(8.15, 6);
     progGeo.rotateX(-Math.PI / 2);
     this.obeliskProgressMesh = new THREE.Mesh(
       progGeo,
@@ -679,7 +1011,7 @@ export class MapMesh {
 
     const rimCylinder = new THREE.Mesh(
       new THREE.CylinderGeometry(map.arenaRadius + 1.4, map.arenaRadius + 0.6, 2.2, 56),
-      new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.96, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0x555b62, roughness: 0.96, flatShading: true }),
     );
     rimCylinder.position.y = -1.14;
     rimCylinder.receiveShadow = true;
@@ -692,9 +1024,9 @@ export class MapMesh {
     const discMat = new THREE.MeshStandardMaterial({
       map: battlefieldTex,
       bumpMap: bumpTex,
-      bumpScale: 0.24,
-      roughness: 0.93,
-      metalness: 0.03,
+      bumpScale: 0.18,
+      roughness: 0.90,
+      metalness: 0.02,
     });
     // Only tag battlefieldTex as ownedTexture; bumpTex is cached and shared!
     discMat.userData.ownedTexture = battlefieldTex;
@@ -707,7 +1039,7 @@ export class MapMesh {
 
     const trim = new THREE.Mesh(
       new THREE.TorusGeometry(map.arenaRadius + 1.3, 0.85, 6, 56),
-      new THREE.MeshStandardMaterial({ color: 0x31353b, roughness: 0.92, flatShading: true }),
+      new THREE.MeshStandardMaterial({ color: 0x646b72, roughness: 0.92, flatShading: true }),
     );
     trim.rotation.x = Math.PI / 2;
     trim.position.y = -0.32;
@@ -717,7 +1049,7 @@ export class MapMesh {
     // Extended misty borderland floor grounding the plateau in a highland gorge
     const borderland = new THREE.Mesh(
       new THREE.CircleGeometry(240, 48),
-      new THREE.MeshStandardMaterial({ color: 0x141b22, roughness: 1.0, metalness: 0.0 }),
+      new THREE.MeshStandardMaterial({ color: 0x2b3e50, roughness: 1.0, metalness: 0.0 }),
     );
     borderland.rotation.x = -Math.PI / 2;
     borderland.position.y = -1.6;
@@ -733,43 +1065,131 @@ export class MapMesh {
   private rebuildObstacles(map: ArenaMap): void {
     clearAndDisposeGroup(this.obstaclesGroup);
     this.obstacleBillboards = [];
+    const ROCK_VARIANTS = ['obs_rock', 'obs_rock_2', 'obs_rock_3'] as const;
+    const TREE_VARIANTS = ['obs_tree', 'obs_tree_2', 'obs_tree_3'] as const;
+
+    const addBillboard = (
+      parent: THREE.Group,
+      texName: string,
+      dx: number,
+      dz: number,
+      subSize: number,
+      flip: boolean,
+    ) => {
+      const tex = loadEnvTex(texName);
+      const bill = new THREE.Group();
+      bill.position.set(dx, 0, dz);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(subSize, subSize),
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          color: 0xedf2f7,
+          alphaTest: 0.42,
+          roughness: 0.85,
+          side: THREE.DoubleSide,
+        }),
+      );
+      mesh.position.y = subSize * 0.465;
+      mesh.castShadow = true;
+      mesh.customDepthMaterial = loadEnvDepthMat(texName, tex);
+      if (flip) mesh.scale.x = -1;
+      bill.add(mesh);
+      parent.add(bill);
+      this.obstacleBillboards.push(bill);
+    };
+
     for (let i = 0; i < map.obstacles.length; i++) {
       const obs = map.obstacles[i];
-      const texName = obs.kind === 'rock' ? 'obs_rock' : obs.kind === 'pillar' ? 'obs_pillar' : 'obs_tree';
-      const tex = loadEnvTex(texName);
+      const hash = Math.abs((obs.q ?? i) * 73 + (obs.r ?? i * 3) * 137 + i * 19);
+      const baseAng = ((hash % 360) * Math.PI) / 180;
       const jitter = 0.92 + ((i * 37) % 10) * 0.025;
-      const size = (obs.kind === 'tree' ? obs.radius * 3.55 : obs.kind === 'pillar' ? obs.radius * 3.1 : obs.radius * 2.55) * jitter;
+      const jitterA = 0.92 + (((hash + 11) * 29) % 10) * 0.022;
+      const jitterB = 0.92 + (((hash + 23) * 41) % 10) * 0.022;
+      const jitterC = 0.92 + (((hash + 37) * 53) % 10) * 0.022;
 
       const root = new THREE.Group();
       root.position.set(obs.x, 0, obs.z);
 
-      const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(obs.radius * 1.24, 16),
-        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.72, depthWrite: false }),
-      );
-      shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.05;
-      root.add(shadow);
+      if (obs.kind === 'rock' || obs.kind === 'tree') {
+        const hexShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(map.hexRadius * 1.01, 6),
+          new THREE.MeshBasicMaterial({
+            color: obs.kind === 'rock' ? 0x101317 : 0x0d160c,
+            transparent: true,
+            opacity: 0.24,
+            depthWrite: false,
+          }),
+        );
+        hexShadow.rotation.x = -Math.PI / 2;
+        hexShadow.rotation.z = Math.PI / 6;
+        hexShadow.position.y = 0.045;
+        root.add(hexShadow);
 
-      const bill = new THREE.Group();
-      const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(size, size),
-        new THREE.MeshStandardMaterial({
-          map: tex,
-          color: 0xb8c2cc,
-          alphaTest: 0.42,
-          roughness: 0.88,
-          side: THREE.DoubleSide,
-        }),
-      );
-      mesh.position.y = size * 0.46;
-      mesh.castShadow = true;
-      mesh.customDepthMaterial = loadEnvDepthMat(texName, tex);
-      if (i % 2 === 1) mesh.scale.x = -1;
-      bill.add(mesh);
-      root.add(bill);
+        const radialShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(map.hexRadius * 0.96, 18),
+          new THREE.MeshBasicMaterial({
+            map: getEnvContactShadowTex(),
+            transparent: true,
+            opacity: 0.52,
+            depthWrite: false,
+          }),
+        );
+        radialShadow.rotation.x = -Math.PI / 2;
+        radialShadow.position.y = 0.055;
+        root.add(radialShadow);
 
-      this.obstacleBillboards.push(bill);
+        if (obs.kind === 'rock') {
+          const placements = [
+            { r: 0.20, ang: baseAng, size: obs.radius * 3.15 * jitter, v: hash % 3, flip: i % 2 === 1 },
+            { r: 0.88, ang: baseAng + 0.45, size: obs.radius * 2.20 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
+            { r: 0.85, ang: baseAng + 2.55, size: obs.radius * 2.00 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
+            { r: 0.96, ang: baseAng + 4.55, size: obs.radius * 1.55 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
+          ];
+          for (const p of placements) {
+            addBillboard(
+              root,
+              ROCK_VARIANTS[p.v],
+              Math.cos(p.ang) * p.r,
+              Math.sin(p.ang) * p.r,
+              p.size,
+              p.flip,
+            );
+          }
+        } else {
+          const placements = [
+            { r: 0.22, ang: baseAng, size: obs.radius * 3.85 * jitter, v: hash % 3, flip: i % 2 === 1 },
+            { r: 0.92, ang: baseAng + 0.35, size: obs.radius * 3.15 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
+            { r: 0.88, ang: baseAng + 2.45, size: obs.radius * 2.90 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
+            { r: 0.95, ang: baseAng + 4.55, size: obs.radius * 2.25 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
+          ];
+          for (const p of placements) {
+            addBillboard(
+              root,
+              TREE_VARIANTS[p.v],
+              Math.cos(p.ang) * p.r,
+              Math.sin(p.ang) * p.r,
+              p.size,
+              p.flip,
+            );
+          }
+        }
+      } else {
+        const shadow = new THREE.Mesh(
+          new THREE.CircleGeometry(obs.radius * 1.24, 16),
+          new THREE.MeshBasicMaterial({
+            map: getEnvContactShadowTex(),
+            transparent: true,
+            opacity: 0.56,
+            depthWrite: false,
+          }),
+        );
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.y = 0.05;
+        root.add(shadow);
+
+        addBillboard(root, 'obs_pillar', 0, 0, obs.radius * 3.1 * jitter, i % 2 === 1);
+      }
+
       this.obstaclesGroup.add(root);
     }
   }
@@ -785,15 +1205,25 @@ export class MapMesh {
       const root = new THREE.Group();
       root.position.set(obj.x, 0, obj.z);
 
+      const plinthShadow = new THREE.Mesh(
+        new THREE.CircleGeometry(map.hexRadius * 1.06, 6),
+        new THREE.MeshBasicMaterial({ color: 0x101419, transparent: true, opacity: 0.26, depthWrite: false }),
+      );
+      plinthShadow.rotation.x = -Math.PI / 2;
+      plinthShadow.rotation.z = Math.PI / 6;
+      plinthShadow.position.y = 0.045;
+      root.add(plinthShadow);
+
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(3.2, 18),
-        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.72, depthWrite: false }),
+        new THREE.CircleGeometry(3.9, 20),
+        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.54, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.05;
+      shadow.position.y = 0.055;
       root.add(shadow);
 
-      const ringGeo = new THREE.RingGeometry(obj.captureRadius - 0.38, obj.captureRadius, 40);
+      const hexOuterR = obj.captureRadius * 1.05;
+      const ringGeo = new THREE.RingGeometry(hexOuterR - 0.38, hexOuterR, 6);
       ringGeo.rotateX(-Math.PI / 2);
       const ring = new THREE.Mesh(
         ringGeo,
@@ -808,7 +1238,7 @@ export class MapMesh {
       ring.position.y = 0.1;
       root.add(ring);
 
-      const progGeo = new THREE.CircleGeometry(obj.captureRadius - 0.38, 40);
+      const progGeo = new THREE.CircleGeometry(hexOuterR - 0.38, 6);
       progGeo.rotateX(-Math.PI / 2);
       const progressMesh = new THREE.Mesh(
         progGeo,
@@ -826,25 +1256,25 @@ export class MapMesh {
 
       const billboard = new THREE.Group();
       const tex = loadEnvTex(def.spriteId);
-      const spriteSize = obj.kind === 'mage_tower' ? 7.6 : obj.kind === 'obelisk_shard' ? 7.2 : 6.4;
+      const spriteSize = obj.kind === 'mage_tower' ? 9.4 : obj.kind === 'obelisk_shard' ? 8.8 : 8.4;
       const plane = new THREE.Mesh(
         new THREE.PlaneGeometry(spriteSize, spriteSize),
         new THREE.MeshStandardMaterial({
           map: tex,
-          color: 0xb8c2cc,
+          color: 0xedf2f7,
           alphaTest: 0.42,
-          roughness: 0.88,
+          roughness: 0.85,
           side: THREE.DoubleSide,
         }),
       );
-      plane.position.y = spriteSize * 0.46;
+      plane.position.y = spriteSize * 0.465;
       plane.castShadow = true;
       plane.customDepthMaterial = loadEnvDepthMat(def.spriteId, tex);
       billboard.add(plane);
       root.add(billboard);
 
       const collider = new THREE.Mesh(
-        new THREE.CylinderGeometry(3.8, 3.8, spriteSize + 0.8, 10),
+        new THREE.CylinderGeometry(4.2, 4.2, spriteSize + 0.8, 10),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       collider.position.y = spriteSize * 0.45;
@@ -853,7 +1283,7 @@ export class MapMesh {
 
       const labelText = `${def.icon} ${def.shortName}`;
       const labelSprite = createObjectLabelSprite(labelText, def.color);
-      labelSprite.position.set(0, spriteSize + 1.1, 0);
+      labelSprite.position.set(0, spriteSize + 1.0, 0);
       root.add(labelSprite);
 
       this.mapObjectsGroup.add(root);

@@ -154,11 +154,12 @@ export class CastleManager {
       vis.lowHp = p.alive && p.hp < 50;
 
       const thScale = 1 + (p.townHallLevel - 1) * 0.05;
-      vis.spriteMesh.scale.set(13.2 * thScale, 13.2 * thScale, 1);
-      vis.spriteMesh.position.y = 6.2 * thScale;
+      vis.spriteMesh.scale.set(15.4 * thScale, 15.4 * thScale, 1);
+      vis.spriteMesh.position.y = 7.1 * thScale;
+      vis.hpBar.sprite.position.y = 14.5 * thScale;
       vis.keepGroup.visible = p.alive;
       vis.nameSprite.visible = p.alive;
-      vis.nameSprite.position.y = 14.9 * thScale;
+      vis.nameSprite.position.y = 16.6 * thScale;
       const nameLabel = `${p.name}${p.isBot ? ' (ИИ)' : ''}`;
       const nameKey = `${nameLabel}|${vis.colorHex}`;
       if (vis.lastNameKey !== nameKey) {
@@ -237,20 +238,20 @@ export class CastleManager {
 
       // Soft radial ground contact shadow
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(7.2, 24),
-        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
+        new THREE.CircleGeometry(8.4, 24),
+        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.56, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.05;
       keepGroup.add(shadow);
 
-      // Muted team-colored hex ring under castle
+      // Muted team-colored hex ring aligned to pointy-top hex grid
       const baseRing = new THREE.Mesh(
-        new THREE.RingGeometry(5.6, 6.25, 6),
-        new THREE.MeshBasicMaterial({ color: mutedColor, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false }),
+        new THREE.RingGeometry(6.8, 7.35, 6),
+        new THREE.MeshBasicMaterial({ color: mutedColor, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false }),
       );
       baseRing.rotation.x = -Math.PI / 2;
-      baseRing.rotation.z = corner.angle;
+      baseRing.rotation.z = Math.PI / 6;
       baseRing.position.y = 0.09;
       keepGroup.add(baseRing);
 
@@ -263,14 +264,14 @@ export class CastleManager {
       const cTex = loadEnvTex(castleSpriteName);
       const spriteMat = new THREE.MeshStandardMaterial({
         map: cTex,
-        color: 0xbac4ce,
+        color: 0xedf2f7,
         alphaTest: 0.42,
-        roughness: 0.88,
+        roughness: 0.85,
         side: THREE.DoubleSide,
       });
       const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), spriteMat);
-      spriteMesh.scale.set(13.2, 13.2, 1);
-      spriteMesh.position.y = 6.2;
+      spriteMesh.scale.set(15.4, 15.4, 1);
+      spriteMesh.position.y = 7.1;
       spriteMesh.castShadow = true;
       spriteMesh.customDepthMaterial = loadEnvDepthMat(castleSpriteName, cTex);
       billboard.add(spriteMesh);
@@ -288,12 +289,12 @@ export class CastleManager {
       keepGroup.add(shieldDome);
 
       const hpBar = new HpBarSprite(true);
-      hpBar.sprite.scale.set(6.2, 1.8, 1);
-      hpBar.sprite.position.set(0, 13.2, 0);
+      hpBar.sprite.scale.set(5.8, 1.30, 1);
+      hpBar.sprite.position.set(0, 14.5, 0);
       keepGroup.add(hpBar.sprite);
 
       const nameSprite = createCastleNameSprite();
-      nameSprite.position.set(0, 14.9, 0);
+      nameSprite.position.set(0, 16.6, 0);
       keepGroup.add(nameSprite);
 
       root.add(keepGroup);
@@ -305,19 +306,19 @@ export class CastleManager {
         tg.position.set(tp.x, 0, tp.z);
 
         const tShadow = new THREE.Mesh(
-          new THREE.CircleGeometry(2.7, 16),
-          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
+          new THREE.CircleGeometry(3.0, 16),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.56, depthWrite: false }),
         );
         tShadow.rotation.x = -Math.PI / 2;
         tShadow.position.y = 0.05;
         tg.add(tShadow);
 
         const tRing = new THREE.Mesh(
-          new THREE.RingGeometry(2.1, 2.45, 6),
+          new THREE.RingGeometry(2.0, 2.32, 6),
           new THREE.MeshBasicMaterial({ color: mutedColor, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false }),
         );
         tRing.rotation.x = -Math.PI / 2;
-        tRing.rotation.z = corner.angle;
+        tRing.rotation.z = Math.PI / 6;
         tRing.position.y = 0.08;
         tg.add(tRing);
 
@@ -325,16 +326,16 @@ export class CastleManager {
         tg.add(tBill);
 
         const tMesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(5.8, 5.8),
+          new THREE.PlaneGeometry(6.8, 6.8),
           new THREE.MeshStandardMaterial({
             map: towerTex,
-            color: 0xbac4ce,
+            color: 0xedf2f7,
             alphaTest: 0.42,
-            roughness: 0.88,
+            roughness: 0.85,
             side: THREE.DoubleSide,
           }),
         );
-        tMesh.position.y = 2.75;
+        tMesh.position.y = 3.20;
         tMesh.castShadow = true;
         tMesh.customDepthMaterial = towerDepthMat;
         tBill.add(tMesh);
@@ -343,13 +344,13 @@ export class CastleManager {
           new THREE.OctahedronGeometry(0.55, 0),
           new THREE.MeshStandardMaterial({ color: 0xe6c16c, emissive: 0xc27d1e, emissiveIntensity: 0.8, flatShading: true }),
         );
-        crystal.position.y = 6.2;
+        crystal.position.y = 7.20;
         crystal.visible = false;
         tBill.add(crystal);
 
         const tHpBar = new HpBarSprite(true);
-        tHpBar.sprite.scale.set(3.4, 0.98, 1);
-        tHpBar.sprite.position.set(0, 6.7, 0);
+        tHpBar.sprite.scale.set(3.2, 0.72, 1);
+        tHpBar.sprite.position.set(0, 7.65, 0);
         tg.add(tHpBar.sprite);
 
         root.add(tg);

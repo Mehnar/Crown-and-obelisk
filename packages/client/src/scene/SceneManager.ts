@@ -45,6 +45,9 @@ export class SceneManager {
   private currentTarget = new THREE.Vector3(0, 0, 12);
   private desiredYaw = 0;
   private currentYaw = 0;
+  private baseYaw = 0;
+  private readonly maxYawOffset = 0.21; // ~±12° subtle HD-2D parallax, prevents spinning-cardboard feel
+  private cameraBaseKey = '';
   private desiredDist = 158;
   private currentDist = 158;
   private camPitch = 0.80;
@@ -94,19 +97,19 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.14;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x141b22);
-    this.scene.fog = new THREE.Fog(0x19222b, 175, 380);
+    this.scene.background = new THREE.Color(0x2b3e50);
+    this.scene.fog = new THREE.Fog(0x34495c, 200, 440);
 
     this.camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 2.0, 680);
 
-    const hemi = new THREE.HemisphereLight(0x88a4bf, 0x242822, 0.76);
+    const hemi = new THREE.HemisphereLight(0xdcebff, 0x4b5740, 1.18);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xe6dcc8, 2.15);
-    sun.position.set(50, 42, 34);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.55);
+    sun.position.set(50, 52, 34);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 10;
@@ -119,7 +122,7 @@ export class SceneManager {
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
-    const rim = new THREE.DirectionalLight(0x6d93ba, 0.78);
+    const rim = new THREE.DirectionalLight(0xa3c8eb, 0.95);
     rim.position.set(-44, 26, -38);
     this.scene.add(rim);
 
@@ -356,6 +359,25 @@ export class SceneManager {
 
     this.mapMesh.syncMap(snapshot.map, snapshot.self.playerIndex);
     this.castles.syncFromSnapshot(snapshot);
+
+    if (snapshot.phase === 'LOBBY') {
+      this.cameraBaseKey = '';
+    } else {
+      const baseKey = `${snapshot.map.seed}:${snapshot.map.playerCount}:${snapshot.self.playerIndex}`;
+      if (baseKey !== this.cameraBaseKey) {
+        this.cameraBaseKey = baseKey;
+        const selfCorner = snapshot.map.corners[snapshot.self.playerIndex];
+        if (selfCorner) {
+          this.baseYaw = this.computeCastleYaw(selfCorner.castlePos);
+          this.desiredYaw = this.baseYaw;
+          this.currentYaw = this.baseYaw;
+          this.desiredTarget.set(selfCorner.castlePos.x * 0.88, 0, selfCorner.castlePos.z * 0.88);
+          this.currentTarget.copy(this.desiredTarget);
+          this.desiredDist = 178;
+          this.currentDist = 178;
+        }
+      }
+    }
 
     if (snapshot.phase === 'PLANNING') {
       if (prevPhase !== 'PLANNING') {
@@ -613,12 +635,38 @@ export class SceneManager {
     this.renderer.domElement.style.cursor = 'default';
   }
 
+  private computeCastleYaw(castlePos: { x: number; z: number }): number {
+    // Camera sits at target + (sin(yaw), cos(yaw)) * horiz, so placing this castle in the foreground
+    // (between camera and Obelisk) requires sin(yaw) ∝ castlePos.x and cos(yaw) ∝ castlePos.z.
+    return Math.atan2(castlePos.x, castlePos.z);
+  }
+
+  private clampYaw(): void {
+    this.desiredYaw = Math.max(
+      this.baseYaw - this.maxYawOffset,
+      Math.min(this.baseYaw + this.maxYawOffset, this.desiredYaw),
+    );
+  }
+
   public focusCastle(playerIndex: number, snapshot: ClientSnapshot): void {
     const c = snapshot.map.corners[playerIndex];
     if (!c) return;
-    this.desiredTarget.set(c.castlePos.x * 0.42, 0, c.castlePos.z * 0.42);
-    this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 158;
+    const isSelf = playerIndex === snapshot.self.playerIndex;
+    if (isSelf) {
+      this.baseYaw = this.computeCastleYaw(c.castlePos);
+      this.desiredYaw = this.baseYaw;
+      if (this.currentPhase === 'LOBBY') {
+        this.currentYaw = this.baseYaw;
+      }
+      this.desiredTarget.set(c.castlePos.x * 0.88, 0, c.castlePos.z * 0.88);
+      this.desiredDist = 178;
+    } else {
+      // Inspecting an enemy castle pans smoothly without spinning the map 180°
+      this.desiredTarget.set(c.castlePos.x * 0.72, 0, c.castlePos.z * 0.72);
+      this.desiredDist = 152;
+      this.clampYaw();
+    }
+    this.clampTarget();
   }
 
   public focusObelisk(): void {
@@ -985,7 +1033,8 @@ export class SceneManager {
         this.lastMouse = { x: e.clientX, y: e.clientY };
         dom.style.cursor = 'grabbing';
         if (e.shiftKey) {
-          this.desiredYaw -= dx * 0.008;
+          this.desiredYaw -= dx * 0.0045;
+          this.clampYaw();
         } else {
           const panSpeed = this.desiredDist * 0.00095;
           const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
@@ -1207,7 +1256,7 @@ export class SceneManager {
     this.timeSec += dt;
 
     if (this.currentPhase === 'LOBBY') {
-      this.desiredYaw += 0.08 * dt;
+      this.desiredYaw = Math.sin(this.timeSec * 0.22) * 0.16;
       this.desiredTarget.set(0, 0, 0);
       this.desiredDist = 185;
     } else {
@@ -1218,8 +1267,9 @@ export class SceneManager {
       if (this.codes.has('KeyS') || this.codes.has('ArrowDown')) this.desiredTarget.addScaledVector(forward, -pan);
       if (this.codes.has('KeyA') || this.codes.has('ArrowLeft')) this.desiredTarget.addScaledVector(right, -pan);
       if (this.codes.has('KeyD') || this.codes.has('ArrowRight')) this.desiredTarget.addScaledVector(right, pan);
-      if (this.codes.has('KeyQ')) this.desiredYaw += 1.5 * dt;
-      if (this.codes.has('KeyE')) this.desiredYaw -= 1.5 * dt;
+      if (this.codes.has('KeyQ')) this.desiredYaw += 0.85 * dt;
+      if (this.codes.has('KeyE')) this.desiredYaw -= 0.85 * dt;
+      this.clampYaw();
       this.clampTarget();
     }
 
