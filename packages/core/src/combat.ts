@@ -2537,6 +2537,7 @@ function performUnitAttack(
       fireZoneRadius: u.fireZoneRadius,
       fireZoneDuration: u.fireZoneDuration,
       siegeBonus: u.siegeBonus + hornSiege,
+      towerArmorIgnore: getTowerArmorIgnore(u),
       heroBonus: u.heroBonus,
       lifesteal: ls,
       fromTower: false,
@@ -2584,7 +2585,8 @@ function performUnitAttack(
   } else if (target.kind === 'tower' && target.tower && target.tower.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
-    const armorMult = 100 / (100 + Math.max(0, target.tower.armor));
+    const effTowerArmor = Math.max(0, target.tower.armor) * (1 - getTowerArmorIgnore(u));
+    const armorMult = 100 / (100 + effTowerArmor);
     target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + hornSiege + obSiege) * summonMult * armorMult);
     if (target.tower.hp <= 0) {
       target.tower.alive = false;
@@ -2595,6 +2597,13 @@ function performUnitAttack(
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
     applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + hornSiege + obSiege) * 0.06 * summonMult);
   }
+}
+
+function getTowerArmorIgnore(u: UnitEntity): number {
+  if (u.role !== 'hero') return 0;
+  return u.classes.includes('siege') || u.siegeBonus > 0
+    ? BALANCE.fortifications.siegeTowerArmorIgnore
+    : 0;
 }
 
 function resolveProjectileImpact(
@@ -2613,7 +2622,9 @@ function resolveProjectileImpact(
     if (t && t.alive) {
       const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? BALANCE.obeliskSiegeBonus : 0;
       const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
-      const armorMult = 100 / (100 + Math.max(0, t.armor));
+      const armorIgnore = p.towerArmorIgnore ?? (source ? getTowerArmorIgnore(source) : 0);
+      const effTowerArmor = Math.max(0, t.armor) * (1 - armorIgnore);
+      const armorMult = 100 / (100 + effTowerArmor);
       t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege) * summonMult * armorMult);
       if (t.hp <= 0) {
         t.alive = false;

@@ -293,7 +293,7 @@ export class OnboardingModal {
         <h4>🪙 Развитие, слияние и синергии</h4>
         <ul class="onb-list">
           <li><strong>Экономика:</strong> базово <strong>+${BALANCE.roundBaseGold}g</strong> за раунд, бонус за уровень Ратуши, серия поражений (до <strong>+${BALANCE.loseStreakGoldMax}g</strong>), Обелиск и Золотая шахта. Реролл магазина <code>[R]</code>: <strong>${BALANCE.rerollCost}g</strong>.</li>
-          <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (сетка 5×3) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни с бронёй и ростом от раунда (ур. 2 — замедление, ур. 3 — сплеш). <strong>Гильдия:</strong> сила магии <code>[2]</code>.</li>
+          <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (сетка 5×3) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни с бронёй и ростом от раунда (ур. 2 — замедление, ур. 3 — сплеш; осадники пробивают 50% брони). <strong>Гильдия:</strong> сила магии <code>[2]</code>.</li>
           <li><strong>Слияние:</strong> <strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором ветки эволюции (<code>Tab</code> переключает героев, ожидающих эволюцию).</li>
           <li><strong>Синергии</strong> считаются только по <strong>уникальным</strong> героям. <strong>Доктрины</strong> — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, <strong>Предметы</strong> — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong>.</li>
         </ul>
