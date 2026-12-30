@@ -9,6 +9,14 @@ import { MapMesh } from './MapMesh.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
 import { NewYearOverlay } from './newYear/NewYearOverlay.js';
 import { UnitManager } from './UnitMesh.js';
+import {
+  CURSOR_ENEMY_INSPECT,
+  CURSOR_HELP_INFO,
+  CURSOR_ORDER_TARGET,
+  CURSOR_SQUAD_ADD,
+  CURSOR_SQUAD_SELECT,
+  CURSOR_UNIT_SELECT,
+} from '../ui/cursors.js';
 
 export interface SceneCallbacks {
   onSelectHero: (heroUid: string | null) => void;
@@ -250,6 +258,22 @@ export class SceneManager {
         .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
       if (nearCastle) {
         if (!nearCastle.shieldActive) {
+          const guardTower = this.lastBattleFrame.towers
+            .filter((t) => t.alive && t.playerIndex === nearCastle.playerIndex)
+            .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+          if (guardTower) {
+            return {
+              mode: 'siege',
+              color: 0xf97316,
+              radius: 3.6,
+              x: guardTower.x,
+              z: guardTower.z,
+              targetId: guardTower.id,
+              targetKind: 'tower',
+              label: '🗼 Сначала башня: Прорыв',
+              sub: 'Замок защищён башней • +30% скор., +15% урон',
+            };
+          }
           return {
             mode: 'siege',
             color: 0xf97316,
@@ -627,8 +651,16 @@ export class SceneManager {
     const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
     if (bHits.length > 0) {
       this.callbacks.onHoverMapObject?.(null, 0, 0);
-      this.renderer.domElement.style.cursor = 'pointer';
       const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+      if (info?.isEnemy) {
+        this.renderer.domElement.style.cursor = CURSOR_ENEMY_INSPECT;
+      } else {
+        const ownHero =
+          info && this.lastSnapshot
+            ? this.lastSnapshot.self.heroes.find((h) => h.uid === info.heroUid)
+            : undefined;
+        this.renderer.domElement.style.cursor = ownHero?.squadId ? CURSOR_SQUAD_SELECT : CURSOR_UNIT_SELECT;
+      }
       if (info) {
         const p = this.projectObjectTop(bHits[0].object);
         this.callbacks.onHoverUnit?.(info, p.x, p.y);
@@ -639,7 +671,7 @@ export class SceneManager {
     }
     this.callbacks.onHoverUnit?.(null, 0, 0);
     if (this.tryHoverMapObjectOrCastle(clientX, clientY)) {
-      this.renderer.domElement.style.cursor = 'help';
+      this.renderer.domElement.style.cursor = CURSOR_HELP_INFO;
       return;
     }
     this.callbacks.onHoverMapObject?.(null, 0, 0);
@@ -1113,9 +1145,18 @@ export class SceneManager {
         const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
         if (ownHits.length > 0) {
           this.callbacks.onHoverMapObject?.(null, 0, 0);
-          dom.style.cursor = 'grab';
           this.mapMesh.setHoveredSlot(null, singleSelected);
           const info = ownHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+          const ownHero =
+            info && this.lastSnapshot
+              ? this.lastSnapshot.self.heroes.find((h) => h.uid === info.heroUid)
+              : undefined;
+          dom.style.cursor =
+            e.shiftKey || e.ctrlKey || e.metaKey
+              ? CURSOR_SQUAD_ADD
+              : ownHero?.squadId
+                ? CURSOR_SQUAD_SELECT
+                : CURSOR_UNIT_SELECT;
           if (info) {
             const p = this.projectObjectTop(ownHits[0].object);
             this.callbacks.onHoverUnit?.(info, p.x, p.y);
@@ -1127,7 +1168,7 @@ export class SceneManager {
         const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
         if (allHits.length > 0) {
           this.callbacks.onHoverMapObject?.(null, 0, 0);
-          dom.style.cursor = 'pointer';
+          dom.style.cursor = CURSOR_ENEMY_INSPECT;
           this.mapMesh.setHoveredSlot(null, singleSelected);
           const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
           if (info) {
@@ -1141,7 +1182,7 @@ export class SceneManager {
         this.callbacks.onHoverUnit?.(null, 0, 0);
 
         if (this.tryHoverMapObjectOrCastle(e.clientX, e.clientY)) {
-          dom.style.cursor = this.selectedHeroUids.size > 0 ? 'pointer' : 'help';
+          dom.style.cursor = this.selectedHeroUids.size > 0 ? CURSOR_ORDER_TARGET : CURSOR_HELP_INFO;
           return;
         }
         this.callbacks.onHoverMapObject?.(null, 0, 0);
