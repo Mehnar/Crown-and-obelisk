@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import './scene/theme.css';
-import { BALANCE, SPELL_BY_FACTION } from '@crown/data';
+import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import { SoundEngine } from './audio.js';
 import type { ClientSnapshot, InspectedUnitInfo, LobbyState, SquadId } from './clientTypes.js';
@@ -96,6 +96,45 @@ function selectSquad(squadId: SquadId): void {
   syncHud();
 }
 
+function pluralHero(n: number): string {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 19) return 'героев';
+  if (last === 1) return 'герой';
+  if (last >= 2 && last <= 4) return 'героя';
+  return 'героев';
+}
+
+function formatWpShortText(wp: WaypointTarget, snapshot: ClientSnapshot): string {
+  if (wp.kind === 'obelisk') return '🔷 Обелиск';
+  if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'map_object') {
+    const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
+    const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
+    return `${def?.icon ?? '⚑'} ${def?.shortName ?? 'Объект'}`;
+  }
+  const p = snapshot.players.find((pl) => pl.playerIndex === wp.playerIndex);
+  return `🏰 ${p?.name.slice(0, 8) ?? `Замок ${wp.playerIndex + 1}`}`;
+}
+
+function formatRouteSummary(wps: WaypointTarget[] | undefined, snapshot: ClientSnapshot): string {
+  const list = wps && wps.length > 0 ? wps.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' as const }];
+  return list.map((w) => formatWpShortText(w, snapshot)).join(' → ');
+}
+
+function notifyMoveToBenchIfInSquad(heroUid: string): void {
+  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+  const h = currentSnapshot.self.heroes.find((it) => it.uid === heroUid);
+  if (h && h.slotIndex !== null && h.squadId) {
+    const name = HERO_MAP[h.defId]?.name ?? 'Герой';
+    showToast(
+      `${name} убран в резерв`,
+      'info',
+      `Откреплён от Отряда ${h.squadId} (в отряде остаются только герои на поле)`,
+    );
+  }
+}
+
 function assignHeroesToSquadCmd(
   squadId: SquadId,
   heroUids: string[],
@@ -107,11 +146,30 @@ function assignHeroesToSquadCmd(
     currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
   );
   if (mode !== 'remove' && fieldUids.length === 0) {
-    showToast('Сначала выберите героев на поле', 'warn');
+    if (selectedHeroUids.size > 0) {
+      showToast(
+        'Герой в резерве — в отряд можно добавить только с поля',
+        'warn',
+        `Выставьте героя на гексы 5×3, затем нажмите Ctrl+${squadId} или кликните по отряду`,
+      );
+    } else {
+      showToast(
+        'Сначала выделите героев на поле',
+        'warn',
+        `ЛКМ, рамка или Shift/Ctrl+ЛКМ по героям, затем Ctrl+${squadId} • или клавиша ${squadId}, чтобы открыть Отряд ${squadId}`,
+      );
+    }
     return;
   }
   const targetUids = mode === 'remove' ? heroUids : fieldUids;
   if (targetUids.length === 0) return;
+
+  const existingMembers = currentSnapshot.self.heroes.filter(
+    (h) => h.slotIndex !== null && h.squadId === squadId,
+  );
+  const addedHeroes = fieldUids
+    .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
+    .filter((h): h is NonNullable<typeof h> => Boolean(h));
 
   if (mode === 'set' || (mode === 'add' && (focusSquad || activeSquadId === squadId))) {
     activeSquadId = squadId;
@@ -132,6 +190,61 @@ function assignHeroesToSquadCmd(
   scene.setAppendWaypointMode(false);
   sound.click();
   net.sendPlanning({ type: 'assign_squad', squadId, heroUids: targetUids, mode });
+
+  if (mode === 'set') {
+    const route = formatRouteSummary(addedHeroes[0]?.waypoints, currentSnapshot);
+    showToast(
+      `Отряд ${squadId} сохранён (${addedHeroes.length} ${pluralHero(addedHeroes.length)})`,
+      'success',
+      `Общий маршрут: ${route} • Клавиша ${squadId} — выбрать • ПКМ по карте — сменить путь`,
+    );
+  } else if (mode === 'add') {
+    const routeSource = existingMembers.length > 0 ? existingMembers[0]?.waypoints : addedHeroes[0]?.waypoints;
+    const route = formatRouteSummary(routeSource, currentSnapshot);
+    const newMembers = addedHeroes.filter((h) => h.squadId !== squadId);
+    const totalCount = new Set([...existingMembers.map((h) => h.uid), ...fieldUids]).size;
+    if (newMembers.length === 1) {
+      const name = HERO_MAP[newMembers[0].defId]?.name ?? 'Герой';
+      if (existingMembers.length > 0) {
+        showToast(
+          `${name} добавлен в Отряд ${squadId}`,
+          'success',
+          `Перенял общий маршрут: ${route} • Всего в отряде: ${totalCount}`,
+        );
+      } else {
+        showToast(
+          `Создан Отряд ${squadId}: ${name}`,
+          'success',
+          `Нажмите ${squadId} или Shift/Ctrl+ЛКМ по другим героям, чтобы добавить их`,
+        );
+      }
+    } else if (newMembers.length > 1) {
+      showToast(
+        `В Отряд ${squadId} добавлено +${newMembers.length} (всего ${totalCount})`,
+        'success',
+        `Общий маршрут: ${route}`,
+      );
+    }
+  } else if (mode === 'remove') {
+    const removedHeroes = targetUids
+      .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
+      .filter((h): h is NonNullable<typeof h> => Boolean(h));
+    if (removedHeroes.length === 1) {
+      const name = HERO_MAP[removedHeroes[0].defId]?.name ?? 'Герой';
+      showToast(
+        `${name} убран из Отряда ${squadId}`,
+        'info',
+        'Текущий маршрут героя сохранён индивидуально',
+      );
+    } else if (removedHeroes.length > 1) {
+      showToast(
+        `Из Отряда ${squadId} убрано: ${removedHeroes.length}`,
+        'info',
+        'Их текущие маршруты сохранены индивидуально',
+      );
+    }
+  }
+
   scene.applySnapshot(currentSnapshot, selectedHeroUids);
   syncHud();
 }
@@ -142,7 +255,19 @@ function saveSelectionAsSquad(squadId: SquadId, mode: 'set' | 'add'): void {
     currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
   );
   if (fieldUids.length === 0) {
-    showToast('Сначала выберите героев на поле', 'warn');
+    if (selectedHeroUids.size > 0) {
+      showToast(
+        'Герой в резерве — в отряд можно добавить только с поля',
+        'warn',
+        `Выставьте героя на гексы 5×3, затем нажмите Ctrl+${squadId} или кликните по отряду`,
+      );
+    } else {
+      showToast(
+        'Сначала выделите героев на поле',
+        'warn',
+        `ЛКМ, рамка или Shift/Ctrl+ЛКМ по героям, затем Ctrl+${squadId} • или клавиша ${squadId}, чтобы открыть Отряд ${squadId}`,
+      );
+    }
     return;
   }
   assignHeroesToSquadCmd(squadId, fieldUids, mode, true);
@@ -150,12 +275,16 @@ function saveSelectionAsSquad(squadId: SquadId, mode: 'set' | 'add'): void {
 
 function clearSquadCmd(squadId: SquadId): void {
   if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
+  const hadMembers = getFieldSquadUids(currentSnapshot, squadId).length > 0;
   if (activeSquadId === squadId) {
     activeSquadId = null;
     selectedHeroUids.clear();
   }
   sound.click();
   net.sendPlanning({ type: 'clear_squad', squadId });
+  if (hadMembers) {
+    showToast(`Отряд ${squadId} расформирован`, 'info', 'Текущие маршруты героев сохранены');
+  }
   scene.applySnapshot(currentSnapshot, selectedHeroUids);
   syncHud();
 }
@@ -165,6 +294,11 @@ function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
   const uids = [...selectedHeroUids].filter((uid) => currentSnapshot!.self.heroes.some((h) => h.uid === uid));
   if (uids.length === 0) return;
   const detachFromSquad = activeSquadId === null;
+  const detached = detachFromSquad
+    ? uids
+        .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
+        .filter((h): h is NonNullable<typeof h> => Boolean(h && h.squadId !== null))
+    : [];
 
   if (appendNext) {
     const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
@@ -190,6 +324,22 @@ function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
     sound.click();
     net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: [target], detachFromSquad });
   }
+
+  if (detached.length === 1) {
+    const h = detached[0];
+    const name = HERO_MAP[h.defId]?.name ?? 'Герой';
+    showToast(
+      `${name} откреплён от Отряда ${h.squadId}`,
+      'info',
+      `Задан личный маршрут. Для общего пути откройте Отряд ${h.squadId} (клавиша ${h.squadId})`,
+    );
+  } else if (detached.length > 1) {
+    showToast(
+      `Откреплены от отрядов: ${detached.length} ${pluralHero(detached.length)}`,
+      'info',
+      'Для общего приказа выберите отряд (1–4) или сохраните выделение (Ctrl+1–4)',
+    );
+  }
   syncHud();
 }
 
@@ -204,12 +354,55 @@ function isBlockedBenchPlacement(heroUid: string, slotIndex: number): boolean {
   return fieldCount >= hardCap;
 }
 
-function showToast(text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
+function showToast(text: string, level: 'info' | 'success' | 'warn' | 'error' = 'info', sub?: string): void {
+  while (toastContainer.children.length >= 3) {
+    toastContainer.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = `toast ${level}`;
-  el.textContent = text;
+  const titleEl = document.createElement('div');
+  titleEl.className = 'toast-title';
+  titleEl.textContent = text;
+  el.appendChild(titleEl);
+  if (sub) {
+    const subEl = document.createElement('div');
+    subEl.className = 'toast-sub';
+    subEl.textContent = sub;
+    el.appendChild(subEl);
+  }
   toastContainer.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), sub ? 4200 : 3200);
+}
+
+function buildPlanningHint(snapshot: ClientSnapshot): string {
+  if (activeSquadId !== null) {
+    const sqCount = getFieldSquadUids(snapshot, activeSquadId).length;
+    if (sqCount > 0) {
+      return `Отряд ${activeSquadId} (${sqCount}): ПКМ по карте — общий маршрут • Shift/Ctrl+ЛКМ по герою — добавить/убрать • Esc — выйти`;
+    }
+    return `Отряд ${activeSquadId} пуст: нажмите «+» справа или Shift/Ctrl+ЛКМ по героям на поле • 1–4 — другой отряд • Esc — выйти`;
+  }
+  const fieldSelected = [...selectedHeroUids].filter((uid) =>
+    snapshot.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
+  );
+  if (fieldSelected.length >= 2) {
+    return `Выделено ${fieldSelected.length} ${pluralHero(fieldSelected.length)}: Ctrl+1–4 сохранить в отряд • Shift+1–4 добавить • ПКМ — общий маршрут • Esc — снять`;
+  }
+  const singleSel = getSingleSelectedUid();
+  if (singleSel) {
+    const h = snapshot.self.heroes.find((it) => it.uid === singleSel);
+    if (h) {
+      const name = HERO_MAP[h.defId]?.name ?? 'Герой';
+      if (h.slotIndex === null) {
+        return `${name} в резерве: кликните по гексу 5×3, чтобы выставить на поле (в отряд — с поля) • X — продать • Esc — снять`;
+      }
+      if (h.squadId) {
+        return `${name} (Отряд ${h.squadId}): Клавиша ${h.squadId} — весь отряд • ПКМ — личный путь (открепит) • Shift/Ctrl+ЛКМ — выбрать ещё • B — резерв`;
+      }
+      return `${name} (без отряда): Ctrl+1–4 — в отряд • Shift/Ctrl+ЛКМ — выбрать нескольких • ПКМ — маршрут • B — резерв • X — продать`;
+    }
+  }
+  return 'ЛКМ: герой • Рамка или Shift/Ctrl+ЛКМ: несколько • 1–4: отряды • R: Реролл • F: Ратуша • G: Готов • H: Правила';
 }
 
 function syncHud(): void {
@@ -219,7 +412,7 @@ function syncHud(): void {
       ? HINT_SPECTATOR
       : currentSnapshot.phase === 'BATTLE'
         ? HINT_BATTLE
-        : HINT_PLANNING;
+        : buildPlanningHint(currentSnapshot);
   battleHud.setMeterSuppressed(Boolean(inspectedUnit) && currentSnapshot.phase === 'BATTLE');
   planningHud.update(
     currentSnapshot,
@@ -402,6 +595,7 @@ const scene = new SceneManager(canvasRoot, {
   },
   onRightClickHero(heroUid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    notifyMoveToBenchIfInSquad(heroUid);
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
     selectedHeroUids.delete(heroUid);
@@ -411,6 +605,7 @@ const scene = new SceneManager(canvasRoot, {
   },
   onDropHeroToBench(heroUid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
+    notifyMoveToBenchIfInSquad(heroUid);
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
     selectedHeroUids.delete(heroUid);
@@ -543,6 +738,9 @@ const planningHud = new PlanningHUD(
         sound.coin();
       } else {
         sound.click();
+      }
+      if (cmd.type === 'move_to_bench') {
+        notifyMoveToBenchIfInSquad(cmd.heroUid);
       }
       net.sendPlanning(cmd);
     },
@@ -854,6 +1052,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB' && singleSel) {
       const h = currentSnapshot.self.heroes.find((it) => it.uid === singleSel);
       if (h && h.slotIndex !== null) {
+        notifyMoveToBenchIfInSquad(h.uid);
         sound.click();
         net.sendPlanning({ type: 'move_to_bench', heroUid: h.uid });
       }
