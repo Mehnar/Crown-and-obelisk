@@ -22,6 +22,8 @@ export function factionIcon(faction: CitadelFactionId, size = 14): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#66bb6a"><path d="M12 3a7 7 0 0 0-7 7c0 2.7 1.5 5 3.7 6.2V19a1 1 0 0 0 1 1h4.6a1 1 0 0 0 1-1v-2.8C17.5 15 19 12.7 19 10a7 7 0 0 0-7-7zM9.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>`;
 }
 
+export const PORTRAIT_ASSET_VERSION = 'v2';
+
 export function citadelAvatarHtml(
   faction: CitadelFactionId,
   className: string,
@@ -29,7 +31,7 @@ export function citadelAvatarHtml(
   alt = '',
 ): string {
   const styleAttr = borderColor ? ` style="border-color:${borderColor}"` : '';
-  return `<img class="${className}" src="/portraits/faction_${faction}.png" alt="${alt}" draggable="false"${styleAttr} />`;
+  return `<img class="${className}" src="/portraits/faction_${faction}.png?v=${PORTRAIT_ASSET_VERSION}" alt="${alt}" draggable="false"${styleAttr} />`;
 }
 
 export function classIcon(classId: ClassId, size = 14): string {
