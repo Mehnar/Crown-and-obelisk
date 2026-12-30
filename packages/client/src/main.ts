@@ -846,7 +846,11 @@ net.onMessage((msg) => {
         : undefined;
       if (mergedHero) {
         sound.victory();
-        showToast(`★ Слияние! Герой улучшен до ${'★'.repeat(mergedHero.star)}`, 'info');
+        const mergeMsg =
+          mergedHero.star === 3 && !mergedHero.tier2Branch
+            ? '★ Слияние ★★★! Выберите заново 2★ и 3★ эволюции'
+            : `★ Слияние! Герой улучшен до ${'★'.repeat(mergedHero.star)}`;
+        showToast(mergeMsg, 'info');
         if (
           currentSnapshot.phase === 'PLANNING' &&
           ((mergedHero.star >= 2 && !mergedHero.tier2Branch) ||

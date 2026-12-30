@@ -948,11 +948,11 @@ export class PlanningHUD {
           ${synTitleHtml}
           <span class="syn-active-count ${activeSynCount > 0 ? 'has-active' : ''}">Активно: ${activeSynCount}</span>
         </div>
-        <div class="syn-note">${synNoteText}</div>
+        ${isSpectator ? `<div class="syn-note">${synNoteText}</div>` : ''}
         ${
           synList.length === 0
             ? `<div class="muted-note">${emptySynText}</div>`
-            : synList
+            : `<div class="syn-list">${synList
                 .map((s) => {
                   const def = SYNERGY_MAP[s.id];
                   const color = def?.color ?? '#94a3b8';
@@ -963,8 +963,8 @@ export class PlanningHUD {
                   const isAlmost = !active && s.count === s.nextTierCount - 1;
                   const icon =
                     s.kind === 'faction'
-                      ? factionIcon(s.id as FactionId, 16)
-                      : classIcon(s.id as ClassId, 16);
+                      ? factionIcon(s.id as FactionId, 15)
+                      : classIcon(s.id as ClassId, 15);
 
                   let pipsHtml = '';
                   if (def) {
@@ -995,14 +995,13 @@ export class PlanningHUD {
                     <div class="syn-item ${active ? `active syn-tier-${tierIdx + 1}` : ''} ${isAlmost ? 'syn-almost' : ''}" data-syn-id="${s.id}" data-syn-count="${s.count}" style="--syn-color:${color};border-left-color:${color}">
                       <div class="syn-row-head">
                         <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${badgeHtml}</span>
-                        <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;font-size:12px;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
+                        <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;font-size:11.5px;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
                       </div>
                       <div class="syn-pips">${pipsHtml}</div>
-                      <div class="syn-desc">${s.description}</div>
                     </div>
                   `;
                 })
-                .join('')
+                .join('')}</div>`
         }
         <div class="spell-foot">
           ${factionIcon(dominantSpell.faction, 14)}
@@ -1015,22 +1014,24 @@ export class PlanningHUD {
           ? `
         <div class="panel side-box">
           <div class="side-title">${isSpectator ? 'Доктрины игрока' : 'Доктрины и сумка'}</div>
-          ${doctrines
-            .map((id) => {
-              const a = ARTIFACT_MAP[id];
-              return a
-                ? `<div class="syn-item active" style="border-left-color:${a.color}"><strong>${a.name}</strong><div class="syn-desc">${a.description}</div></div>`
-                : '';
-            })
-            .join('')}
-          ${itemInventory
-            .map((id) => {
-              const a = ARTIFACT_MAP[id];
-              return a
-                ? `<div class="syn-item" style="border-left-color:${a.color}"><strong>${a.name}</strong> <span style="color:var(--gold);font-size:11px;">(сумка)</span><div class="syn-desc">Выберите героя → Экипировать</div></div>`
-                : '';
-            })
-            .join('')}
+          <div class="relic-chips">
+            ${doctrines
+              .map((id) => {
+                const a = ARTIFACT_MAP[id];
+                return a
+                  ? `<span class="relic-chip is-doctrine" data-relic-id="${id}" data-relic-kind="doctrine" style="border-left-color:${a.color};color:${a.color}">${a.name}</span>`
+                  : '';
+              })
+              .join('')}
+            ${itemInventory
+              .map((id) => {
+                const a = ARTIFACT_MAP[id];
+                return a
+                  ? `<span class="relic-chip is-item" data-relic-id="${id}" data-relic-kind="item" style="border-left-color:${a.color}">🎒 ${a.name}</span>`
+                  : '';
+              })
+              .join('')}
+          </div>
         </div>
       `
           : ''
@@ -1098,6 +1099,28 @@ export class PlanningHUD {
                 .join('')}
             </div>
             <div class="pop-foot"><strong>Герои:</strong> ${roster.join(', ')}</div>
+          `,
+        );
+      });
+      el.addEventListener('mouseleave', () => this.popover.hide());
+    });
+
+    this.leftEl.querySelectorAll<HTMLElement>('[data-relic-id]').forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        const id = el.dataset.relicId!;
+        const kind = el.dataset.relicKind;
+        const a = ARTIFACT_MAP[id];
+        if (!a) return;
+        const badge = kind === 'item' ? 'Предмет в сумке' : 'Доктрина';
+        this.popover.show(
+          el,
+          `
+            <div class="pop-head">
+              <strong style="color:${a.color};font-size:14px;">${a.name}</strong>
+              <span class="pop-chip">${badge}</span>
+            </div>
+            <div class="pop-body">${a.description}</div>
+            ${kind === 'item' ? '<div class="pop-foot">Выберите героя → Экипировать</div>' : ''}
           `,
         );
       });
@@ -2008,7 +2031,7 @@ export class PlanningHUD {
               : ` С р.${fc.towerRoundScaleStart}: +${Math.round(fc.towerRoundScalePerRound * 100)}% HP и урона за раунд (макс. ×${maxScaleStr}).`;
           title = `Укрепления (Lv${p.fortificationsLevel})`;
           body =
-            `Защитные башни перед вашим Замком (R=${fc.towerRange}, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
+            `Защитные башни перед вашим Замком (R=${fc.towerRange} + ответный огонь по атакующим башню, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
             scaleNote +
             `<br>• <strong>Lv1:</strong> ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP, ${fc.towerArmor[1]} бр., ${fc.towerDamage[1]} ур.)` +
             `<br>• <strong>Lv2 (${fc.upgradeCosts[2]}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +

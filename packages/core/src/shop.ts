@@ -1,5 +1,5 @@
 import { BALANCE, HEROES, HERO_MAP } from '@crown/data';
-import type { HeroTier, StarLevel } from '@crown/data';
+import type { BranchKey, HeroTier, StarLevel } from '@crown/data';
 import type { SeededRng } from './rng.js';
 import type { CommandResult, HeroInstance, MatchState, PlayerState } from './types.js';
 
@@ -180,6 +180,11 @@ export function resolveAutoMerges(player: PlayerState): string[] {
 
       const survivor = list[0];
       const consumed = list.slice(1, BALANCE.mergeCount);
+      const was2Star = survivor.star === 2;
+      const distinctTier2Branches = new Set<BranchKey>();
+      for (const m of [survivor, ...consumed]) {
+        if (m.tier2Branch) distinctTier2Branches.add(m.tier2Branch);
+      }
 
       survivor.star = Math.min(3, survivor.star + 1) as StarLevel;
       for (const c of consumed) {
@@ -196,6 +201,12 @@ export function resolveAutoMerges(player: PlayerState): string[] {
         }
         const idx = player.heroes.indexOf(c);
         if (idx !== -1) player.heroes.splice(idx, 1);
+      }
+
+      // When 3× 2★ merge from copies with conflicting 2★ evolutions (both A and B),
+      // clear tier2Branch so the player can re-choose 2★ alongside 3★!
+      if (was2Star && distinctTier2Branches.size > 1) {
+        survivor.tier2Branch = null;
       }
 
       // If survivor ended up temporarily unplaced (from full-bench merge buy), assign first free bench slot
