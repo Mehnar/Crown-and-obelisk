@@ -3,7 +3,7 @@
 ## Политика веток (Обязательно)
 
 - **`main`** — единственная ветка для общей игровой логики, баланса, ИИ, поиска пути, сервера, общего UI и документации.
-- **`feat/update-0.01-map-rts`** — визуальная 2D-ветка (HD-2D спрайты).
+- **`release/2d`** — визуальная 2D-ветка (HD-2D спрайты).
 - **`release/3d`** — визуальная 3D-ветка (Three.js 3D-модели, `/Users/mehnar/Documents/Game-3d-map`).
 
 ### Куда вносить изменения
@@ -30,7 +30,7 @@
 - Не использовать `cherry-pick` для ручной синхронизации логики между 2D и 3D.
 - Любая правка логики/баланса/ИИ/сервера/общего UI сначала коммитится в `main`, проверяется, затем подливается в 2D и 3D командой:
   ```bash
-  git checkout feat/update-0.01-map-rts && git merge main
+  git checkout release/2d && git merge main
   git -C /Users/mehnar/Documents/Game-3d-map merge main
   ```
 - Если нужны новые визуальные отличия в точке входа клиента или цветах UI, выносите их за интерфейс `packages/client/src/scene/visualBootstrap.ts` и переменные `packages/client/src/scene/theme.css`.
