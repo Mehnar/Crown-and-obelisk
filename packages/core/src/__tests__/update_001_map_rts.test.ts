@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, HEROES, HERO_MAP, MAP_OBJECT_MAP, SPELLS } from '@crown/data';
 import { castBattleHorn, castGuildSpell, createBattleState, stepBattle } from '../combat.js';
-import { generateArenaMap, isGroundConnected } from '../map.js';
+import { generateArenaMap, hexToWorld, isGroundConnected, worldToNearestHex } from '../map.js';
 import { MatchEngine } from '../match.js';
 import { getNavGrid, hexKey, isGroundPassableTile } from '../pathfinding.js';
 import { SeededRng } from '../rng.js';
@@ -843,7 +843,19 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
       const map = generateArenaMap(n, 1234 + n);
       expect(map.arenaRadius).toBe(70);
       for (const c of map.corners) {
-        expect(Math.hypot(c.castlePos.x, c.castlePos.z)).toBeCloseTo(58, 1);
+        expect(Math.abs(Math.hypot(c.castlePos.x, c.castlePos.z) - 58)).toBeLessThanOrEqual(map.hexRadius);
+        const castleHex = worldToNearestHex(c.castlePos.x, c.castlePos.z, map.hexRadius);
+        const castleCenter = hexToWorld(castleHex.q, castleHex.r, map.hexRadius);
+        expect(c.castlePos.x).toBeCloseTo(castleCenter.x, 2);
+        expect(c.castlePos.z).toBeCloseTo(castleCenter.z, 2);
+        const castleTiles = map.hexTiles.filter((t) => t.kind === 'castle' && t.playerIndex === c.playerIndex);
+        expect(castleTiles.length).toBe(7);
+        for (const tp of c.towerPositions) {
+          const tHex = worldToNearestHex(tp.x, tp.z, map.hexRadius);
+          const tCenter = hexToWorld(tHex.q, tHex.r, map.hexRadius);
+          expect(tp.x).toBeCloseTo(tCenter.x, 2);
+          expect(tp.z).toBeCloseTo(tCenter.z, 2);
+        }
         for (const sl of c.slots) {
           expect(Math.hypot(sl.x - map.obeliskPos.x, sl.z - map.obeliskPos.z)).toBeGreaterThanOrEqual(30);
           for (const tp of c.towerPositions) {
