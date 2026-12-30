@@ -357,14 +357,19 @@ export interface TowerEntity {
   id: string;
   playerId: string;
   playerIndex: number;
+  level: number;
   x: number;
   z: number;
   hp: number;
   maxHp: number;
+  armor: number;
   damage: number;
   range: number;
   atkCooldown: number;
   atkTimer: number;
+  slowFactor: number;
+  splashRadius: number;
+  splashRatio: number;
   alive: boolean;
 }
 
@@ -412,11 +417,13 @@ export interface ProjectileEntity {
   speed: number;
   damage: number;
   aoeRadius: number;
+  aoeSecondaryRatio?: number;
   isCrit: boolean;
   color: string;
   poisonDps: number;
   poisonDuration: number;
   slowFactor: number;
+  slowDuration?: number;
   antiHeal: number;
   stunDuration: number;
   fireZoneDps: number;

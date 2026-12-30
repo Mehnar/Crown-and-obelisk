@@ -582,8 +582,11 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     p2Tower.atkTimer = 0;
     const impHpBefore = imp!.hp;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
-    // Imp deals 0.35x damage to tower
-    expect(towerHpBefore - p2Tower.hp).toBeCloseTo(imp!.damage * 0.35, 1);
+    // Imp deals 0.35x damage to tower, mitigated by Lv.1 tower armor (25)
+    expect(towerHpBefore - p2Tower.hp).toBeCloseTo(
+      imp!.damage * 0.35 * (100 / (100 + p2Tower.armor)),
+      1,
+    );
     // Advance until tower projectile hits imp
     for (let i = 0; i < 15 && imp!.alive; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
@@ -659,5 +662,251 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       expect(eng.state.phase).toBe('GAME_OVER');
       expect(maxR).toBeLessThanOrEqual(25);
     }
+  });
+
+  it('scales tower HP and damage by +10%/round starting at round 3 and sets armor', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'A', isBot: false },
+        { id: 'p2', name: 'B', isBot: false },
+      ],
+      1001,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.fortificationsLevel = 1;
+    p2.fortificationsLevel = 3;
+
+    const b1 = createBattleState(1, engine.state.players, engine.state.map, new SeededRng(1001));
+    const b2 = createBattleState(2, engine.state.players, engine.state.map, new SeededRng(1001));
+    const b3 = createBattleState(3, engine.state.players, engine.state.map, new SeededRng(1001));
+    const b5 = createBattleState(5, engine.state.players, engine.state.map, new SeededRng(1001));
+
+    const p1t1 = b1.towers.find((t) => t.playerId === 'p1')!;
+    const p1t2 = b2.towers.find((t) => t.playerId === 'p1')!;
+    const p1t3 = b3.towers.find((t) => t.playerId === 'p1')!;
+    const p2t5 = b5.towers.find((t) => t.playerId === 'p2')!;
+
+    expect(p1t1.maxHp).toBe(950);
+    expect(p1t1.damage).toBe(70);
+    expect(p1t1.armor).toBe(25);
+    expect(p1t1.range).toBe(14.0);
+    expect(p1t2.maxHp).toBe(950);
+    expect(p1t2.damage).toBe(70);
+    expect(p1t3.maxHp).toBe(Math.round(950 * 1.1));
+    expect(p1t3.damage).toBe(Math.round(70 * 1.1));
+    expect(p2t5.maxHp).toBe(Math.round(2100 * 1.3));
+    expect(p2t5.damage).toBe(Math.round(135 * 1.3));
+    expect(p2t5.armor).toBe(65);
+    expect(p2t5.slowFactor).toBeCloseTo(0.3, 4);
+    expect(p2t5.splashRadius).toBeCloseTo(2.5, 4);
+  });
+
+  it('reduces melee and ranged damage to towers using standard armor formula', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Attacker', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1002,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p2.fortificationsLevel = 3;
+    p1.heroes = [
+      { uid: 'm1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'r1', defId: 'light_archer', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    p2.heroes = [];
+
+    // Melee hit on Lv.3 tower (armor 65) — kill the second tower so targeting is unambiguous
+    const rngMelee = new SeededRng(1002);
+    const bMelee = createBattleState(1, engine.state.players, engine.state.map, rngMelee);
+    const melee = bMelee.units.find((u) => u.heroUid === 'm1')!;
+    const archerHidden = bMelee.units.find((u) => u.heroUid === 'r1')!;
+    archerHidden.alive = false;
+    const p2TowersMelee = bMelee.towers.filter((t) => t.playerId === 'p2');
+    const tMelee = p2TowersMelee[0];
+    p2TowersMelee[1].alive = false;
+    melee.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    melee.waypointIndex = 0;
+    tMelee.atkTimer = 999;
+    melee.x = tMelee.x + 2.0;
+    melee.z = tMelee.z;
+    melee.atkTimer = 0;
+    const meleeHpBefore = tMelee.hp;
+    stepBattle(bMelee, engine.state.players, engine.state.map, rngMelee, 0.05);
+    const meleeExpected = melee.damage * (1 + melee.siegeBonus) * (100 / (100 + 65));
+    expect(meleeHpBefore - tMelee.hp).toBeCloseTo(meleeExpected, 1);
+
+    // Ranged hit on Lv.3 tower (armor 65)
+    const rngRanged = new SeededRng(1002);
+    const bRanged = createBattleState(1, engine.state.players, engine.state.map, rngRanged);
+    const meleeHidden = bRanged.units.find((u) => u.heroUid === 'm1')!;
+    meleeHidden.alive = false;
+    const ranged = bRanged.units.find((u) => u.heroUid === 'r1')!;
+    const p2TowersRanged = bRanged.towers.filter((t) => t.playerId === 'p2');
+    const tRanged = p2TowersRanged[0];
+    p2TowersRanged[1].alive = false;
+    ranged.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    ranged.waypointIndex = 0;
+    tRanged.atkTimer = 999;
+    ranged.x = tRanged.x + 5.0;
+    ranged.z = tRanged.z;
+    ranged.atkTimer = 0;
+    ranged.critChance = 0;
+    const rangedHpBefore = tRanged.hp;
+    for (let i = 0; i < 20 && tRanged.hp === rangedHpBefore; i++) {
+      stepBattle(bRanged, engine.state.players, engine.state.map, rngRanged, 0.05);
+    }
+    const rangedExpected = ranged.damage * (1 + ranged.siegeBonus) * (100 / (100 + 65));
+    expect(rangedHpBefore - tRanged.hp).toBeCloseTo(rangedExpected, 1);
+  });
+
+  it('prioritizes nearest enemy hero over closer summon in tower range 14.0', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Invader', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1003,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 's1', defId: 'dark_imp_master', star: 2, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: 'branchB', tier3Branch: null, artifactId: null, investedGold: 6, purchasedThisRound: false },
+    ];
+    p2.heroes = [];
+    const rng = new SeededRng(1003);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const master = battle.units.find((u) => u.heroUid === 's1')!;
+    const tower = battle.towers.find((t) => t.playerId === 'p2')!;
+
+    // Spawn a summon first
+    tower.atkTimer = 999;
+    master.summonTimer = 0.01;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const imp = battle.units.find((u) => u.role === 'summon')!;
+    expect(imp).toBeTruthy();
+
+    // Place summon closer (dist 4) and hero farther but within 14.0 (dist 12)
+    imp.x = tower.x + 4.0;
+    imp.z = tower.z;
+    master.x = tower.x + 12.0;
+    master.z = tower.z;
+    tower.atkTimer = 0;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const heroShot = battle.projectiles.find((p) => p.fromTower);
+    expect(heroShot?.targetId).toBe(master.id);
+
+    // Move hero outside tower range 14.0 -> tower falls back to summon
+    battle.projectiles.length = 0;
+    master.x = tower.x + 18.0;
+    master.z = tower.z;
+    tower.atkTimer = 0;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const summonShot = battle.projectiles.find((p) => p.fromTower);
+    expect(summonShot?.targetId).toBe(imp.id);
+  });
+
+  it('applies Lv.2 slow and Lv.3 splash (100% primary, 50% secondary, x2.5 on summons)', () => {
+    // Lv.2 slow
+    const eng2 = new MatchEngine(
+      [
+        { id: 'p1', name: 'Invader', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1004,
+    );
+    eng2.getPlayer('p1')!.heroes = [
+      { uid: 'h1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+    ];
+    eng2.getPlayer('p2')!.heroes = [];
+    eng2.getPlayer('p2')!.fortificationsLevel = 2;
+    const rng2 = new SeededRng(1004);
+    const b2 = createBattleState(1, eng2.state.players, eng2.state.map, rng2);
+    const h2 = b2.units.find((u) => u.heroUid === 'h1')!;
+    const t2a = b2.towers.filter((t) => t.playerId === 'p2')[0];
+    const t2b = b2.towers.filter((t) => t.playerId === 'p2')[1];
+    t2b.alive = false;
+    h2.x = t2a.x + 6.0;
+    h2.z = t2a.z;
+    t2a.atkTimer = 0;
+    for (let i = 0; i < 15 && h2.slowTimer <= 0; i++) {
+      stepBattle(b2, eng2.state.players, eng2.state.map, rng2, 0.05);
+    }
+    expect(h2.slowAmount).toBeCloseTo(0.3, 4);
+    expect(h2.slowTimer).toBeGreaterThan(1.5);
+
+    // Lv.3 splash: primary 100%, nearby hero 50%, nearby summon 50% * 2.5, far hero untouched
+    const eng3 = new MatchEngine(
+      [
+        { id: 'p1', name: 'Invader', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1005,
+    );
+    eng3.getPlayer('p1')!.heroes = [
+      { uid: 'p_primary', defId: 'light_paladin', star: 2, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 'p_near', defId: 'light_paladin', star: 2, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 'p_far', defId: 'light_paladin', star: 2, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 's_gen', defId: 'dark_imp_master', star: 2, slotIndex: 3, benchIndex: null, route: 'center', tier2Branch: 'branchB', tier3Branch: null, artifactId: null, investedGold: 6, purchasedThisRound: false },
+    ];
+    eng3.getPlayer('p2')!.heroes = [];
+    eng3.getPlayer('p2')!.fortificationsLevel = 3;
+    const rng3 = new SeededRng(1005);
+    const b3 = createBattleState(1, eng3.state.players, eng3.state.map, rng3);
+    const towers3 = b3.towers.filter((t) => t.playerId === 'p2');
+    const t3 = towers3[0];
+    towers3[1].alive = false;
+    const sGen = b3.units.find((u) => u.heroUid === 's_gen')!;
+    t3.atkTimer = 999;
+    sGen.summonTimer = 0.01;
+    stepBattle(b3, eng3.state.players, eng3.state.map, rng3, 0.05);
+    const imp = b3.units.find((u) => u.role === 'summon')!;
+    expect(imp).toBeTruthy();
+    sGen.alive = false;
+
+    const primary = b3.units.find((u) => u.heroUid === 'p_primary')!;
+    const near = b3.units.find((u) => u.heroUid === 'p_near')!;
+    const far = b3.units.find((u) => u.heroUid === 'p_far')!;
+    for (const u of [primary, near, far, imp]) {
+      u.armor = 0;
+      u.auraRadius = 0;
+      u.auraArmor = 0;
+      u.frameArmorBonus = 0;
+      u.armorDebuffAmount = 0;
+      u.armorDebuffTimer = 0;
+      u.speed = 0;
+      u.atkTimer = 999;
+      u.baseMaxHp = 1000;
+      u.maxHp = 1000;
+      u.hp = 1000;
+    }
+    primary.x = t3.x + 5.0;
+    primary.z = t3.z;
+    near.x = t3.x + 6.8; // 1.8 from primary (inside R=2.5)
+    near.z = t3.z;
+    imp.x = t3.x + 6.5; // 1.5 from primary (inside R=2.5)
+    imp.z = t3.z;
+    far.x = t3.x + 9.0; // 4.0 from primary (outside R=2.5)
+    far.z = t3.z;
+
+    t3.atkTimer = 0;
+    stepBattle(b3, eng3.state.players, eng3.state.map, rng3, 0.05);
+    // Stop further tower shots so we isolate one volley
+    t3.atkTimer = 999;
+    for (let i = 0; i < 15 && b3.projectiles.some((p) => p.fromTower); i++) {
+      stepBattle(b3, eng3.state.players, eng3.state.map, rng3, 0.05);
+    }
+
+    expect(1000 - primary.hp).toBeCloseTo(t3.damage, 1);
+    expect(1000 - near.hp).toBeCloseTo(t3.damage * 0.5, 1);
+    expect(1000 - imp.hp).toBeCloseTo(t3.damage * 0.5 * 2.5, 1);
+    expect(far.hp).toBe(1000);
+    expect(primary.slowAmount).toBeCloseTo(0.3, 4);
+    expect(near.slowAmount).toBeCloseTo(0.3, 4);
+    expect(imp.slowAmount).toBeCloseTo(0.3, 4);
+    expect(far.slowAmount).toBe(0);
   });
 });

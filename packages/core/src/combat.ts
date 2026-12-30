@@ -34,6 +34,12 @@ export function getRoundCastleDamageCap(round: number): number {
   return BALANCE.maxRoundCastleDamage;
 }
 
+export function getTowerRoundScale(round: number): number {
+  const start = BALANCE.fortifications.towerRoundScaleStart;
+  const perRound = BALANCE.fortifications.towerRoundScalePerRound;
+  return 1 + Math.max(0, round - (start - 1)) * perRound;
+}
+
 export function createBattleState(
   round: number,
   players: PlayerState[],
@@ -101,23 +107,33 @@ export function createBattleState(
       alive: true,
     });
 
-    const towerCount = BALANCE.fortifications.towerCount[player.fortificationsLevel] ?? 1;
-    const towerHp = BALANCE.fortifications.towerHp[player.fortificationsLevel] ?? 420;
-    const towerDmg = BALANCE.fortifications.towerDamage[player.fortificationsLevel] ?? 34;
+    const fortLv = player.fortificationsLevel;
+    const towerRoundScale = getTowerRoundScale(round);
+    const towerCount = BALANCE.fortifications.towerCount[fortLv] ?? 1;
+    const towerHp = Math.round((BALANCE.fortifications.towerHp[fortLv] ?? 950) * towerRoundScale);
+    const towerDmg = Math.round((BALANCE.fortifications.towerDamage[fortLv] ?? 70) * towerRoundScale);
+    const towerArmor = BALANCE.fortifications.towerArmor[fortLv] ?? 25;
+    const towerSlowFactor = BALANCE.fortifications.towerSlowFactor[fortLv] ?? 0;
+    const towerSplashRadius = BALANCE.fortifications.towerSplashRadius[fortLv] ?? 0;
     for (let t = 0; t < towerCount; t++) {
       const pos = corner.towerPositions[t];
       towers.push({
         id: `tower_${player.playerIndex}_${t}`,
         playerId: player.id,
         playerIndex: player.playerIndex,
+        level: fortLv,
         x: pos.x,
         z: pos.z,
         hp: towerHp,
         maxHp: towerHp,
+        armor: towerArmor,
         damage: towerDmg,
         range: BALANCE.fortifications.towerRange,
         atkCooldown: BALANCE.fortifications.towerAtkCooldown,
         atkTimer: 0.2 * t,
+        slowFactor: towerSlowFactor,
+        splashRadius: towerSplashRadius,
+        splashRatio: BALANCE.fortifications.towerSplashRatio,
         alive: true,
       });
     }
@@ -1749,23 +1765,32 @@ export function stepBattle(
     }
   }
 
-  // Towers shoot nearest enemy in range
+  // Towers prioritize nearest enemy hero in range; fallback to nearest summon
   for (const tower of battle.towers) {
     if (!tower.alive) continue;
     tower.atkTimer = Math.max(0, tower.atkTimer - dt);
     if (tower.atkTimer > 0) continue;
 
-    let nearest: UnitEntity | null = null;
-    let bestD = tower.range;
+    let nearestHero: UnitEntity | null = null;
+    let bestHeroD = tower.range;
+    let nearestSummon: UnitEntity | null = null;
+    let bestSummonD = tower.range;
     for (const u of livingUnits) {
       if (!u.alive || u.playerId === tower.playerId) continue;
       const d = dist(tower.x, tower.z, u.x, u.z);
-      if (d <= bestD) {
-        bestD = d;
-        nearest = u;
+      if (d > tower.range) continue;
+      if (u.role === 'hero') {
+        if (d <= bestHeroD) {
+          bestHeroD = d;
+          nearestHero = u;
+        }
+      } else if (d <= bestSummonD) {
+        bestSummonD = d;
+        nearestSummon = u;
       }
     }
 
+    const nearest = nearestHero ?? nearestSummon;
     if (nearest) {
       tower.atkTimer = tower.atkCooldown;
       const tdx = nearest.x - tower.x;
@@ -1789,12 +1814,14 @@ export function stepBattle(
         targetKind: 'unit',
         speed: 24,
         damage: tower.damage,
-        aoeRadius: 0,
+        aoeRadius: tower.splashRadius,
+        aoeSecondaryRatio: tower.splashRadius > 0 ? tower.splashRatio : undefined,
         isCrit: false,
-        color: '#fde047',
+        color: tower.splashRadius > 0 ? '#38bdf8' : tower.slowFactor > 0 ? '#93c5fd' : '#fde047',
         poisonDps: 0,
         poisonDuration: 0,
-        slowFactor: 0,
+        slowFactor: tower.slowFactor,
+        slowDuration: tower.slowFactor > 0 ? BALANCE.fortifications.towerSlowDuration : undefined,
         antiHeal: 0,
         stunDuration: 0,
         fireZoneDps: 0,
@@ -2547,7 +2574,8 @@ function performUnitAttack(
   } else if (target.kind === 'tower' && target.tower && target.tower.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
-    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + hornSiege + obSiege) * summonMult);
+    const armorMult = 100 / (100 + Math.max(0, target.tower.armor));
+    target.tower.hp = Math.max(0, target.tower.hp - dmg * (1 + u.siegeBonus + hornSiege + obSiege) * summonMult * armorMult);
     if (target.tower.hp <= 0) {
       target.tower.alive = false;
       battle.vfxQueue.push({ type: 'explosion', x: target.tower.x, z: target.tower.z, radius: 3.5, color: '#f97316' });
@@ -2575,7 +2603,8 @@ function resolveProjectileImpact(
     if (t && t.alive) {
       const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? BALANCE.obeliskSiegeBonus : 0;
       const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
-      t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege) * summonMult);
+      const armorMult = 100 / (100 + Math.max(0, t.armor));
+      t.hp = Math.max(0, t.hp - p.damage * (1 + p.siegeBonus + obSiege) * summonMult * armorMult);
       if (t.hp <= 0) {
         t.alive = false;
         battle.vfxQueue.push({ type: 'explosion', x: t.x, z: t.z, radius: 3.5, color: '#f97316' });
@@ -2598,7 +2627,11 @@ function resolveProjectileImpact(
     for (const u of livingUnits) {
       if (!u.alive || u.playerId === p.playerId) continue;
       if (dist(u.x, u.z, p.targetX, p.targetZ) <= p.aoeRadius) {
-        const dmg = p.damage * (u.role === 'hero' ? 1 + p.heroBonus : 1);
+        const splashMult =
+          p.aoeSecondaryRatio !== undefined && p.targetId !== null && u.id !== p.targetId
+            ? p.aoeSecondaryRatio
+            : 1.0;
+        const dmg = p.damage * splashMult * (u.role === 'hero' ? 1 + p.heroBonus : 1);
         const dealt = applyDamageToUnit(battle, u, dmg, source, p.fromTower, p.fromTower, players, playerMap, rng, p.isCrit);
         if (source && p.lifesteal > 0 && dealt > 0) healUnit(source, dealt * p.lifesteal);
         applyOnHitDebuffs(u, p);
@@ -2644,7 +2677,7 @@ function applyOnHitDebuffs(u: UnitEntity, p: ProjectileEntity): void {
   }
   if (p.slowFactor > 0) {
     u.slowAmount = Math.max(u.slowAmount, p.slowFactor);
-    u.slowTimer = Math.max(u.slowTimer, 2.5);
+    u.slowTimer = Math.max(u.slowTimer, p.slowDuration ?? 2.5);
   }
   if (p.antiHeal > 0) {
     u.antiHealAmount = Math.max(u.antiHealAmount, p.antiHeal);

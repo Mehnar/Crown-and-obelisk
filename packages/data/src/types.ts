@@ -355,9 +355,16 @@ export interface BalanceConfig {
     upgradeCosts: Record<number, number>;
     towerCount: Record<number, number>;
     towerHp: Record<number, number>;
+    towerArmor: Record<number, number>;
     towerDamage: Record<number, number>;
     towerRange: number;
     towerAtkCooldown: number;
+    towerRoundScaleStart: number;
+    towerRoundScalePerRound: number;
+    towerSlowFactor: Record<number, number>;
+    towerSlowDuration: number;
+    towerSplashRadius: Record<number, number>;
+    towerSplashRatio: number;
   };
   guild: {
     maxLevel: number;
