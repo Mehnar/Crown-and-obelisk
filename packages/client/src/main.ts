@@ -113,7 +113,7 @@ function assignHeroesToSquadCmd(
   const targetUids = mode === 'remove' ? heroUids : fieldUids;
   if (targetUids.length === 0) return;
 
-  if (mode === 'set' || (mode === 'add' && focusSquad)) {
+  if (mode === 'set' || (mode === 'add' && (focusSquad || activeSquadId === squadId))) {
     activeSquadId = squadId;
     if (mode === 'set') {
       selectedHeroUids = new Set(fieldUids);

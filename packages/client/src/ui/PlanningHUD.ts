@@ -1747,14 +1747,7 @@ export class PlanningHUD {
         });
       });
       this.rightEl.querySelectorAll<HTMLButtonElement>('[data-pick-single]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          const uid = btn.dataset.pickSingle!;
-          if (e.ctrlKey || e.metaKey || e.shiftKey) {
-            this.cb.onToggleSelectHero?.(uid);
-          } else {
-            this.cb.onSelectHero(uid);
-          }
-        });
+        this.bindHeroSelectButton(btn, btn.dataset.pickSingle!, true);
       });
       this.rightEl.querySelectorAll<HTMLButtonElement>('[data-squad-remove-uid]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1845,14 +1838,7 @@ export class PlanningHUD {
       btn.addEventListener('mouseleave', () => this.popover.hide());
     });
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-pick-single]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        const uid = btn.dataset.pickSingle!;
-        if (e.ctrlKey || e.metaKey || e.shiftKey) {
-          this.cb.onToggleSelectHero?.(uid);
-        } else {
-          this.cb.onSelectHero(uid);
-        }
-      });
+      this.bindHeroSelectButton(btn, btn.dataset.pickSingle!, true);
     });
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-temp-remove-uid]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1861,6 +1847,36 @@ export class PlanningHUD {
       });
     });
     this.bindWaypointButtons(this.rightEl);
+  }
+
+  private bindHeroSelectButton(
+    btn: HTMLButtonElement,
+    uid: string,
+    allowModifierToggle: boolean,
+  ): void {
+    let handledModifierDown = false;
+    btn.addEventListener('mousedown', (e) => {
+      if (
+        allowModifierToggle &&
+        (e.button === 0 || (e.button === 2 && e.ctrlKey)) &&
+        (e.ctrlKey || e.metaKey || e.shiftKey)
+      ) {
+        e.preventDefault();
+        handledModifierDown = true;
+        this.cb.onToggleSelectHero?.(uid);
+      }
+    });
+    btn.addEventListener('click', (e) => {
+      if (handledModifierDown) {
+        handledModifierDown = false;
+        return;
+      }
+      if (allowModifierToggle && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+        this.cb.onToggleSelectHero?.(uid);
+      } else {
+        this.cb.onSelectHero(uid);
+      }
+    });
   }
 
   private renderInspector(snapshot: ClientSnapshot, selectedHeroUid: string | null): void {
@@ -2095,15 +2111,9 @@ export class PlanningHUD {
 
     this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-select-uid]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        const uid = btn.dataset.selectUid;
-        if (!uid) return;
-        if (!btn.classList.contains('roster-nav') && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-          this.cb.onToggleSelectHero?.(uid);
-        } else {
-          this.cb.onSelectHero(uid);
-        }
-      });
+      const uid = btn.dataset.selectUid;
+      if (!uid) return;
+      this.bindHeroSelectButton(btn, uid, !btn.classList.contains('roster-nav'));
     });
     this.bindWaypointButtons(this.rightEl);
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-open-squad]').forEach((btn) => {
@@ -2465,7 +2475,24 @@ export class PlanningHUD {
 
     this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-squad-chip]').forEach((btn) => {
       const id = Number(btn.dataset.squadChip) as SquadId;
+      let handledCtrlDown = false;
+      btn.addEventListener('mousedown', (e) => {
+        if ((e.button === 0 || (e.button === 2 && e.ctrlKey)) && e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          handledCtrlDown = true;
+          this.popover.hide();
+          if (selectedFieldUids.length > 0) {
+            this.cb.onAssignSquad?.(id, selectedFieldUids, 'set', true);
+          } else {
+            this.cb.onSelectSquad?.(id);
+          }
+        }
+      });
       btn.addEventListener('click', (e) => {
+        if (handledCtrlDown) {
+          handledCtrlDown = false;
+          return;
+        }
         this.popover.hide();
         const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
         if (e.shiftKey && selectedFieldUids.length > 0) {
@@ -2478,6 +2505,7 @@ export class PlanningHUD {
       });
       btn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        if (e.ctrlKey) return;
         this.popover.hide();
         const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
         if (members.length > 0) {
