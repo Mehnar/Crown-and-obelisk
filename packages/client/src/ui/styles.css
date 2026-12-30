@@ -1504,6 +1504,8 @@ html, body {
   color: #fef3c7;
 }
 .wp-chip.wp-2 { border-color: #e879f9; color: #fae8ff; }
+.wp-chip.wp-3 { border-color: #38bdf8; color: #e0f2fe; }
+.wp-chip.wp-4 { border-color: #4ade80; color: #dcfce7; }
 .wp-chip.wp-mixed { border-style: dashed; opacity: 0.92; color: var(--text-muted); }
 .wp-clear-btn {
   background: none;

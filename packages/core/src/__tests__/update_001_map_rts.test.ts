@@ -138,7 +138,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     }
 
     // Advance battle and ensure ground unit reaches Obelisk without stepping on river/rock/tree
-    for (let i = 0; i < 240 && Math.hypot(groundU.x, groundU.z) > 7.5; i++) {
+    for (let i = 0; i < 360 && Math.hypot(groundU.x, groundU.z) > 7.5; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
       expect(isGroundPassableTile(nav.getTileAtWorld(groundU.x, groundU.z))).toBe(true);
     }
@@ -586,7 +586,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
   it('Battle Horn on neutral map object B diverts squad to capture B to 100%, then resumes WP1 (object A) and WP2 (Obelisk)', () => {
     const map = generateArenaMap(3, 707);
     const objA = map.mapObjects[0];
-    const objB = map.mapObjects[1];
+    const objB = map.mapObjects[2];
     const p1 = makePlayer('p1', 0, [
       makeHero('g1', 'light_griffin', {
         slotIndex: 0,
@@ -828,5 +828,175 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(def.id).toBe('magic_carpet');
     expect(def.name).toBe('Зал левитации');
     expect(def.shortName).toBe('Зал левитации');
+  });
+
+  it('uses enlarged map geometry with clean Obelisk/tower slot clearances across 2p/3p/4p', () => {
+    expect(BALANCE.arenaRadius).toBe(70);
+    expect(BALANCE.castleRingRadius).toBe(58);
+    expect(BALANCE.maxWaypoints).toBe(4);
+    expect(BALANCE.battleDurationSec).toBe(90);
+
+    for (const n of [2, 3, 4]) {
+      const map = generateArenaMap(n, 1234 + n);
+      expect(map.arenaRadius).toBe(70);
+      for (const c of map.corners) {
+        expect(Math.hypot(c.castlePos.x, c.castlePos.z)).toBeCloseTo(58, 1);
+        for (const sl of c.slots) {
+          expect(Math.hypot(sl.x - map.obeliskPos.x, sl.z - map.obeliskPos.z)).toBeGreaterThanOrEqual(30);
+          for (const tp of c.towerPositions) {
+            expect(Math.hypot(sl.x - tp.x, sl.z - tp.z)).toBeGreaterThanOrEqual(8);
+          }
+        }
+      }
+    }
+  });
+
+  it('supports up to 4 queued waypoints via set_waypoints (truncating 5th) and executes all 4 in order', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+        { id: 'p3', name: 'Three', isBot: false },
+      ],
+      909,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const hero = makeHero('h_wp', 'light_griffin', { slotIndex: 0 });
+    p1.heroes = [hero];
+    const [objA, objB] = engine.state.map.mapObjects;
+
+    const res = engine.applyPlanningCommand('p1', {
+      type: 'set_waypoints',
+      heroUids: [hero.uid],
+      waypoints: [
+        { kind: 'map_object', objectId: objA.id },
+        { kind: 'map_object', objectId: objB.id },
+        { kind: 'obelisk' },
+        { kind: 'castle', playerIndex: 1 },
+        { kind: 'guard' }, // should be truncated at maxWaypoints = 4
+      ],
+    });
+    expect(res.ok).toBe(true);
+    expect(hero.waypoints).toEqual([
+      { kind: 'map_object', objectId: objA.id },
+      { kind: 'map_object', objectId: objB.id },
+      { kind: 'obelisk' },
+      { kind: 'castle', playerIndex: 1 },
+    ]);
+
+    // Execute the 4-waypoint sequence in battle (flying griffin captures A -> B -> Obelisk -> targets castle 1)
+    const map = engine.state.map;
+    const bp1 = makePlayer('p1', 0, [{ ...hero }]);
+    const bp2 = makePlayer('p2', 1, []);
+    const bp3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(909);
+    const battle = createBattleState(1, [bp1, bp2, bp3], map, rng);
+    const u = battle.units.find((x) => x.heroUid === hero.uid)!;
+
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const stA = battle.mapObjects.find((o) => o.id === objA.id)!;
+    const stB = battle.mapObjects.find((o) => o.id === objB.id)!;
+    const c1 = battle.castles.find((c) => c.playerIndex === 1)!;
+    for (let i = 0; i < 1800 && !battle.finished; i++) {
+      stepBattle(battle, [bp1, bp2, bp3], map, rng, 0.05);
+      if (stA.ownerPlayerId === 'p1' && !seen.has('A')) {
+        seen.add('A');
+        order.push('A');
+      }
+      if (stB.ownerPlayerId === 'p1' && !seen.has('B')) {
+        seen.add('B');
+        order.push('B');
+      }
+      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
+        seen.add('obelisk');
+        order.push('obelisk');
+      }
+      if (u.waypointIndex === 3 && (c1.roundDamageTaken > 0 || u.targetId === c1.id || u.targetId?.startsWith('tower_1'))) {
+        if (!seen.has('castle1')) {
+          seen.add('castle1');
+          order.push('castle1');
+        }
+        break;
+      }
+    }
+    expect(order).toEqual(['A', 'B', 'obelisk', 'castle1']);
+  });
+
+  it('keeps post-waypoint squad marching to nearest unshielded castle instead of scattering to a distant enemy', () => {
+    const map = generateArenaMap(3, 515);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('g1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e_far', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(515);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+    const eFar = battle.units.find((u) => u.heroUid === 'e_far')!;
+    const c1 = battle.castles.find((c) => c.playerIndex === 1)!;
+    const c2 = battle.castles.find((c) => c.playerIndex === 2)!;
+
+    // Complete all waypoints
+    g1.waypointIndex = g1.waypoints.length;
+    g1.x = map.obeliskPos.x + 8;
+    g1.z = map.obeliskPos.z;
+    // Place enemy far away on the opposite side of the map (well outside meleeEngageRange=7)
+    eFar.x = -40;
+    eFar.z = -35;
+
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    // Must march toward nearest unshielded castle/tower instead of scattering to eFar
+    expect(g1.targetId).not.toBe(eFar.id);
+    expect(g1.targetId === c1.id || g1.targetId === c2.id || g1.targetId?.startsWith('tower_')).toBe(true);
+
+    // Once all enemy castles are shielded, switch to hunting the remaining distant enemy
+    c1.shieldActive = true;
+    c2.shieldActive = true;
+    g1.targetId = null;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(g1.targetId).toBe(eFar.id);
+  });
+
+  it('tightens ranged ally assist radius so enemies beyond range+4.5 do not pull passing archers', () => {
+    const map = generateArenaMap(3, 616);
+    const nav = getNavGrid(map);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('a1', 'light_archer', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('ally', 'light_paladin', { slotIndex: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e_far', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(616);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const a1 = battle.units.find((u) => u.heroUid === 'a1')!;
+    const ally = battle.units.find((u) => u.heroUid === 'ally')!;
+    const eFar = battle.units.find((u) => u.heroUid === 'e_far')!;
+
+    const base = nav.findNearestPassableHex(map.corners[0].slots[12].x, map.corners[0].slots[12].z)!;
+    const dirX = -base.x / Math.hypot(base.x, base.z);
+    const dirZ = -base.z / Math.hypot(base.x, base.z);
+    a1.x = base.x;
+    a1.z = base.z;
+    ally.x = base.x + dirX * (a1.range - 0.5);
+    ally.z = base.z + dirZ * (a1.range - 0.5);
+    // Enemy is range + 8 units away -> exceeds tightened maxAssistEnemyDist (range + 4.5)
+    eFar.x = a1.x + dirX * (a1.range + 8.0);
+    eFar.z = a1.z + dirZ * (a1.range + 8.0);
+    ally.targetId = eFar.id;
+
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(a1.targetId).not.toBe(eFar.id);
+
+    // Move enemy within range + 3.5 -> archer assists ally
+    eFar.x = a1.x + dirX * (a1.range + 3.5);
+    eFar.z = a1.z + dirZ * (a1.range + 3.5);
+    ally.targetId = eFar.id;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(a1.targetId).toBe(eFar.id);
   });
 });

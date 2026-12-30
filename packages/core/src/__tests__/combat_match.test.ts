@@ -286,7 +286,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const p2Tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
 
     let firstInTowerRange: string | null = null;
-    for (let i = 0; i < 200 && !battle.finished && !firstInTowerRange; i++) {
+    for (let i = 0; i < 500 && !battle.finished && !firstInTowerRange; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
       const arch = battle.units.find((u) => u.heroUid === 'arch' && u.alive);
       const tank = battle.units.find((u) => u.heroUid === 'tank' && u.alive);

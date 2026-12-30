@@ -936,7 +936,7 @@ function assignSmartWaypoints(state: MatchState, bot: PlayerState, intel: EnemyI
       }
       if (o.ownerPlayerId !== null) val += 5; // deny enemy + gain it
       const d = Math.hypot(o.x - ownCorner.castlePos.x, o.z - ownCorner.castlePos.z);
-      val -= d * 0.14;
+      val -= d * 0.1;
       return { obj: o, score: val };
     })
     .sort((a, b) => b.score - a.score);
@@ -1076,7 +1076,7 @@ function trySmartBattleHorn(battle: BattleState, bot: PlayerState): void {
   if (battle.elapsedSec >= 7) {
     const ob = battle.obelisk;
     if (ob.capturingPlayerId && ob.capturingPlayerId !== bot.id && ob.progress >= 0.35) {
-      const nearbyMine = myHeroes.filter((u) => Math.hypot(u.x - ob.x, u.z - ob.z) <= 26).length;
+      const nearbyMine = myHeroes.filter((u) => Math.hypot(u.x - ob.x, u.z - ob.z) <= 34).length;
       if (nearbyMine >= 2) {
         castBattleHorn(battle, bot.id, ob.x, ob.z);
         return;
@@ -1085,7 +1085,7 @@ function trySmartBattleHorn(battle: BattleState, bot: PlayerState): void {
     for (const obj of battle.mapObjects) {
       if (obj.ownerPlayerId === bot.id || !HIGH_VALUE_OBJECTS.has(obj.kind)) continue;
       const enemyCapturing = obj.capturingPlayerId !== null && obj.capturingPlayerId !== bot.id;
-      const myHeroNear = myHeroes.some((u) => Math.hypot(u.x - obj.x, u.z - obj.z) <= 18);
+      const myHeroNear = myHeroes.some((u) => Math.hypot(u.x - obj.x, u.z - obj.z) <= 24);
       if (enemyCapturing || (myHeroNear && obj.capturingPlayerId !== bot.id)) {
         castBattleHorn(battle, bot.id, obj.x, obj.z, obj.id, 'map_object');
         return;
