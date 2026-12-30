@@ -737,13 +737,6 @@ export function castBattleHorn(
   let explicitHintMatched = false;
   let captureWaypoint: WaypointTarget | null = null;
 
-  const isSameWaypoint = (a: WaypointTarget | undefined, b: WaypointTarget): boolean => {
-    if (!a || a.kind !== b.kind) return false;
-    if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
-    if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
-    return true;
-  };
-
   const setFocusTarget = (u: UnitEntity): void => {
     mode = 'focus';
     lockedId = u.id;
@@ -1670,7 +1663,10 @@ export function stepBattle(
     }
 
     if (shouldMove) {
-      // Ground units use Hex A* across bridges & around rocks/trees; flyers move straight overhead!
+      // Ground units use Hex A* across bridges & around rocks/trees (and Obelisk island when targeting non-Obelisk goals).
+      // Flying units curve cleanly around the Obelisk ring when ordered elsewhere so they don't fly into the center brawl.
+      const avoidObelisk =
+        activeWaypoint !== null && activeWaypoint.kind !== 'obelisk' && !activeTarget;
       let steerX = desiredX;
       let steerZ = desiredZ;
       if (!u.isFlying) {
@@ -1678,13 +1674,13 @@ export function stepBattle(
         const needsPath =
           goalDist > 1.6 &&
           (navGrid.doesSegmentCrossRiver(u.x, u.z, desiredX, desiredZ) ||
-            !navGrid.isSegmentClearForGround(u.x, u.z, desiredX, desiredZ, 0.65));
+            !navGrid.isSegmentClearForGround(u.x, u.z, desiredX, desiredZ, 0.65, avoidObelisk));
         if (needsPath) {
           const goalTile = navGrid.findNearestPassableHex(desiredX, desiredZ);
-          const goalKey = goalTile ? `${goalTile.q},${goalTile.r}` : `${Math.round(desiredX)},${Math.round(desiredZ)}`;
+          const goalKey = `${goalTile ? `${goalTile.q},${goalTile.r}` : `${Math.round(desiredX)},${Math.round(desiredZ)}`}|${avoidObelisk ? 1 : 0}`;
           u.cachedPathRepathTimer = (u.cachedPathRepathTimer ?? 0) - dt;
           if (!u.cachedPath || u.cachedPath.length === 0 || u.cachedPathGoalKey !== goalKey || u.cachedPathRepathTimer <= 0) {
-            u.cachedPath = navGrid.findGroundPath(u.x, u.z, desiredX, desiredZ);
+            u.cachedPath = navGrid.findGroundPath(u.x, u.z, desiredX, desiredZ, avoidObelisk);
             u.cachedPathGoalKey = goalKey;
             u.cachedPathRepathTimer = 0.35;
           }
@@ -1698,6 +1694,38 @@ export function stepBattle(
         } else {
           u.cachedPath = undefined;
           u.cachedPathGoalKey = undefined;
+        }
+      } else if (avoidObelisk) {
+        const segX = desiredX - u.x;
+        const segZ = desiredZ - u.z;
+        const segLen2 = segX * segX + segZ * segZ;
+        const obX = map.obeliskPos.x;
+        const obZ = map.obeliskPos.z;
+        const obAvoidR = map.obeliskCaptureRadius + 5.5;
+        if (
+          segLen2 > 4 &&
+          dist(u.x, u.z, obX, obZ) > obAvoidR &&
+          dist(desiredX, desiredZ, obX, obZ) > obAvoidR
+        ) {
+          const tProj = ((obX - u.x) * segX + (obZ - u.z) * segZ) / segLen2;
+          if (tProj > 0.05 && tProj < 0.95) {
+            const cx = u.x + segX * tProj;
+            const cz = u.z + segZ * tProj;
+            const perpD = Math.hypot(cx - obX, cz - obZ);
+            if (perpD < obAvoidR) {
+              const segLen = Math.sqrt(segLen2);
+              let nx = -segZ / segLen;
+              let nz = segX / segLen;
+              const cross = (cx - obX) * nx + (cz - obZ) * nz;
+              if (cross < -0.25 || (Math.abs(cross) <= 0.25 && u.playerIndex % 2 === 1)) {
+                nx = -nx;
+                nz = -nz;
+              }
+              const orbitR = obAvoidR + 3.5;
+              steerX = obX + nx * orbitR;
+              steerZ = obZ + nz * orbitR;
+            }
+          }
         }
       }
 
@@ -2220,6 +2248,13 @@ function findFlankMeleeEscort(
   return best;
 }
 
+function isSameWaypoint(a: WaypointTarget | undefined, b: WaypointTarget | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
+  if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
+  return true;
+}
+
 function isWaypointComplete(
   wp: WaypointTarget,
   u: UnitEntity,
@@ -2325,6 +2360,16 @@ function selectTarget(
   );
   const huntAllEnemies = suddenDeathActive || (allWaypointsDone && !hasUnshieldedEnemyCastle);
 
+  const activeMapObj =
+    activeWaypoint?.kind === 'map_object'
+      ? mapObjects.find((o) => o.id === activeWaypoint.objectId) ?? null
+      : null;
+  const travelingToMapObj = activeMapObj !== null && !contestCenter && !huntAllEnemies && !isSiegeRush;
+  const isInObeliskZone = (px: number, pz: number) =>
+    dist(px, pz, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 3.0;
+  const isNearTargetObj = (px: number, pz: number) =>
+    activeMapObj !== null && dist(px, pz, activeMapObj.x, activeMapObj.z) <= activeMapObj.captureRadius + 7.5;
+
   const canEngageUnit = (e: UnitEntity, d: number): boolean => {
     if (!isMeleeGround || huntAllEnemies || isSiegeRush) return true;
     if (d <= u.range + e.radius + 0.6) return true;
@@ -2335,13 +2380,25 @@ function selectTarget(
     !huntAllEnemies && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
 
   // Fight-to-the-death target commitment:
-  // Once engaged with an alive reachable enemy, fight until one dies — unless out of range and a different enemy intercepts inside weapon range!
+  // Once engaged with an alive reachable enemy, fight until one dies — unless out of range and a different enemy intercepts inside weapon range
+  // (or a map-object-bound unit would be pulled across a river, past leash, or into the Obelisk brawl).
   if (u.targetId) {
     const existing = livingUnits.find((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId);
     if (existing) {
       const ed = dist(u.x, u.z, existing.x, existing.z);
+      const inWeaponRange = ed <= u.range + existing.radius + 0.6;
       const guardWithinLeash = activeWaypoint?.kind !== 'guard' || ed <= 26.0;
-      if (guardWithinLeash && isEnemyReachableCommitted(existing, ed)) {
+      const meleeNoRiverJump =
+        !isMeleeGround ||
+        huntAllEnemies ||
+        isSiegeRush ||
+        inWeaponRange ||
+        !navGrid.doesSegmentCrossRiver(u.x, u.z, existing.x, existing.z);
+      const mapObjWithinLeash =
+        !travelingToMapObj ||
+        inWeaponRange ||
+        (ed <= 12.0 && (!isInObeliskZone(existing.x, existing.z) || isNearTargetObj(existing.x, existing.z)));
+      if (guardWithinLeash && meleeNoRiverJump && mapObjWithinLeash && isEnemyReachableCommitted(existing, ed)) {
         // Intercept check: if still chasing `existing` outside attack range and another reachable enemy steps directly into weapon range, fight the interceptor
         if (ed > u.range + existing.radius) {
           let intercept: UnitEntity | null = null;
@@ -2404,6 +2461,13 @@ function selectTarget(
     const d = dist(u.x, u.z, e.x, e.z);
     const inContest =
       contestCenter !== null && dist(e.x, e.z, contestCenter.x, contestCenter.z) <= contestRadius;
+    if (travelingToMapObj) {
+      if (isInObeliskZone(e.x, e.z) && !isNearTargetObj(e.x, e.z)) continue;
+      const nearObj = isNearTargetObj(e.x, e.z);
+      const attackingMe = e.targetId === u.id;
+      const pathBlockRange = u.range > 3.5 ? Math.min(u.range, 6.5) + e.radius : 4.8;
+      if (!nearObj && !attackingMe && d > pathBlockRange) continue;
+    }
     const maxDist = isRangedTraveling ? aggroRange + e.radius : aggroRange;
     if (d > maxDist && !inContest) continue;
     if (!canEngageUnit(e, d)) continue;
@@ -2451,11 +2515,19 @@ function selectTarget(
     let assistDist = Infinity;
     for (const ally of livingUnits) {
       if (!ally.alive || ally === u || ally.playerId !== u.playerId || !ally.targetId) continue;
+      if (
+        travelingToMapObj &&
+        !isSameWaypoint(u.waypoints[u.waypointIndex], ally.waypoints[ally.waypointIndex])
+      ) {
+        continue;
+      }
       if (dist(u.x, u.z, ally.x, ally.z) > assistCheckRadius + ally.radius) continue;
       if (isMeleeGround && navGrid.doesSegmentCrossRiver(u.x, u.z, ally.x, ally.z)) continue;
       const e = livingUnits.find((cand) => cand.alive && cand.id === ally.targetId && cand.playerId !== u.playerId);
       if (!e) continue;
+      if (travelingToMapObj && isInObeliskZone(e.x, e.z) && !isNearTargetObj(e.x, e.z)) continue;
       const td = dist(u.x, u.z, e.x, e.z);
+      if (isMeleeGround && td > u.range + e.radius + 0.6 && navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z)) continue;
       if (td <= maxAssistEnemyDist && td < assistDist && isEnemyReachableCommitted(e, td)) {
         assistDist = td;
         assistTarget = e;

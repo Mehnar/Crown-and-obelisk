@@ -1014,4 +1014,104 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
     expect(a1.targetId).toBe(eFar.id);
   });
+
+  it('routes ground and flying units ordered to a far map_object around the Obelisk and ignores Obelisk enemies', () => {
+    for (const n of [3, 4]) {
+      const map = generateArenaMap(n, 707 + n);
+      const farObj = map.mapObjects.find((o) => !o.betweenPlayers.includes(0))!;
+      expect(farObj).toBeDefined();
+
+      const p1 = makePlayer('p1', 0, [
+        makeHero('g1', 'light_paladin', {
+          slotIndex: 0,
+          waypoints: [{ kind: 'map_object', objectId: farObj.id }],
+        }),
+        makeHero('f1', 'light_griffin', {
+          slotIndex: 1,
+          waypoints: [{ kind: 'map_object', objectId: farObj.id }],
+        }),
+      ]);
+      // Place enemies directly on the Obelisk island so they brawl near (0,0)
+      const p2 = makePlayer('p2', 1, [
+        makeHero('e_ob', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      ]);
+      const p3 = makePlayer('p3', 2, []);
+      const players = n === 4 ? [p1, p2, p3, makePlayer('p4', 3, [])] : [p1, p2, p3];
+      const rng = new SeededRng(707 + n);
+      const battle = createBattleState(1, players, map, rng);
+      const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
+      const f1 = battle.units.find((u) => u.heroUid === 'f1')!;
+      const eOb = battle.units.find((u) => u.heroUid === 'e_ob')!;
+      eOb.x = map.obeliskPos.x + 6.2;
+      eOb.z = map.obeliskPos.z;
+
+      let minObGround = Infinity;
+      let minObFly = Infinity;
+      const objState = battle.mapObjects.find((o) => o.id === farObj.id)!;
+      for (let i = 0; i < 1200 && !battle.finished && objState.ownerPlayerId !== 'p1'; i++) {
+        stepBattle(battle, players, map, rng, 0.05);
+        if (g1.alive) minObGround = Math.min(minObGround, Math.hypot(g1.x, g1.z));
+        if (f1.alive) minObFly = Math.min(minObFly, Math.hypot(f1.x, f1.z));
+      }
+
+      expect(minObGround).toBeGreaterThanOrEqual(11.5);
+      expect(minObFly).toBeGreaterThanOrEqual(11.5);
+      expect(objState.ownerPlayerId).toBe('p1');
+    }
+  });
+
+  it('keeps map_object-bound unit from assisting an Obelisk ally or chasing off-course, while contesting enemies at its target object', () => {
+    const map = generateArenaMap(3, 818);
+    const nav = getNavGrid(map);
+    const targetObj = map.mapObjects.find((o) => o.betweenPlayers.includes(0))!;
+    const p1 = makePlayer('p1', 0, [
+      makeHero('mine_u', 'light_paladin', {
+        slotIndex: 0,
+        waypoints: [{ kind: 'map_object', objectId: targetObj.id }],
+      }),
+      makeHero('ob_ally', 'light_paladin', {
+        slotIndex: 1,
+        waypoints: [{ kind: 'obelisk' }],
+      }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e_ob', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('e_obj', 'dark_orc', { slotIndex: 1, waypoints: [{ kind: 'map_object', objectId: targetObj.id }] }),
+    ]);
+    const p3 = makePlayer('p3', 2, []);
+    const rng = new SeededRng(818);
+    const battle = createBattleState(1, [p1, p2, p3], map, rng);
+    const mineU = battle.units.find((u) => u.heroUid === 'mine_u')!;
+    const obAlly = battle.units.find((u) => u.heroUid === 'ob_ally')!;
+    const eOb = battle.units.find((u) => u.heroUid === 'e_ob')!;
+    const eObj = battle.units.find((u) => u.heroUid === 'e_obj')!;
+
+    // Place mineU and obAlly near each other, with obAlly fighting eOb inside the Obelisk ring
+    const midTile = nav.findNearestPassableHex(
+      (targetObj.x + map.obeliskPos.x) * 0.25,
+      (targetObj.z + map.obeliskPos.z) * 0.25,
+    )!;
+    mineU.x = midTile.x;
+    mineU.z = midTile.z;
+    obAlly.x = midTile.x;
+    obAlly.z = midTile.z + 2.0;
+    eOb.x = map.obeliskPos.x + 6.5;
+    eOb.z = map.obeliskPos.z;
+    obAlly.targetId = eOb.id;
+    // Place eObj right at targetObj
+    eObj.x = targetObj.x + 1.5;
+    eObj.z = targetObj.z;
+
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    // Must NOT assist Obelisk-bound ally or target eOb inside the Obelisk zone
+    expect(mineU.targetId).not.toBe(eOb.id);
+
+    // Move mineU near targetObj -> MUST engage eObj contesting targetObj!
+    const nearObjTile = nav.findNearestPassableHex(targetObj.x - 3.5, targetObj.z)!;
+    mineU.x = nearObjTile.x;
+    mineU.z = nearObjTile.z;
+    mineU.targetId = null;
+    stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(mineU.targetId).toBe(eObj.id);
+  });
 });
