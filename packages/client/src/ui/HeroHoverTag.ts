@@ -1,6 +1,19 @@
-import { CLASS_NAMES, FACTION_NAMES, HERO_MAP, ROUTE_NAMES, TIER_COLORS } from '@crown/data';
+import { CLASS_NAMES, FACTION_NAMES, HERO_MAP, MAP_OBJECT_MAP, ROUTE_NAMES, TIER_COLORS } from '@crown/data';
+import type { WaypointTarget } from '@crown/data';
 import type { ClientSnapshot, InspectedUnitInfo } from '../clientTypes.js';
-import { classIcon, factionIcon, mergeStars } from './icons.js';
+import { SQUAD_COLORS, classIcon, factionIcon, mergeStars } from './icons.js';
+
+function formatHoverWaypoint(wp: WaypointTarget, snapshot: ClientSnapshot): string {
+  if (wp.kind === 'obelisk') return '🔷 Обелиск';
+  if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'map_object') {
+    const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
+    const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
+    return `${def?.icon ?? '⚑'} ${def?.shortName ?? 'Объект'}`;
+  }
+  const p = snapshot.players.find((pl) => pl.playerIndex === wp.playerIndex);
+  return `🏰 ${p?.name.slice(0, 8) ?? `Замок ${wp.playerIndex + 1}`}`;
+}
 
 /**
  * Lightweight pointer-events-none nameplate displayed right above a hovered hero
@@ -37,7 +50,12 @@ export class HeroHoverTag {
         ? `${info.hp}/${info.maxHp}`
         : `${info.maxHp ?? def.stats.hp}`;
     const isSpectator = !snapshot.self.alive;
-    const key = `${isSpectator ? 1 : 0}|${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpText}|${info.route ?? ''}|${info.isEnemy ? 1 : 0}`;
+    const ownHero =
+      !info.isEnemy && !isSpectator
+        ? snapshot.self.heroes.find((h) => h.uid === info.heroUid) ?? null
+        : null;
+    const wpSig = ownHero?.waypoints?.length ? JSON.stringify(ownHero.waypoints) : '';
+    const key = `${isSpectator ? 1 : 0}|${snapshot.phase}|${info.kind}|${info.heroUid}|${info.unitId ?? ''}|${info.star}|${hpText}|${info.route ?? ''}|${ownHero?.squadId ?? ''}|${wpSig}|${info.isEnemy ? 1 : 0}`;
 
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -46,26 +64,40 @@ export class HeroHoverTag {
         ? `<img class="hero-hover-portrait" src="${pSrc}" alt="" draggable="false" />`
         : `<span class="hero-hover-portrait-fb">${factionIcon(def.faction, 22)}</span>`;
 
+      let squadBadgeHtml = '';
+      if (snapshot.phase === 'PLANNING' && ownHero && ownHero.slotIndex !== null) {
+        squadBadgeHtml = ownHero.squadId
+          ? ` <span class="hero-hover-squad" style="background:${SQUAD_COLORS[ownHero.squadId]}">Отряд ${ownHero.squadId}</span>`
+          : ` <span class="hero-hover-nosquad">Без отряда</span>`;
+      }
+
       const ownerLine = isSpectator
         ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#94a3b8'};margin-right:0;"></span>${owner?.name ?? ''}${owner?.isBot ? ' (ИИ)' : ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
         : info.isEnemy
           ? `<span class="hero-hover-owner"><span class="color-dot" style="background:${owner?.color ?? '#ef4444'};margin-right:0;"></span>Враг • ${owner?.name ?? ''}${info.kind === 'enemy_ghost' ? ' (прошлый раунд)' : ''}</span>`
-          : `<span class="hero-hover-owner is-own">Ваш герой</span>`;
+          : `<span class="hero-hover-owner is-own">Ваш герой${squadBadgeHtml}</span>`;
 
-      const routeIcon =
-        info.route === 'center'
-          ? '🔷'
-          : info.route === 'left'
-            ? '←'
-            : info.route === 'right'
-              ? '→'
-              : info.route === 'guard'
-                ? '🛡'
-                : '';
+      let routeBadgeHtml = '';
+      if (snapshot.phase === 'PLANNING' && ownHero?.waypoints?.length) {
+        const wpsText = ownHero.waypoints.map((w) => formatHoverWaypoint(w, snapshot)).join(' → ');
+        routeBadgeHtml = `<span class="hero-hover-route">${wpsText}</span>`;
+      } else if (info.route) {
+        const routeIcon =
+          info.route === 'center'
+            ? '🔷'
+            : info.route === 'left'
+              ? '←'
+              : info.route === 'right'
+                ? '→'
+                : info.route === 'guard'
+                  ? '🛡'
+                  : '';
+        routeBadgeHtml = `<span class="hero-hover-route">${routeIcon} ${ROUTE_NAMES[info.route]}</span>`;
+      }
 
       const hint =
         !info.isEnemy && snapshot.phase === 'PLANNING'
-          ? 'ЛКМ — подробнее • ПКМ — в резерв'
+          ? 'ЛКМ — выбрать • Ctrl+ЛКМ — в выделение • ПКМ — в резерв'
           : 'ЛКМ — подробнее';
 
       this.el.innerHTML = `
@@ -85,7 +117,7 @@ export class HeroHoverTag {
           <span>❤ <strong>${hpText}</strong></span>
           <span>⚔ <strong>${def.stats.damage}</strong></span>
           <span>🛡 <strong>${def.stats.armor}</strong></span>
-          ${info.route ? `<span class="hero-hover-route">${routeIcon} ${ROUTE_NAMES[info.route]}</span>` : ''}
+          ${routeBadgeHtml}
         </div>
         <div class="hero-hover-foot">${hint}</div>
       `;

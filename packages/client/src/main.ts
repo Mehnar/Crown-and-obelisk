@@ -41,6 +41,8 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 let pendingQuickPlayCount: (2 | 3 | 4) | null = null;
 let lastSeenMergeSeq = 0;
 let onboardingOfferedForMatch = false;
+let viewingGameOver = false;
+let lastCountdownKey = '';
 
 const toastContainer = document.createElement('div');
 toastContainer.className = 'toast-container';
@@ -84,10 +86,6 @@ function getFieldSquadUids(snapshot: ClientSnapshot, squadId: SquadId): string[]
 function selectSquad(squadId: SquadId): void {
   if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
   const uids = getFieldSquadUids(currentSnapshot, squadId);
-  if (uids.length === 0) {
-    showToast(`Отряд ${squadId} пуст — выделите героев и нажмите Ctrl+${squadId} или «+»`, 'info');
-    return;
-  }
   activeSquadId = squadId;
   selectedHeroUids = new Set(uids);
   appendWaypointMode = false;
@@ -127,12 +125,7 @@ function assignHeroesToSquadCmd(
     inspectedUnit = null;
   } else if (mode === 'remove' && activeSquadId === squadId) {
     const remaining = getFieldSquadUids(currentSnapshot, squadId).filter((uid) => !targetUids.includes(uid));
-    if (remaining.length === 0) {
-      activeSquadId = null;
-      selectedHeroUids.clear();
-    } else {
-      selectedHeroUids = new Set(remaining);
-    }
+    selectedHeroUids = new Set(remaining);
   }
 
   appendWaypointMode = false;
@@ -427,6 +420,43 @@ const scene = new SceneManager(canvasRoot, {
 (window as unknown as { __CROWN_STATS__?: () => ReturnType<SceneManager['getMemoryStats']> }).__CROWN_STATS__ = () =>
   scene.getMemoryStats();
 
+function resetMatchViewState(): void {
+  viewingGameOver = false;
+  currentSnapshot = null;
+  selectedHeroUids.clear();
+  activeSquadId = null;
+  appendWaypointMode = false;
+  scene.setAppendWaypointMode(false);
+  inspectedUnit = null;
+  activeBattleTargetMode = null;
+  cameraCenteredForPlayer = false;
+  prevPhase = 'LOBBY';
+  spectatePlayerId = null;
+  prevSelfAlive = true;
+  pendingQuickPlayCount = null;
+  lastSeenMergeSeq = 0;
+  onboardingOfferedForMatch = false;
+  lastCountdownKey = '';
+
+  popover.hide();
+  heroHoverTag.hide();
+  mapObjTipEl.style.display = 'none';
+  targetPreviewEl.style.display = 'none';
+  onboarding.close();
+  planningHud.hideAll();
+  battleHud.hideAll();
+  artifactModal.update(null, false);
+  scene.enterLobbyMode();
+}
+
+function enterRoomLobby(lobby: LobbyState): void {
+  currentLobby = lobby;
+  resetMatchViewState();
+  net.saveRoom(lobby.roomCode);
+  lobbyUi.show();
+  lobbyUi.renderRoom(lobby, net.playerId);
+}
+
 function leaveToMainMenu(skipConfirm = false): void {
   const hasOtherHumans = Boolean(
     currentSnapshot &&
@@ -441,27 +471,7 @@ function leaveToMainMenu(skipConfirm = false): void {
   sound.click();
   net.leaveRoom();
   currentLobby = null;
-  currentSnapshot = null;
-  selectedHeroUids.clear();
-  appendWaypointMode = false;
-  inspectedUnit = null;
-  activeBattleTargetMode = null;
-  cameraCenteredForPlayer = false;
-  prevPhase = 'LOBBY';
-  spectatePlayerId = null;
-  prevSelfAlive = true;
-  pendingQuickPlayCount = null;
-  lastSeenMergeSeq = 0;
-  onboardingOfferedForMatch = false;
-
-  popover.hide();
-  heroHoverTag.hide();
-  mapObjTipEl.style.display = 'none';
-  onboarding.close();
-  planningHud.hideAll();
-  battleHud.hideAll();
-  artifactModal.update(null, false);
-  scene.enterLobbyMode();
+  resetMatchViewState();
 
   if (window.location.search.includes('room=')) {
     window.history.replaceState({}, '', window.location.pathname);
@@ -489,6 +499,10 @@ const lobbyUi = new LobbyUI({
   onSelectFaction: (faction) => {
     sound.click();
     net.setFaction(faction);
+  },
+  onToggleReady: (ready) => {
+    sound.click();
+    net.setLobbyReady(ready);
   },
   onSetPlayerCount: (count) => {
     sound.click();
@@ -713,8 +727,9 @@ const battleHud = new BattleHUD(
       setTargeting(mode);
     },
     onRestart() {
-      sound.horn();
-      net.restartMatch();
+      sound.click();
+      viewingGameOver = false;
+      net.returnToLobby();
     },
     onLeaveMatch() {
       leaveToMainMenu(true);
@@ -918,8 +933,15 @@ net.onMessage((msg) => {
   if (msg.type === 'lobby_update') {
     currentLobby = msg.lobby;
     if (!currentLobby.started) {
-      lobbyUi.show();
-      lobbyUi.renderRoom(currentLobby, net.playerId);
+      if (viewingGameOver) {
+        battleHud.updateGameOverLobbyHint(currentLobby, net.playerId);
+      } else if (currentSnapshot !== null) {
+        enterRoomLobby(currentLobby);
+      } else {
+        net.saveRoom(currentLobby.roomCode);
+        lobbyUi.show();
+        lobbyUi.renderRoom(currentLobby, net.playerId);
+      }
     } else {
       lobbyUi.hide();
     }
@@ -960,6 +982,7 @@ net.onMessage((msg) => {
         sound.horn();
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         activeSquadId = null;
+        viewingGameOver = true;
         sound.victory();
         onboardingOfferedForMatch = false;
         spectatePlayerId = null;
@@ -967,6 +990,19 @@ net.onMessage((msg) => {
         net.clearSavedRoom();
       }
       prevPhase = currentSnapshot.phase;
+    }
+    if (currentSnapshot.phase !== 'GAME_OVER') {
+      viewingGameOver = false;
+    }
+    if (currentSnapshot.phase !== 'PLANNING') {
+      lastCountdownKey = '';
+    } else if (currentSnapshot.phaseTimerSec <= 10 && currentSnapshot.phaseTimerSec >= 1) {
+      const sec = Math.ceil(currentSnapshot.phaseTimerSec);
+      const cKey = `${currentSnapshot.round}:${sec}`;
+      if (cKey !== lastCountdownKey) {
+        lastCountdownKey = cKey;
+        sound.countdownTick(sec);
+      }
     }
 
     if (!currentSnapshot.self.alive && currentSnapshot.phase !== 'GAME_OVER') {
@@ -1024,12 +1060,7 @@ net.onMessage((msg) => {
     }
 
     if (activeSquadId !== null && currentSnapshot.phase === 'PLANNING') {
-      const squadUids = getFieldSquadUids(currentSnapshot, activeSquadId);
-      if (squadUids.length > 0) {
-        selectedHeroUids = new Set(squadUids);
-      } else {
-        activeSquadId = null;
-      }
+      selectedHeroUids = new Set(getFieldSquadUids(currentSnapshot, activeSquadId));
     }
 
     for (const uid of [...selectedHeroUids]) {
@@ -1053,6 +1084,9 @@ net.onMessage((msg) => {
     scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
     battleHud.updateFromSnapshot(currentSnapshot);
+    if (currentSnapshot.phase === 'GAME_OVER') {
+      battleHud.updateGameOverLobbyHint(currentLobby, net.playerId);
+    }
     syncArtifactModal();
     return;
   }
