@@ -1976,11 +1976,16 @@ export class PlanningHUD {
           extra = 'Горячая клавиша: <span class="kbd">F</span>';
         } else if (kind === 'fort') {
           const fc = BALANCE.fortifications;
-          const rScale = 1 + Math.max(0, snapshot.round - (fc.towerRoundScaleStart - 1)) * fc.towerRoundScalePerRound;
+          const rScale = Math.min(
+            fc.towerRoundScaleMax,
+            1 + Math.max(0, snapshot.round - (fc.towerRoundScaleStart - 1)) * fc.towerRoundScalePerRound,
+          );
+          const scaleStr = rScale.toFixed(2).replace(/\.?0+$/, '');
+          const maxScaleStr = fc.towerRoundScaleMax.toFixed(2).replace(/\.?0+$/, '');
           const scaleNote =
             snapshot.round >= fc.towerRoundScaleStart
-              ? ` Сейчас (р.${snapshot.round}): ×${rScale.toFixed(1)} HP и урона.`
-              : ` С р.${fc.towerRoundScaleStart}: +${Math.round(fc.towerRoundScalePerRound * 100)}% HP и урона за раунд.`;
+              ? ` Сейчас (р.${snapshot.round}): ×${scaleStr} HP и урона (макс. ×${maxScaleStr}).`
+              : ` С р.${fc.towerRoundScaleStart}: +${Math.round(fc.towerRoundScalePerRound * 100)}% HP и урона за раунд (макс. ×${maxScaleStr}).`;
           title = `Укрепления (Lv${p.fortificationsLevel})`;
           body =
             `Защитные башни перед вашим Замком (R=${fc.towerRange}, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
