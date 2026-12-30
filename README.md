@@ -84,7 +84,7 @@ npm test
 Единый источник правды для всей игровой логики — ветка **`main`**.
 
 - **`main`** — вся игровая логика, баланс, ИИ, поиск пути, сервер и общий UI (плюс базовая 2D-сцена по умолчанию).
-- **`feat/update-0.01-map-rts`** — 2D-ветка (HD-2D спрайты и тёплая золотая палитра).
+- **`release/2d`** — 2D-ветка (HD-2D спрайты и тёплая золотая палитра).
 - **`release/3d`** — 3D-ветка (3D-модели, освещение и тёмная палитра).
 
 ### Что отличается между 2D и 3D (не трогать в `main` при визуальной работе)
@@ -98,7 +98,7 @@ npm test
 2. После проверки (`npm run build && npm test`) подливаем `main` в обе визуальные ветки командой `git merge main` (без `cherry-pick`):
    ```bash
    # В 2D-ветку (/Users/mehnar/Documents/Game)
-   git checkout feat/update-0.01-map-rts && git merge main
+   git checkout release/2d && git merge main
 
    # В 3D-ветку (/Users/mehnar/Documents/Game-3d-map)
    git -C /Users/mehnar/Documents/Game-3d-map merge main
