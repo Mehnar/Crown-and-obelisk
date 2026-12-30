@@ -33,7 +33,7 @@ function getCacheControl(relPath: string, ext: string): string {
   if (ext === '.html' || relPath.endsWith('manifest.json')) return 'no-store';
   if (relPath.startsWith('assets/')) return 'public, max-age=31536000, immutable';
   if (relPath.startsWith('sprites/') || relPath.startsWith('portraits/') || relPath.startsWith('models/')) {
-    return 'public, max-age=604800';
+    return 'public, max-age=0, must-revalidate';
   }
   return 'public, max-age=3600';
 }
@@ -69,19 +69,43 @@ const server = http.createServer((req, res) => {
       filePath = path.join(CLIENT_DIST, 'index.html');
     }
 
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      const ext = path.extname(filePath).toLowerCase();
-      const relPath = path.relative(CLIENT_DIST, filePath).replace(/\\/g, '/');
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': getCacheControl(relPath, ext),
-      });
-      if (req.method === 'HEAD') {
-        res.end();
-      } else {
-        fs.createReadStream(filePath).pipe(res);
+    if (fs.existsSync(filePath)) {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile()) {
+        const ext = path.extname(filePath).toLowerCase();
+        const relPath = path.relative(CLIENT_DIST, filePath).replace(/\\/g, '/');
+        const cacheControl = getCacheControl(relPath, ext);
+        const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+        const lastModified = stat.mtime.toUTCString();
+        const ifNoneMatch = req.headers['if-none-match'];
+        const matchesEtag =
+          cacheControl !== 'no-store' &&
+          typeof ifNoneMatch === 'string' &&
+          ifNoneMatch.split(',').some((t) => t.trim() === etag);
+
+        if (matchesEtag) {
+          res.writeHead(304, {
+            'Cache-Control': cacheControl,
+            ETag: etag,
+            'Last-Modified': lastModified,
+          });
+          res.end();
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': cacheControl,
+          ETag: etag,
+          'Last-Modified': lastModified,
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          fs.createReadStream(filePath).pipe(res);
+        }
+        return;
       }
-      return;
     }
   }
 

@@ -1,7 +1,7 @@
 import { BALANCE, CITADELS, CITADEL_FACTION_NAMES, PLAYER_COLORS, SPELL_BY_FACTION } from '@crown/data';
 import type { CitadelFactionId } from '@crown/data';
 import type { LobbyState } from '../clientTypes.js';
-import { citadelAvatarHtml } from './icons.js';
+import { citadelAvatarHtml, PORTRAIT_ASSET_VERSION } from './icons.js';
 
 export interface LobbyCallbacks {
   onCreateRoom: (name: string, playerCount: 2 | 3 | 4, faction: CitadelFactionId) => void;
@@ -67,7 +67,7 @@ export class LobbyUI {
             return `
               <button type="button" class="faction-card faction-${c.id} ${selected ? 'is-selected' : ''}" data-faction-pick="${c.id}">
                 <div class="faction-portrait-box">
-                  <img src="/portraits/faction_${c.id}.png" alt="${escapeAttr(c.name)}" draggable="false" />
+                  <img src="/portraits/faction_${c.id}.png?v=${PORTRAIT_ASSET_VERSION}" alt="${escapeAttr(c.name)}" draggable="false" />
                 </div>
                 <div class="faction-card-name" style="color:${c.color}">${escapeHtml(c.name)}</div>
                 <div class="faction-card-bonus">${escapeHtml(c.emblemSummary)}</div>
