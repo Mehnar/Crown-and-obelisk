@@ -126,17 +126,25 @@ export function generateArenaMap(
 
   for (let i = 0; i < n; i++) {
     const angle = Math.PI / 2 + (i * 2 * Math.PI) / n;
-    const cx = Math.cos(angle) * castleRing;
-    const cz = Math.sin(angle) * castleRing;
+    const rawCx = Math.cos(angle) * castleRing;
+    const rawCz = Math.sin(angle) * castleRing;
+    const castleHex = worldToNearestHex(rawCx, rawCz);
+    const castleWorld = hexToWorld(castleHex.q, castleHex.r);
+    const cx = castleWorld.x;
+    const cz = castleWorld.z;
 
     const inX = -Math.cos(angle);
     const inZ = -Math.sin(angle);
     const tanX = -inZ;
     const tanZ = inX;
 
-    const towerPositions: [{ x: number; z: number }, { x: number; z: number }] = [
-      { x: round2(cx + inX * 7.2 + tanX * -6.2), z: round2(cz + inZ * 7.2 + tanZ * -6.2) },
-      { x: round2(cx + inX * 7.2 + tanX * 6.2), z: round2(cz + inZ * 7.2 + tanZ * 6.2) },
+    const snapHexPos = (wx: number, wz: number): Vec2 => {
+      const h = worldToNearestHex(wx, wz);
+      return hexToWorld(h.q, h.r);
+    };
+    const towerPositions: [Vec2, Vec2] = [
+      snapHexPos(cx + inX * 5.5 + tanX * -8.2, cz + inZ * 5.5 + tanZ * -8.2),
+      snapHexPos(cx + inX * 5.5 + tanX * 8.2, cz + inZ * 5.5 + tanZ * 8.2),
     ];
 
     const usedKeys = new Set<string>();
@@ -203,7 +211,7 @@ export function generateArenaMap(
       }
 
       const isSlot = slotOwner !== undefined;
-      const isCastlePad = nearestCastleDist <= 8.6;
+      const isCastlePad = nearestCastleDist <= 4.6;
       const isObelisk = dist <= 8.2;
       const insideShape = dist <= BALANCE.arenaRadius - 4.0;
 
