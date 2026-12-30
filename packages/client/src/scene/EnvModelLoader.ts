@@ -64,6 +64,8 @@ function markSharedTextures(root: THREE.Object3D): void {
   });
 }
 
+const ENV_MODEL_VERSION = 'v2';
+
 export function preloadEnvModels(): Promise<string[]> {
   if (loadPromise) return loadPromise;
   const loader = new GLTFLoader();
@@ -72,7 +74,7 @@ export function preloadEnvModels(): Promise<string[]> {
       (id) =>
         new Promise<string | null>((resolve) => {
           loader.load(
-            `/models/env/${id}.glb`,
+            `/models/env/${id}.glb?v=${ENV_MODEL_VERSION}`,
             (gltf) => {
               const root = gltf.scene;
               root.updateMatrixWorld(true);

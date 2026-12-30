@@ -70,6 +70,7 @@ interface CachedRawModel {
   baseMinY: number;
 }
 
+const MODEL_ASSET_VERSION = 'v2';
 const gltfLoader = new GLTFLoader();
 const fbxLoader = new FBXLoader();
 const loadedTemplates = new Map<string, LoadedModelTemplate>();
@@ -360,7 +361,7 @@ export function preloadManifestModels(): Promise<string[]> {
     await Promise.all(
       animEntries.map(async ([animId, relPath]) => {
         if (!relPath) return;
-        const raw = await loadRawAsset(`/models/${relPath}`);
+        const raw = await loadRawAsset(`/models/${relPath}?v=${MODEL_ASSET_VERSION}`);
         if (!raw) return;
         if (raw.animations.length > 0) {
           sharedAnims.set(animId, stripHorizontalRootMotion(raw.animations[0]));
@@ -375,7 +376,7 @@ export function preloadManifestModels(): Promise<string[]> {
         if (!entry?.file) return;
         let cachedPromise = rawModelCache.get(entry.file);
         if (!cachedPromise) {
-          const url = `/models/${entry.file}`;
+          const url = `/models/${entry.file}?v=${MODEL_ASSET_VERSION}`;
           cachedPromise = (async (): Promise<CachedRawModel | null> => {
             const raw = await loadRawAsset(url);
             if (!raw) return null;
