@@ -50,6 +50,15 @@ export interface PlanningCallbacks {
   isMuted: () => boolean;
 }
 
+function pluralHero(n: number): string {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 19) return 'героев';
+  if (last === 1) return 'герой';
+  if (last >= 2 && last <= 4) return 'героя';
+  return 'героев';
+}
+
 const WP_NUMS = ['①', '②', '③', '④', '⑤'] as const;
 function wpNum(idx: number): string {
   return WP_NUMS[idx] ?? String(idx + 1);
@@ -1434,7 +1443,7 @@ export class PlanningHUD {
           <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${color}">${squadId}</span><strong style="color:${color};font-size:14px;">Отряд ${squadId} (пуст)</strong></span>
         </div>
         <div class="pop-body">Объединяет героев с общим маршрутом между раундами. Новые герои автоматически перенимают маршрут отряда.</div>
-        <div class="pop-foot">ЛКМ: открыть и добавить героев • Ctrl+${squadId}: сохранить выделенных</div>
+        <div class="pop-foot">ЛКМ: открыть и добавить героев • Ctrl+${squadId}: сохранить выделенных • Клавиша ${squadId}</div>
       `;
     }
 
@@ -1469,7 +1478,7 @@ export class PlanningHUD {
           })
           .join('')}
       </div>
-      <div class="pop-foot">ЛКМ: состав и маршрут • ПКМ: расформировать • Клавиша ${squadId}</div>
+      <div class="pop-foot">ЛКМ: открыть состав и маршрут • ПКМ: расформировать • Shift+${squadId}: добавить выделенных</div>
     `;
   }
 
@@ -1642,7 +1651,7 @@ export class PlanningHUD {
               <span>Отряд ${squadId} (${heroes.length})</span>
             </strong>
             <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
-              ${heroes.length > 0 ? `🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.` : 'Пустой отряд'}
+              ${heroes.length > 0 ? `🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш. • Общий маршрут между раундами` : 'Пустой отряд • Добавьте героев ниже или с карты'}
             </div>
           </div>
           <div style="display:flex;gap:4px;align-items:center;">
@@ -1681,7 +1690,7 @@ export class PlanningHUD {
                     })
                     .join('')}
                 </div>`
-              : `<div class="squad-empty-callout">В Отряде ${squadId} пока нет героев. Нажмите <strong>«+»</strong> у героев с поля ниже, чтобы добавить их в отряд.</div>`
+              : `<div class="squad-empty-callout"><strong>Как собрать Отряд ${squadId}:</strong><br/>1. Нажмите <strong>«+»</strong> у героев с поля ниже (или <code>Shift/Ctrl+ЛКМ</code> по ним на карте).<br/>2. Задайте общий маршрут ниже или <strong>ПКМ по карте</strong> — он сохранится на все следующие раунды.</div>`
           }
         </div>
 
@@ -1733,7 +1742,7 @@ export class PlanningHUD {
             : `<div class="muted-note" style="text-align:center;">Добавьте хотя бы одного героя, чтобы задать общий маршрут отряда.</div>`
         }
 
-        <div class="muted-note" style="text-align:center;">Ctrl/⌘ + ЛКМ по герою на поле: быстро добавить/убрать • Клик по портрету: карточка героя</div>
+        <div class="muted-note" style="text-align:center;">Shift/Ctrl+ЛКМ по герою на поле: быстро добавить/убрать • Клик по портрету: карточка героя • Esc: выйти</div>
       `;
 
       this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
@@ -1776,20 +1785,41 @@ export class PlanningHUD {
     this.rightEl.innerHTML = `
       <div class="inspector-head">
         <div>
-          <strong style="font-size:15px;color:${squadColor};">Выделено (${heroes.length} героев)</strong>
+          <strong style="font-size:15px;color:${squadColor};">Выбрано героев: ${heroes.length}</strong>
           <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
-            🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.
+            Временное выделение • 🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.
           </div>
         </div>
         <button id="co-close-insp" class="btn btn-sm" title="Снять выделение (Esc)">✕</button>
       </div>
 
-      <div class="squad-save-row">
-        <span class="squad-bar-label">Сохранить как отряд:</span>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+      <div class="squad-save-box">
+        <div class="hero-squad-head">
+          <span class="squad-bar-label" style="color:var(--gold);">Сохранить как постоянный отряд</span>
+          <span class="kbd">Ctrl+1–4</span>
+        </div>
+        <div class="hero-squad-sub">Сохранит состав и общий маршрут на следующие раунды:</div>
+        <div class="squad-save-grid">
           ${SQUAD_IDS.map((id) => {
-            const cnt = fieldHeroes.filter((h) => h.squadId === id).length;
-            return `<button class="squad-assign-btn wide" style="--sq-color:${SQUAD_COLORS[id]}" data-save-squad="${id}" title="Сохранить выделенных в Отряд ${id} (Ctrl+${id})">${id}${cnt > 0 ? `<small> ×${cnt}</small>` : ''}</button>`;
+            const members = fieldHeroes.filter((h) => h.squadId === id);
+            const cnt = members.length;
+            const c = SQUAD_COLORS[id];
+            if (cnt === 0) {
+              return `<button class="hero-squad-btn" style="--sq-color:${c}" data-save-squad="${id}" title="Создать Отряд ${id} из выделенных (Ctrl+${id})">
+                <span class="squad-chip-num" style="background:${c}">${id}</span>
+                <span class="hero-squad-btn-lbl">Создать</span>
+                <small>Ctrl+${id}</small>
+              </button>`;
+            }
+            const routeText = getHeroWps(members[0]).map((w) => formatShortWp(w, snapshot)).join('→');
+            return `<div class="squad-save-slot" style="--sq-color:${c}">
+              <button class="hero-squad-btn" style="flex:1;--sq-color:${c}" data-add-squad="${id}" title="Добавить выделенных в Отряд ${id} (Shift+${id}) — переймут маршрут ${routeText}">
+                <span class="squad-chip-num" style="background:${c}">${id}</span>
+                <span class="hero-squad-btn-lbl">+ Доб.</span>
+                <small>×${cnt}</small>
+              </button>
+              <button class="squad-overwrite-btn" style="--sq-color:${c}" data-save-squad="${id}" title="Перезаписать Отряд ${id} только текущим выделением (Ctrl+${id})">↺</button>
+            </div>`;
           }).join('')}
         </div>
       </div>
@@ -1821,7 +1851,7 @@ export class PlanningHUD {
 
       ${this.renderWaypointButtonsHtml(snapshot, firstWps, { mixedByIndex, maxLen: maxWpsLen })}
 
-      <div class="muted-note" style="text-align:center;">Ctrl/⌘ + 1–4 или кнопки выше: сохранить постоянный отряд • Клик по имени: карточка героя</div>
+      <div class="muted-note" style="text-align:center;">ПКМ по карте — маршрут всем ${heroes.length} сразу • Shift/Ctrl+ЛКМ — добавить/убрать героя • Ctrl+1–4 перезаписать / Shift+1–4 добавить</div>
     `;
 
     this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
@@ -1830,6 +1860,18 @@ export class PlanningHUD {
       btn.addEventListener('click', () => {
         this.popover.hide();
         this.cb.onAssignSquad?.(id, heroes.map((h) => h.uid), 'set', true);
+      });
+      btn.addEventListener('mouseenter', () => {
+        if (!this.lastSnapshot) return;
+        this.popover.show(btn, this.buildSquadPopoverHtml(this.lastSnapshot, id));
+      });
+      btn.addEventListener('mouseleave', () => this.popover.hide());
+    });
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-add-squad]').forEach((btn) => {
+      const id = Number(btn.dataset.addSquad) as SquadId;
+      btn.addEventListener('click', () => {
+        this.popover.hide();
+        this.cb.onAssignSquad?.(id, heroes.map((h) => h.uid), 'add', true);
       });
       btn.addEventListener('mouseenter', () => {
         if (!this.lastSnapshot) return;
@@ -2023,41 +2065,65 @@ export class PlanningHUD {
                       <span class="muted-note">(${sqMembers.length} • ${sqWpShort})</span>
                     </span>
                     <div class="hero-squad-actions">
-                      <button class="btn btn-sm" data-open-squad="${curSq}" title="Открыть состав и общий маршрут Отряда ${curSq}">Открыть</button>
-                      <button class="squad-assign-btn detach" data-hero-squad-clear="1" title="Убрать из Отряда ${curSq}">✕</button>
+                      <button class="btn btn-sm" data-open-squad="${curSq}" title="Открыть состав и общий маршрут Отряда ${curSq}">Весь отряд [${curSq}]</button>
+                      <button class="squad-assign-btn detach" data-hero-squad-clear="1" title="Убрать ${def.name} из Отряда ${curSq}">✕</button>
                     </div>
                   </div>
                   <div class="hero-squad-switch-row">
                     <span class="squad-bar-label">Перевести:</span>
-                    <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                      ${SQUAD_IDS.map((id) => {
-                        const isIn = curSq === id;
-                        const cnt = fieldHeroes.filter((fh) => fh.squadId === id).length;
-                        return `<button class="squad-assign-btn wide ${isIn ? 'active' : ''}" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="${isIn ? `Открыть Отряд ${id}` : `Перевести в Отряд ${id}${cnt > 0 ? ' (переймёт маршрут)' : ''}`}">${id}${!isIn && cnt > 0 ? `<small> ×${cnt}</small>` : ''}</button>`;
-                      }).join('')}
+                    <div class="hero-squad-grid" style="flex:1;">
+                      ${SQUAD_IDS.filter((id) => id !== curSq)
+                        .map((id) => {
+                          const members = fieldHeroes.filter((fh) => fh.squadId === id);
+                          const cnt = members.length;
+                          const wpIcon =
+                            cnt > 0
+                              ? formatShortWp(members[0].waypoints?.[0] ?? { kind: 'obelisk' }, snapshot)
+                              : '';
+                          return `<button class="hero-squad-btn" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="Перевести в Отряд ${id}${cnt > 0 ? ' (переймёт маршрут отряда)' : ''}">
+                            <span class="squad-chip-num" style="background:${SQUAD_COLORS[id]}">${id}</span>
+                            <span class="hero-squad-btn-lbl">${cnt > 0 ? `×${cnt}` : 'Создать'}</span>
+                            ${wpIcon ? `<small>${wpIcon}</small>` : ''}
+                          </button>`;
+                        })
+                        .join('')}
                     </div>
                   </div>
                 </div>`;
               }
               return `<div class="hero-squad-box">
                 <div class="hero-squad-head">
-                  <span class="squad-bar-label">Добавить в отряд</span>
-                  <span class="muted-note" style="font-size:10px;">переймёт маршрут отряда</span>
+                  <span class="syn-title-wrap">
+                    <span class="squad-bar-label">Отряд</span>
+                    <span class="hero-hover-nosquad" style="margin-left:0;">Без отряда</span>
+                  </span>
+                  <span class="kbd">Ctrl+1–4</span>
                 </div>
-                <div style="display:flex;gap:4px;">
+                <div class="hero-squad-sub">Общий маршрут сохраняется между раундами. Выберите слот:</div>
+                <div class="hero-squad-grid">
                   ${SQUAD_IDS.map((id) => {
-                    const cnt = fieldHeroes.filter((fh) => fh.squadId === id).length;
-                    return `<button class="squad-assign-btn wide" style="flex:1;--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="Добавить в Отряд ${id}${cnt > 0 ? ' (переймёт маршрут)' : ''}">${id}${cnt > 0 ? `<small> ×${cnt}</small>` : ''}</button>`;
+                    const members = fieldHeroes.filter((fh) => fh.squadId === id);
+                    const cnt = members.length;
+                    const wpIcon =
+                      cnt > 0
+                        ? formatShortWp(members[0].waypoints?.[0] ?? { kind: 'obelisk' }, snapshot)
+                        : '';
+                    return `<button class="hero-squad-btn" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="${cnt > 0 ? `Добавить в Отряд ${id} (переймёт маршрут отряда)` : `Создать Отряд ${id} с этим героем`}">
+                      <span class="squad-chip-num" style="background:${SQUAD_COLORS[id]}">${id}</span>
+                      <span class="hero-squad-btn-lbl">${cnt > 0 ? '+ В отряд' : 'Создать'}</span>
+                      ${cnt > 0 ? `<small>×${cnt} ${wpIcon}</small>` : ''}
+                    </button>`;
                   }).join('')}
                 </div>
+                <div class="hero-squad-tip">Выбрать несколько героев: Shift/Ctrl+ЛКМ или рамка</div>
               </div>`;
             })()
-          : ''
+          : `<div class="hero-bench-squad-note">📦 <strong>Герой в резерве</strong> — выставите на гексы 5×3 (клик по гексу или перетаскивание), чтобы задать маршрут и добавить в отряд.</div>`
       }
 
       ${
         hero.slotIndex !== null && hero.squadId
-          ? `<div class="hero-squad-detach-note">⚠ Герой в Отряде ${hero.squadId} — смена маршрута здесь открепит его (общий приказ — через «Открыть»).</div>`
+          ? `<div class="hero-squad-detach-note">⚠ Приказ ниже изменит маршрут только для <strong>${def.name}</strong> и открепит его от Отряда ${hero.squadId}. Для общего пути нажмите <strong>«Весь отряд [${hero.squadId}]»</strong>.</div>`
           : ''
       }
 
@@ -2225,6 +2291,7 @@ export class PlanningHUD {
       p.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
     );
 
+    const anySquadOccupied = p.heroes.some((h) => h.slotIndex !== null && h.squadId !== null);
     let fieldCapBarHtml: string;
     if (showFullWarning) {
       fieldCapBarHtml = `<div class="panel field-cap-bar is-full-alert">
@@ -2242,21 +2309,39 @@ export class PlanningHUD {
       const sqMembers = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === sqId);
       fieldCapBarHtml = `<div class="panel field-cap-bar has-selected" style="border-color:${sqColor}">
           <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${sqColor}">${sqId}</span><strong>Отряд ${sqId} (${sqMembers.length})</strong></span>
-          <span class="cap-sub">• ${sqMembers.length > 0 ? 'ПКМ по карте — маршрут отряда • ' : ''}Справа — состав и «+»</span>
+          <span class="cap-sub">• ${sqMembers.length > 0 ? 'ПКМ по карте — общий маршрут • Shift/Ctrl+ЛКМ по герою — добавить/убрать' : 'Добавьте героев кнопкой «+» справа или Shift/Ctrl+ЛКМ по карте'}</span>
+          <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
+        </div>`;
+    } else if (selectedFieldUids.length >= 2) {
+      fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
+          <span>✦ Выбрано: <strong>${selectedFieldUids.length} ${pluralHero(selectedFieldUids.length)}</strong></span>
+          <span class="cap-sub">• Кликните по отряду выше или нажмите Ctrl+1–4, чтобы сохранить • ПКМ — общий маршрут</span>
           <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
         </div>`;
     } else if (selHero && selDef) {
-      const selHint =
-        selHero.slotIndex === null
-          ? isFieldFull
-            ? 'Кликните на героя поля для замены'
-            : 'Кликните на свободный гекс поля'
-          : 'ПКМ по карте — маршрут';
-      fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
-          <span>✦ Выбран: <strong>${selDef.name}</strong> ${mergeStars(selHero.star)}</span>
-          <span class="cap-sub">• ${selHint} (Esc — снять)</span>
-          <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-        </div>`;
+      if (selHero.slotIndex === null) {
+        const selHint = isFieldFull
+          ? 'Кликните на героя поля для замены'
+          : 'Кликните на свободный гекс 5×3 (в отряд — после выставления)';
+        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
+            <span>✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="cap-sub">(Резерв)</span></span>
+            <span class="cap-sub">• ${selHint}</span>
+            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
+          </div>`;
+      } else if (selHero.squadId) {
+        const sqColor = SQUAD_COLORS[selHero.squadId];
+        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected" style="border-color:${sqColor}">
+            <span class="syn-title-wrap">✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="hero-hover-squad" style="background:${sqColor};margin-left:2px;">Отряд ${selHero.squadId}</span></span>
+            <span class="cap-sub">• Клавиша ${selHero.squadId} — весь отряд • ПКМ — личный путь (открепит)</span>
+            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
+          </div>`;
+      } else {
+        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
+            <span>✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="cap-sub">(без отряда)</span></span>
+            <span class="cap-sub">• В отряд: кликните 1–4 выше или Ctrl+1–4 • Ещё: Shift/Ctrl+ЛКМ</span>
+            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
+          </div>`;
+      }
     } else if (isFieldFull) {
       fieldCapBarHtml = `<div class="panel field-cap-bar at-cap">
           <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
@@ -2267,6 +2352,17 @@ export class PlanningHUD {
           <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
           <span class="cap-sub">• Можно поставить ещё ${hardCap - fieldCount}${maxUnits < hardCap ? ` (Элита ≤${maxUnits})` : ''}</span>
         </div>`;
+    }
+
+    let squadBarCueHtml = '';
+    if (this.activeSquadId !== null) {
+      squadBarCueHtml = `<span class="squad-bar-cue" style="color:${SQUAD_COLORS[this.activeSquadId]}">Открыт Отряд ${this.activeSquadId}</span>`;
+    } else if (selectedFieldUids.length > 0) {
+      squadBarCueHtml = `<span class="squad-bar-cue is-action">Ctrl+1–4 или клик →</span>`;
+    } else if (selHero && selHero.slotIndex === null) {
+      squadBarCueHtml = `<span class="squad-bar-cue">Резерв: сначала на поле</span>`;
+    } else if (fieldCount > 0 && !anySquadOccupied) {
+      squadBarCueHtml = `<span class="squad-bar-cue">1–4 или клик — собрать</span>`;
     }
 
     this.bottomEl.innerHTML = `
@@ -2290,6 +2386,7 @@ export class PlanningHUD {
       <div class="dock-center">
         <div class="panel squad-bar">
           <span class="squad-bar-label">Отряды</span>
+          ${squadBarCueHtml}
           ${SQUAD_IDS.map((id) => {
             const members = p.heroes
               .filter((h) => h.slotIndex !== null && h.squadId === id)
@@ -2312,7 +2409,7 @@ export class PlanningHUD {
                 .join('')}${extraCount > 0 ? `<span class="squad-chip-more">+${extraCount}</span>` : ''}</span>`;
               const quickAddHtml =
                 addableSelected.length > 0 && !isActive
-                  ? `<span class="squad-chip-add" role="button" tabindex="0" data-squad-quick-add="${id}" title="Добавить выбранных (${addableSelected.length}) в Отряд ${id}">+</span>`
+                  ? `<span class="squad-chip-add" role="button" tabindex="0" data-squad-quick-add="${id}" title="Добавить выбранных (${addableSelected.length}) в Отряд ${id} (переймут маршрут отряда)">+${addableSelected.length}</span>`
                   : '';
               return `<button class="squad-chip occupied ${isActive ? 'active' : ''}" style="--sq-color:${color}" data-squad-chip="${id}">
                 <span class="squad-chip-num" style="background:${color}">${id}</span>
@@ -2323,10 +2420,13 @@ export class PlanningHUD {
               </button>`;
             }
             const hasSel = selectedFieldUids.length > 0;
-            return `<button class="squad-chip empty ${isActive ? 'active' : ''} ${hasSel ? 'can-save' : ''}" style="--sq-color:${color}" data-squad-chip="${id}">
+            const emptyTitle = hasSel
+              ? `Сохранить выбранных (${selectedFieldUids.length}) в Отряд ${id} (Ctrl+${id})`
+              : `Открыть Отряд ${id} (клавиша ${id}), чтобы собрать состав`;
+            return `<button class="squad-chip empty ${isActive ? 'active' : ''} ${hasSel ? 'can-save' : ''}" style="--sq-color:${color}" data-squad-chip="${id}" title="${emptyTitle}">
               <span class="squad-chip-num" style="background:${isActive ? color : `${color}88`}">${id}</span>
               <span class="squad-chip-plus">+</span>
-              <span class="squad-chip-empty-txt">${hasSel ? `Сохранить (${selectedFieldUids.length})` : 'Отряд'}</span>
+              <span class="squad-chip-empty-txt">${hasSel ? `В Отряд ${id}` : 'Пуст'}</span>
             </button>`;
           }).join('')}
         </div>

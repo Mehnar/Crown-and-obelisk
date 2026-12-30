@@ -97,7 +97,9 @@ export class HeroHoverTag {
 
       const hint =
         !info.isEnemy && snapshot.phase === 'PLANNING'
-          ? 'ЛКМ — выбрать • Ctrl+ЛКМ — в выделение • ПКМ — в резерв'
+          ? ownHero?.squadId
+            ? `ЛКМ — карточка • Клавиша ${ownHero.squadId} — весь отряд • Shift/Ctrl+ЛКМ — в выделение • ПКМ — резерв`
+            : 'ЛКМ — карточка и отряд • Shift/Ctrl+ЛКМ — выбрать несколько • ПКМ — в резерв'
           : 'ЛКМ — подробнее';
 
       this.el.innerHTML = `
