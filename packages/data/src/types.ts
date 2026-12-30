@@ -88,6 +88,7 @@ export interface BranchModifiers {
   atkSpeedMult?: number;
   aoeRadiusMult?: number;
   aoeRadiusMin?: number;
+  aoeSecondaryRatio?: number;
   lifestealBonus?: number;
   reflectBonus?: number;
   siegeBonusAdd?: number;
@@ -336,6 +337,7 @@ export interface BalanceConfig {
   mageTowerMageHealMult: number;
   obeliskShardEndRoundDamage: number;
   meleeEngageRange: number;
+  onHitStunChance: number;
   hornDurationSec: number;
   hornSiegeDurationSec: number;
   hornFocusDurationSec: number;
