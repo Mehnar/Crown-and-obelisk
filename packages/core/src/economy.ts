@@ -149,12 +149,51 @@ function isValidSquadId(value: unknown): value is SquadId {
   return value === 1 || value === 2 || value === 3 || value === 4;
 }
 
+export function pickAutoSquadId(
+  player: Pick<PlayerState, 'heroes'>,
+  heroUids: string[],
+): { squadId: SquadId | null; reusedExact: boolean } {
+  const uidSet = new Set(heroUids);
+  const fieldHeroes = player.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid));
+  if (fieldHeroes.length < 2) {
+    return { squadId: null, reusedExact: false };
+  }
+
+  const fieldUidSet = new Set(fieldHeroes.map((h) => h.uid));
+  const firstSq = fieldHeroes[0].squadId ?? null;
+  if (firstSq !== null && fieldHeroes.every((h) => h.squadId === firstSq)) {
+    const hasOutsider = player.heroes.some(
+      (h) => h.slotIndex !== null && h.squadId === firstSq && !fieldUidSet.has(h.uid),
+    );
+    if (!hasOutsider) {
+      return { squadId: firstSq, reusedExact: true };
+    }
+  }
+
+  const ids: SquadId[] = [1, 2, 3, 4];
+  for (const id of ids) {
+    const members = player.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+    if (members.length === 0) {
+      return { squadId: id, reusedExact: false };
+    }
+  }
+  for (const id of ids) {
+    const members = player.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+    if (members.length > 0 && members.every((m) => fieldUidSet.has(m.uid))) {
+      return { squadId: id, reusedExact: false };
+    }
+  }
+
+  return { squadId: null, reusedExact: false };
+}
+
 export function setHeroesWaypoints(
   state: MatchState,
   player: PlayerState,
   heroUids: string[],
   rawWaypoints: WaypointTarget[],
   detachFromSquad = false,
+  autoFormSquad = false,
 ): CommandResult {
   if (!Array.isArray(heroUids) || heroUids.length === 0) {
     return { ok: false, error: 'Не выбраны герои.' };
@@ -189,11 +228,22 @@ export function setHeroesWaypoints(
 
   let updated = 0;
   const uidSet = new Set(heroUids);
+  const autoFieldUids = autoFormSquad
+    ? player.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid)).map((h) => h.uid)
+    : [];
+  const autoSquadId =
+    autoFormSquad && autoFieldUids.length >= 2
+      ? pickAutoSquadId(player, autoFieldUids).squadId
+      : null;
+  const autoFieldSet = new Set(autoFieldUids);
+
   for (const h of player.heroes) {
     if (!uidSet.has(h.uid)) continue;
     h.waypoints = finalWaypoints.map((w) => ({ ...w }));
     h.route = route;
-    if (detachFromSquad) {
+    if (autoSquadId !== null && autoFieldSet.has(h.uid)) {
+      h.squadId = autoSquadId;
+    } else if (detachFromSquad) {
       h.squadId = null;
     }
     updated++;

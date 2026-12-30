@@ -216,4 +216,97 @@ describe('Permanent Squads (1–4) with Shared Routes', () => {
     expect(p.heroes[0].slotIndex).toBeNull();
     expect(p.heroes[0].squadId).toBeNull();
   });
+
+  it('autoFormSquad creates squad 1, then squad 2, reuses exact match, skips single hero, and preserves full squads', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    const objId = engine.state.map.mapObjects[0].id;
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0),
+      makeHero('h2', 'light_archer', 1),
+      makeHero('h3', 'dark_orc', 2),
+      makeHero('h4', 'dark_bomber', 3),
+      makeHero('h5', 'light_cleric', 4),
+    ];
+
+    // Single hero must NOT auto-create a squad
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h5'],
+        waypoints: [{ kind: 'guard' }],
+        detachFromSquad: true,
+        autoFormSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h5')!.squadId).toBeNull();
+
+    // First batch of 2 ungrouped heroes -> auto Squad 1
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h1', 'h2'],
+        waypoints: [{ kind: 'map_object', objectId: objId }],
+        detachFromSquad: true,
+        autoFormSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h1')!.squadId).toBe(1);
+    expect(p.heroes.find((h) => h.uid === 'h2')!.squadId).toBe(1);
+
+    // Second distinct batch of 2 ungrouped heroes -> auto Squad 2 (Squad 1 intact)
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h3', 'h4'],
+        waypoints: [{ kind: 'castle', playerIndex: 1 }],
+        detachFromSquad: true,
+        autoFormSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h1')!.squadId).toBe(1);
+    expect(p.heroes.find((h) => h.uid === 'h3')!.squadId).toBe(2);
+    expect(p.heroes.find((h) => h.uid === 'h4')!.squadId).toBe(2);
+
+    // Ordering exact same members of Squad 1 reuses Squad 1
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h1', 'h2'],
+        waypoints: [{ kind: 'obelisk' }],
+        detachFromSquad: true,
+        autoFormSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h1')!.squadId).toBe(1);
+    expect(p.heroes.find((h) => h.uid === 'h2')!.squadId).toBe(1);
+    expect(p.heroes.find((h) => h.uid === 'h1')!.waypoints).toEqual([{ kind: 'obelisk' }]);
+
+    // All 4 squads occupied with other remaining members -> does NOT overwrite unrelated squads
+    p.heroes = [
+      makeHero('a1', 'light_paladin', 0, null, { squadId: 1 }),
+      makeHero('a2', 'light_archer', 1, null, { squadId: 1 }),
+      makeHero('b1', 'dark_orc', 2, null, { squadId: 2 }),
+      makeHero('b2', 'dark_bomber', 3, null, { squadId: 2 }),
+      makeHero('c1', 'light_cleric', 4, null, { squadId: 3 }),
+      makeHero('c2', 'dark_rider', 5, null, { squadId: 3 }),
+      makeHero('d1', 'undead_golem', 6, null, { squadId: 4 }),
+      makeHero('d2', 'undead_lich', 7, null, { squadId: 4 }),
+    ];
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['a1', 'b1'],
+        waypoints: [{ kind: 'guard' }],
+        detachFromSquad: true,
+        autoFormSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'a1')!.squadId).toBeNull();
+    expect(p.heroes.find((h) => h.uid === 'b1')!.squadId).toBeNull();
+    expect(p.heroes.find((h) => h.uid === 'a2')!.squadId).toBe(1);
+    expect(p.heroes.find((h) => h.uid === 'b2')!.squadId).toBe(2);
+    expect(p.heroes.find((h) => h.uid === 'c1')!.squadId).toBe(3);
+    expect(p.heroes.find((h) => h.uid === 'd1')!.squadId).toBe(4);
+  });
 });

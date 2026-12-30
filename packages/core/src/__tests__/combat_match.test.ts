@@ -1037,4 +1037,86 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(ramPal.siegeBonus).toBeGreaterThan(0);
     expect(hp3 - t3.hp).toBeCloseTo(ramPal.damage * (1 + ramPal.siegeBonus) * (100 / (100 + 25)), 1);
   });
+
+  it('units cannot target or damage a castle while any of its towers stands, then attack castle once destroyed; Obelisk lightning bypasses towers', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Attacker', isBot: false, faction: 'light' },
+        { id: 'p2', name: 'Defender', isBot: false, faction: 'dark' },
+      ],
+      2026,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p2.fortificationsLevel = 2; // 2 alive towers
+    p1.heroes = [
+      {
+        uid: 'fl1',
+        defId: 'light_angel',
+        star: 3,
+        slotIndex: 0,
+        benchIndex: null,
+        route: 'center',
+        waypoints: [{ kind: 'castle', playerIndex: 1 }],
+        tier2Branch: 'branchA',
+        tier3Branch: 'branchA',
+        artifactId: null,
+        investedGold: 10,
+        purchasedThisRound: false,
+      },
+    ];
+    p2.heroes = [];
+
+    const rng = new SeededRng(2026);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const unit = battle.units.find((u) => u.heroUid === 'fl1')!;
+    const castle = battle.castles.find((c) => c.playerId === 'p2')!;
+    const towers = battle.towers.filter((t) => t.playerId === 'p2');
+    expect(towers.length).toBe(2);
+    for (const t of towers) t.atkTimer = 999;
+
+    // Place flying melee attacker right next to the enemy castle while towers still live
+    unit.x = castle.x + 6.2;
+    unit.z = castle.z;
+    unit.atkTimer = 0;
+
+    // 1) Even with explicit Battle Horn targeting castle, horn redirects to an alive tower
+    const hornRes = castBattleHorn(battle, 'p1', castle.x, castle.z, castle.id, 'castle');
+    expect(hornRes.ok).toBe(true);
+    expect(unit.rallyTargetKind).toBe('tower');
+    expect(towers.some((t) => t.id === unit.rallyTargetId)).toBe(true);
+
+    // 2) Normal targeting & attack steps hit towers and deal 0 damage to castle while any tower lives
+    unit.rallyTimer = 0;
+    unit.rallyTarget = null;
+    unit.rallyMode = null;
+    unit.rallyTargetId = null;
+    unit.rallyTargetKind = null;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(towers.some((t) => t.id === unit.targetId)).toBe(true);
+    expect(castle.roundDamageTaken).toBe(0);
+
+    // 3) Obelisk lightning MUST still hit castles directly even while towers are alive
+    battle.obelisk.ownerPlayerId = 'p1';
+    battle.obelisk.strikeTimer = 0.01;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(castle.roundDamageTaken).toBeGreaterThan(0);
+
+    // 4) Once all towers are destroyed, attacker targets and damages the castle
+    const dmgAfterLightning = castle.roundDamageTaken;
+    battle.obelisk.ownerPlayerId = null;
+    for (const t of towers) {
+      t.alive = false;
+      t.hp = 0;
+    }
+    unit.x = castle.x + 6.2;
+    unit.z = castle.z;
+    unit.atkTimer = 0;
+    unit.targetId = null;
+    for (let i = 0; i < 40 && castle.roundDamageTaken === dmgAfterLightning; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(unit.targetId).toBe(castle.id);
+    expect(castle.roundDamageTaken).toBeGreaterThan(dmgAfterLightning);
+  });
 });

@@ -175,7 +175,14 @@ export class MatchEngine {
       case 'set_route':
         return setHeroRoute(player, cmd.heroUid, cmd.route, this.state.map.playerCount);
       case 'set_waypoints':
-        return setHeroesWaypoints(this.state, player, cmd.heroUids, cmd.waypoints, cmd.detachFromSquad);
+        return setHeroesWaypoints(
+          this.state,
+          player,
+          cmd.heroUids,
+          cmd.waypoints,
+          cmd.detachFromSquad,
+          cmd.autoFormSquad,
+        );
       case 'assign_squad':
         return assignHeroesToSquad(this.state, player, cmd.squadId, cmd.heroUids, cmd.mode);
       case 'clear_squad':
