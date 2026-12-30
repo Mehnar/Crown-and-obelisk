@@ -799,13 +799,11 @@ export function castBattleHorn(
         (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 16,
       );
       if (c) {
-        if (!c.shieldActive) {
+        if (hasAliveTowerForPlayer(battle.towers, c.playerId)) {
+          const nearestTower = findNearestAliveTowerForPlayer(battle.towers, c.playerId, clamped.x, clamped.z);
+          if (nearestTower) setTowerTarget(nearestTower);
+        } else if (!c.shieldActive) {
           setCastleTarget(c);
-        } else {
-          const nearbyTower = battle.towers
-            .filter((t) => t.alive && t.playerId === c.playerId && dist(t.x, t.z, clamped.x, clamped.z) <= 11)
-            .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
-          if (nearbyTower) setTowerTarget(nearbyTower);
         }
       }
     }
@@ -836,7 +834,12 @@ export function castBattleHorn(
           .filter((c) => c.alive && c.playerId !== playerId && !c.shieldActive && dist(c.x, c.z, clamped.x, clamped.z) <= 7.5)
           .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0];
         if (nearCastle) {
-          setCastleTarget(nearCastle);
+          if (hasAliveTowerForPlayer(battle.towers, nearCastle.playerId)) {
+            const nearestTower = findNearestAliveTowerForPlayer(battle.towers, nearCastle.playerId, clamped.x, clamped.z);
+            if (nearestTower) setTowerTarget(nearestTower);
+          } else {
+            setCastleTarget(nearCastle);
+          }
         } else {
           const nearObj = battle.mapObjects
             .filter((o) => dist(o.x, o.z, clamped.x, clamped.z) <= o.captureRadius)
@@ -1489,7 +1492,12 @@ export function stepBattle(
         const c = battle.castles.find(
           (ca) => ca.id === u.rallyTargetId && ca.alive && ca.playerId !== u.playerId && !ca.shieldActive,
         );
-        return c ? { kind: 'castle', id: c.id, x: c.x, z: c.z, extraRadius: 5.45, castle: c } : null;
+        if (!c) return null;
+        if (hasAliveTowerForPlayer(battle.towers, c.playerId)) {
+          const guardTower = findNearestAliveTowerForPlayer(battle.towers, c.playerId, u.x, u.z);
+          return guardTower ? { kind: 'tower', id: guardTower.id, x: guardTower.x, z: guardTower.z, extraRadius: 2.55, tower: guardTower } : null;
+        }
+        return { kind: 'castle', id: c.id, x: c.x, z: c.z, extraRadius: 5.45, castle: c };
       }
       const tu = unitById.get(u.rallyTargetId);
       if (tu && tu.alive && tu.playerId !== u.playerId) {
@@ -2617,6 +2625,17 @@ function selectTarget(
     }
   }
 
+  if (bestCastle && hasAliveTowerForPlayer(towers, bestCastle.playerId)) {
+    const guardTower =
+      bestTower && bestTower.playerId === bestCastle.playerId
+        ? bestTower
+        : findNearestAliveTowerForPlayer(towers, bestCastle.playerId, u.x, u.z);
+    if (guardTower) {
+      return { kind: 'tower', id: guardTower.id, x: guardTower.x, z: guardTower.z, extraRadius: 2.55, tower: guardTower };
+    }
+    return null;
+  }
+
   if (bestTower && bestTowerD < bestCastleD + 6) {
     return { kind: 'tower', id: bestTower.id, x: bestTower.x, z: bestTower.z, extraRadius: 2.55, tower: bestTower };
   }
@@ -2768,7 +2787,7 @@ function performUnitAttack(
   } else if (target.kind === 'castle' && target.castle && target.castle.alive) {
     const obSiege = battle.obelisk.ownerPlayerId === u.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = u.role === 'summon' ? 0.35 : 1.0;
-    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + hornSiege + obSiege) * 0.06 * summonMult);
+    applyDamageToCastle(battle, target.castle, dmg * (1 + u.siegeBonus + hornSiege + obSiege) * 0.06 * summonMult, true);
   }
 }
 
@@ -2812,7 +2831,7 @@ function resolveProjectileImpact(
     const obSiege = battle.obelisk.ownerPlayerId === p.playerId ? BALANCE.obeliskSiegeBonus : 0;
     const summonMult = p.fromSummon || source?.role === 'summon' ? 0.35 : 1.0;
     if (c && c.alive) {
-      applyDamageToCastle(battle, c, p.damage * (1 + p.siegeBonus + obSiege) * 0.06 * summonMult);
+      applyDamageToCastle(battle, c, p.damage * (1 + p.siegeBonus + obSiege) * 0.06 * summonMult, true);
     }
     return;
   }
@@ -3025,8 +3044,37 @@ function handleUnitDeath(
   }
 }
 
-function applyDamageToCastle(battle: BattleState, castle: CastleEntity, amount: number): number {
+function hasAliveTowerForPlayer(towers: TowerEntity[], playerId: string): boolean {
+  return towers.some((t) => t.alive && t.playerId === playerId);
+}
+
+function findNearestAliveTowerForPlayer(
+  towers: TowerEntity[],
+  playerId: string,
+  x: number,
+  z: number,
+): TowerEntity | null {
+  let best: TowerEntity | null = null;
+  let bestD = Infinity;
+  for (const t of towers) {
+    if (!t.alive || t.playerId !== playerId) continue;
+    const d = dist(x, z, t.x, t.z);
+    if (d < bestD) {
+      bestD = d;
+      best = t;
+    }
+  }
+  return best;
+}
+
+function applyDamageToCastle(
+  battle: BattleState,
+  castle: CastleEntity,
+  amount: number,
+  requireNoAliveTowers = false,
+): number {
   if (!castle.alive || castle.shieldActive || amount <= 0) return 0;
+  if (requireNoAliveTowers && hasAliveTowerForPlayer(battle.towers, castle.playerId)) return 0;
   const roundCap = getRoundCastleDamageCap(battle.round);
   const remainingCap = Math.max(0, roundCap - castle.roundDamageTaken);
   const actual = Math.min(remainingCap, amount);

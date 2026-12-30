@@ -289,17 +289,47 @@ function clearSquadCmd(squadId: SquadId): void {
   syncHud();
 }
 
+function pickClientAutoSquadId(
+  snapshot: ClientSnapshot,
+  fieldUids: string[],
+): { squadId: SquadId | null; reusedExact: boolean } {
+  const uidSet = new Set(fieldUids);
+  const fieldHeroes = snapshot.self.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid));
+  if (fieldHeroes.length < 2) {
+    return { squadId: null, reusedExact: false };
+  }
+  const fieldUidSet = new Set(fieldHeroes.map((h) => h.uid));
+  const firstSq = fieldHeroes[0].squadId ?? null;
+  if (firstSq !== null && fieldHeroes.every((h) => h.squadId === firstSq)) {
+    const hasOutsider = snapshot.self.heroes.some(
+      (h) => h.slotIndex !== null && h.squadId === firstSq && !fieldUidSet.has(h.uid),
+    );
+    if (!hasOutsider) {
+      return { squadId: firstSq, reusedExact: true };
+    }
+  }
+  const ids: SquadId[] = [1, 2, 3, 4];
+  for (const id of ids) {
+    const members = snapshot.self.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+    if (members.length === 0) {
+      return { squadId: id, reusedExact: false };
+    }
+  }
+  for (const id of ids) {
+    const members = snapshot.self.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+    if (members.length > 0 && members.every((m) => fieldUidSet.has(m.uid))) {
+      return { squadId: id, reusedExact: false };
+    }
+  }
+  return { squadId: null, reusedExact: false };
+}
+
 function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
   if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || selectedHeroUids.size === 0) return;
   const uids = [...selectedHeroUids].filter((uid) => currentSnapshot!.self.heroes.some((h) => h.uid === uid));
   if (uids.length === 0) return;
-  const detachFromSquad = activeSquadId === null;
-  const detached = detachFromSquad
-    ? uids
-        .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
-        .filter((h): h is NonNullable<typeof h> => Boolean(h && h.squadId !== null))
-    : [];
 
+  let nextWps: WaypointTarget[];
   if (appendNext) {
     const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
     const cur: WaypointTarget[] =
@@ -312,18 +342,61 @@ function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
       syncHud();
       return;
     }
-    const nextWps: WaypointTarget[] =
+    nextWps =
       cur.length < BALANCE.maxWaypoints
         ? [...cur, target]
         : [...cur.slice(0, BALANCE.maxWaypoints - 1), target];
-    sound.click();
-    net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: nextWps, detachFromSquad });
   } else {
     appendWaypointMode = false;
     scene.setAppendWaypointMode(false);
-    sound.click();
-    net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: [target], detachFromSquad });
+    nextWps = [target];
   }
+
+  const fieldUids = uids.filter((uid) =>
+    currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
+  );
+
+  if (activeSquadId === null && fieldUids.length >= 2) {
+    const auto = pickClientAutoSquadId(currentSnapshot, fieldUids);
+    sound.click();
+    net.sendPlanning({
+      type: 'set_waypoints',
+      heroUids: uids,
+      waypoints: nextWps,
+      detachFromSquad: true,
+      autoFormSquad: true,
+    });
+    if (auto.squadId !== null) {
+      activeSquadId = auto.squadId;
+      selectedHeroUids = new Set(fieldUids);
+      if (!auto.reusedExact) {
+        showToast(
+          `Создан Отряд ${auto.squadId} (${fieldUids.length} ${pluralHero(fieldUids.length)})`,
+          'success',
+          `Общий маршрут: ${formatRouteSummary(nextWps, currentSnapshot)} • Клавиша ${auto.squadId} — выбрать`,
+        );
+      }
+      scene.applySnapshot(currentSnapshot, selectedHeroUids);
+    } else {
+      showToast(
+        'Все 4 отряда заняты — маршрут задан без отряда',
+        'warn',
+        'Освободите слот (ПКМ по чипу 1–4) или нажмите Ctrl+1–4 для перезаписи',
+      );
+    }
+    syncHud();
+    return;
+  }
+
+  const detachFromSquad = activeSquadId === null;
+  const detached = detachFromSquad
+    ? uids
+        .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
+        .filter((h): h is NonNullable<typeof h> => Boolean(h && h.squadId !== null))
+    : [];
+
+  sound.click();
+  net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: nextWps, detachFromSquad });
 
   if (detached.length === 1) {
     const h = detached[0];
@@ -386,7 +459,7 @@ function buildPlanningHint(snapshot: ClientSnapshot): string {
     snapshot.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
   );
   if (fieldSelected.length >= 2) {
-    return `Выделено ${fieldSelected.length} ${pluralHero(fieldSelected.length)}: Ctrl+1–4 сохранить в отряд • Shift+1–4 добавить • ПКМ — общий маршрут • Esc — снять`;
+    return `Выделено ${fieldSelected.length} ${pluralHero(fieldSelected.length)}: ПКМ по карте — сразу соберёт в отряд и задаст маршрут • Ctrl+1–4 — выбрать слот • Esc — снять`;
   }
   const singleSel = getSingleSelectedUid();
   if (singleSel) {

@@ -1145,6 +1145,7 @@ function trySmartBattleHorn(battle: BattleState, bot: PlayerState): void {
     }
     for (const c of battle.castles) {
       if (!c.alive || c.playerId === bot.id || c.shieldActive) continue;
+      if (battle.towers.some((t) => t.alive && t.playerId === c.playerId)) continue;
       const near = myHeroes.filter((u) => Math.hypot(u.x - c.x, u.z - c.z) <= 22).length;
       if (near >= 2) {
         castBattleHorn(battle, bot.id, c.x, c.z, c.id, 'castle');

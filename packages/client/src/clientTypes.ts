@@ -468,7 +468,7 @@ export type PlanningCommand =
   | { type: 'place_hero'; heroUid: string; slotIndex: number }
   | { type: 'move_to_bench'; heroUid: string }
   | { type: 'set_route'; heroUid: string; route: RouteId }
-  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[]; detachFromSquad?: boolean }
+  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[]; detachFromSquad?: boolean; autoFormSquad?: boolean }
   | { type: 'assign_squad'; squadId: SquadId; heroUids: string[]; mode: 'set' | 'add' | 'remove' }
   | { type: 'clear_squad'; squadId: SquadId }
   | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
