@@ -23,7 +23,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     icon: '👑',
     bullets: [
       `В углу — <strong>Замок (${BALANCE.startingHp} HP)</strong> и <strong>Башни</strong> (<strong>×2.5</strong> урона по призывам). Река отделяет сектора: <strong>N</strong> больших каменных мостов ведут к Обелиску (в сторону каждого замка) и ровно <strong>по 2 малых деревянных моста</strong> — к каждому объекту от соседних замков.`,
-      `<strong>Обелиск в центре</strong> сбрасывается каждый раунд: захват ${BALANCE.obeliskCaptureSec}с, <strong>+${BALANCE.obeliskStrikeGold}g</strong> при захвате и каждые ${BALANCE.obeliskStrikeIntervalSec}с (до ${BALANCE.obeliskMaxGoldPerRound}g), <strong>-${BALANCE.obeliskStrikeDamage} HP</strong> молнии и бафф <strong>+${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон / +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор. / +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада</strong>.`,
+      `<strong>Обелиск в центре</strong> сбрасывается каждый раунд: захват и перезахват с нуля (0%→100%) ${BALANCE.obeliskCaptureSec}с (откат чужого прогресса ×1.4), <strong>+${BALANCE.obeliskStrikeGold}g</strong> при захвате и каждые ${BALANCE.obeliskStrikeIntervalSec}с (до ${BALANCE.obeliskMaxGoldPerRound}g), <strong>-${BALANCE.obeliskStrikeDamage} HP</strong> молнии и бафф <strong>+${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон / +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор. / +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада</strong>.`,
       `На реке генерируются уникальные объекты (${MAP_OBJECTS.map((o) => o.shortName).join(', ')}) — захват ${BALANCE.mapObjectCaptureSec}с, контроль <strong>сохраняется между раундами</strong>!`,
     ],
     highlightSelectors: [],
@@ -199,7 +199,7 @@ export class OnboardingModal {
         <div class="guide-section">
           <h4>🔷 Главный Обелиск (центр)</h4>
           <ul class="onb-list">
-            <li>Сбрасывается каждый раунд. Захват: <strong>${BALANCE.obeliskCaptureSec}с</strong> (присутствие врага ставит захват в <em>спорный</em>).</li>
+            <li>Сбрасывается каждый раунд. Захват: <strong>${BALANCE.obeliskCaptureSec}с</strong> (присутствие врага ставит захват в <em>спорный</em>). Перезахват чужого Обелиска идёт с нуля (<strong>0% → 100%</strong>); прежний владелец сохраняет контроль, бафф и молнии до 100%. Откат чужого прогресса идёт в <strong>×1.4</strong> быстрее.</li>
             <li>Приносит <strong>+${BALANCE.obeliskStrikeGold}g</strong> при захвате и каждые <strong>${BALANCE.obeliskStrikeIntervalSec}с</strong> (до <strong>${BALANCE.obeliskMaxGoldPerRound}g</strong> за раунд), бьёт молнией по вражеским замкам (<strong>-${BALANCE.obeliskStrikeDamage} HP</strong>).</li>
             <li>Бафф армии: <strong>+${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон</strong>, <strong>+${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скорость</strong>, <strong>+${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада</strong>.</li>
           </ul>

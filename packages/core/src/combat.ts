@@ -2183,34 +2183,50 @@ function updateObelisk(
       (player?.doctrines.includes('obelisk_seal') ? 1.35 : 1.0) *
       (uncontestedFastCapture ? 1.75 : 1.0);
 
-    if (ob.ownerPlayerId === pid) {
+    const completeCapture = (): void => {
+      ob.ownerPlayerId = pid;
       ob.capturingPlayerId = null;
       ob.progress = 1;
-    } else if (ob.capturingPlayerId === pid || ob.capturingPlayerId === null) {
-      ob.capturingPlayerId = pid;
-      ob.progress = Math.min(1, ob.progress + (dt / BALANCE.obeliskCaptureSec) * captureMult);
-      if (ob.progress >= 1) {
-        ob.ownerPlayerId = pid;
-        ob.capturingPlayerId = null;
-        ob.strikeTimer = BALANCE.obeliskStrikeIntervalSec;
-        // Award immediate +2g on capture completion (respecting max cap per round)
-        const owner = players.find((p) => p.id === pid);
-        const earned = ob.goldEarnedThisRound[pid] ?? 0;
-        if (earned < BALANCE.obeliskMaxGoldPerRound) {
-          const delta = Math.min(BALANCE.obeliskStrikeGold, BALANCE.obeliskMaxGoldPerRound - earned);
-          ob.goldEarnedThisRound[pid] = earned + delta;
-          battle.vfxQueue.push({
-            type: 'gold_gain',
-            playerId: pid,
-            playerIndex: owner?.playerIndex,
-            x: ob.x,
-            z: ob.z,
-            amount: delta,
-            color: '#fbbf24',
-            text: `+${delta}g`,
-          });
-        }
+      ob.strikeTimer = BALANCE.obeliskStrikeIntervalSec;
+      // Award immediate +2g on capture completion (respecting max cap per round)
+      const owner = players.find((p) => p.id === pid);
+      const earned = ob.goldEarnedThisRound[pid] ?? 0;
+      if (earned < BALANCE.obeliskMaxGoldPerRound) {
+        const delta = Math.min(BALANCE.obeliskStrikeGold, BALANCE.obeliskMaxGoldPerRound - earned);
+        ob.goldEarnedThisRound[pid] = earned + delta;
+        battle.vfxQueue.push({
+          type: 'gold_gain',
+          playerId: pid,
+          playerIndex: owner?.playerIndex,
+          x: ob.x,
+          z: ob.z,
+          amount: delta,
+          color: '#fbbf24',
+          text: `+${delta}g`,
+        });
       }
+    };
+
+    if (ob.ownerPlayerId === pid) {
+      if (ob.capturingPlayerId !== null && ob.capturingPlayerId !== pid) {
+        ob.progress = Math.max(0, ob.progress - (dt / BALANCE.obeliskCaptureSec) * captureMult * 1.4);
+        if (ob.progress <= 0) {
+          ob.capturingPlayerId = null;
+          ob.progress = 1;
+        }
+      } else {
+        ob.capturingPlayerId = null;
+        ob.progress = 1;
+      }
+    } else if (ob.capturingPlayerId === null) {
+      // Starting capture or recapture of an enemy-owned Obelisk from zero
+      ob.capturingPlayerId = pid;
+      ob.progress = 0;
+      ob.progress = Math.min(1, ob.progress + (dt / BALANCE.obeliskCaptureSec) * captureMult);
+      if (ob.progress >= 1) completeCapture();
+    } else if (ob.capturingPlayerId === pid) {
+      ob.progress = Math.min(1, ob.progress + (dt / BALANCE.obeliskCaptureSec) * captureMult);
+      if (ob.progress >= 1) completeCapture();
     } else {
       ob.progress = Math.max(0, ob.progress - (dt / BALANCE.obeliskCaptureSec) * captureMult * 1.4);
       if (ob.progress <= 0) ob.capturingPlayerId = pid;

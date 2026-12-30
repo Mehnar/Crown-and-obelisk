@@ -248,17 +248,22 @@ export class BattleHUD {
     this.obeliskEl.style.display = 'flex';
     const owner = snapshot.players.find((p) => p.id === frame.obelisk.ownerPlayerId);
     const capturer = snapshot.players.find((p) => p.id === frame.obelisk.capturingPlayerId);
+    const isRecapturing = Boolean(owner && capturer && capturer.id !== owner.id);
     const barColor = frame.obelisk.contested
       ? '#f59e0b'
-      : owner?.color ?? capturer?.color ?? '#38bdf8';
+      : isRecapturing
+        ? capturer!.color
+        : owner?.color ?? capturer?.color ?? '#38bdf8';
     const label = frame.obelisk.contested
       ? 'ОБЕЛИСК: СПОРНЫЙ'
-      : owner
-        ? `ОБЕЛИСК: ${owner.name}`
-        : capturer
-          ? `ЗАХВАТ: ${capturer.name}`
-          : 'ОБЕЛИСК: НЕЙТРАЛЕН';
-    const pct = owner ? 100 : Math.round(frame.obelisk.progress * 100);
+      : isRecapturing
+        ? `ПЕРЕЗАХВАТ: ${capturer!.name} (влад. ${owner!.name})`
+        : owner
+          ? `ОБЕЛИСК: ${owner.name}`
+          : capturer
+            ? `ЗАХВАТ: ${capturer.name}`
+            : 'ОБЕЛИСК: НЕЙТРАЛЕН';
+    const pct = owner && !isRecapturing ? 100 : Math.round(frame.obelisk.progress * 100);
 
     const selfCitadel = CITADEL_MAP[snapshot.self.citadelFaction ?? 'light'];
     const rushDur = selfCitadel?.openingRushSec ?? 0;
