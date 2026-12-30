@@ -16,26 +16,26 @@ export const ARENA_HEX_RADIUS = 2.2;
 const SQRT3 = Math.sqrt(3);
 
 // Player 0 (bottom, +Z, angle = PI/2) 5x3 deployment slots on the unified pointy-top hex lattice.
-// Matches castleRingRadius = 42 with generous clearance from Obelisk (>=19.8) and Towers (>=5.8).
+// Matches castleRingRadius = 58 with generous clearance from Obelisk (>=25.5) and Towers (>=11.2).
 const BASE_SLOT_AXIAL: ReadonlyArray<{ row: number; col: number; q: number; r: number }> = [
-  // row 0 = front (r = 6)
-  { row: 0, col: 0, q: -5, r: 6 },
-  { row: 0, col: 1, q: -4, r: 6 },
-  { row: 0, col: 2, q: -3, r: 6 },
-  { row: 0, col: 3, q: -2, r: 6 },
-  { row: 0, col: 4, q: -1, r: 6 },
-  // row 1 = mid (r = 7)
-  { row: 1, col: 0, q: -6, r: 7 },
-  { row: 1, col: 1, q: -5, r: 7 },
-  { row: 1, col: 2, q: -4, r: 7 },
-  { row: 1, col: 3, q: -3, r: 7 },
-  { row: 1, col: 4, q: -2, r: 7 },
-  // row 2 = back (r = 8)
-  { row: 2, col: 0, q: -6, r: 8 },
-  { row: 2, col: 1, q: -5, r: 8 },
-  { row: 2, col: 2, q: -4, r: 8 },
-  { row: 2, col: 3, q: -3, r: 8 },
-  { row: 2, col: 4, q: -2, r: 8 },
+  // row 0 = front (r = 10)
+  { row: 0, col: 0, q: -7, r: 10 },
+  { row: 0, col: 1, q: -6, r: 10 },
+  { row: 0, col: 2, q: -5, r: 10 },
+  { row: 0, col: 3, q: -4, r: 10 },
+  { row: 0, col: 4, q: -3, r: 10 },
+  // row 1 = mid (r = 11)
+  { row: 1, col: 0, q: -8, r: 11 },
+  { row: 1, col: 1, q: -7, r: 11 },
+  { row: 1, col: 2, q: -6, r: 11 },
+  { row: 1, col: 3, q: -5, r: 11 },
+  { row: 1, col: 4, q: -4, r: 11 },
+  // row 2 = back (r = 12)
+  { row: 2, col: 0, q: -8, r: 12 },
+  { row: 2, col: 1, q: -7, r: 12 },
+  { row: 2, col: 2, q: -6, r: 12 },
+  { row: 2, col: 3, q: -5, r: 12 },
+  { row: 2, col: 4, q: -4, r: 12 },
 ];
 
 /** Converts pointy-top axial hex coordinates (q, r) to world (x, z). */
@@ -183,10 +183,10 @@ export function generateArenaMap(
   const hexMap = new Map<string, ArenaHexTile>();
   const towerProtectedKeys = new Set<string>();
 
-  for (let q = -16; q <= 16; q++) {
-    for (let r = -16; r <= 16; r++) {
+  for (let q = -23; q <= 23; q++) {
+    for (let r = -23; r <= 23; r++) {
       const s = -q - r;
-      if (Math.abs(s) > 16) continue;
+      if (Math.abs(s) > 23) continue;
       const pos = hexToWorld(q, r);
       const dist = Math.hypot(pos.x, pos.z);
       const key = hexKey(q, r);
@@ -205,7 +205,7 @@ export function generateArenaMap(
       const isSlot = slotOwner !== undefined;
       const isCastlePad = nearestCastleDist <= 8.6;
       const isObelisk = dist <= 8.2;
-      const insideShape = dist <= 48.0;
+      const insideShape = dist <= BALANCE.arenaRadius - 4.0;
 
       if (!isSlot && !isCastlePad && !isObelisk && !insideShape) continue;
 
@@ -245,7 +245,7 @@ export function generateArenaMap(
 
   // Step 1: Select n unique neutral objects & place symmetrically on bisectors between castles
   const pickedDefs = rng.shuffle([...MAP_OBJECTS]).slice(0, n);
-  const objRadius = n === 2 ? 28.0 : n === 3 ? 30.0 : 31.0;
+  const objRadius = n === 2 ? 38.0 : n === 3 ? 40.0 : 42.0;
   const mapObjects: MapObjectPlacement[] = [];
 
   for (let i = 0; i < n; i++) {
@@ -467,8 +467,8 @@ export function generateArenaMap(
     const sectorCandidates = () =>
       hexTiles.filter((t) => isEligibleObsHex(t, i));
 
-    // Place 1–2 rock clusters (guaranteed >= 1 per sector, size 2 or 3 contiguous hexes)
-    const desiredRockClusters = rng.next() < 0.45 ? 2 : 1;
+    // Place 2–3 rock clusters (guaranteed >= 1 per sector, size 2 or 3 contiguous hexes)
+    const desiredRockClusters = rng.next() < 0.5 ? 3 : 2;
     let rocksPlaced = 0;
     for (let rc = 0; rc < desiredRockClusters; rc++) {
       const targetSize = rng.next() < 0.5 ? 2 : 3;
@@ -548,8 +548,8 @@ export function generateArenaMap(
       }
     }
 
-    // Place 2–3 tree seeds (guaranteed >= 1 per sector), each with 25% chain chance (max 4 per grove)
-    const desiredTreeSeeds = rng.next() < 0.5 ? 2 : 3;
+    // Place 3–4 tree seeds (guaranteed >= 1 per sector), each with 25% chain chance (max 4 per grove)
+    const desiredTreeSeeds = rng.next() < 0.5 ? 4 : 3;
     let treesPlaced = 0;
     for (let tc = 0; tc < desiredTreeSeeds; tc++) {
       const pool = sectorCandidates();
@@ -662,7 +662,7 @@ function ensureSectorsIsolatedByRiver(
   // Explicitly thicken seam between moat ring and every river arm + outer boundary edge
   for (let i = 0; i < n; i++) {
     const beta = Math.PI / 2 + ((i + 0.5) * 2 * Math.PI) / n;
-    for (let r = 11.5; r <= 48.0; r += 1.0) {
+    for (let r = 11.5; r <= BALANCE.arenaRadius - 2.0; r += 1.0) {
       const obj = mapObjects[i];
       const ang = beta + riverAngleOffset(r);
       const px = Math.cos(ang) * r;

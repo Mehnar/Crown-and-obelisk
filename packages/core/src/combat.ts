@@ -527,7 +527,7 @@ function spawnHeroUnit(
 
   const resolvedWaypoints: WaypointTarget[] =
     h.waypoints && h.waypoints.length > 0
-      ? h.waypoints.slice(0, 2).map((w) => ({ ...w }))
+      ? h.waypoints.slice(0, BALANCE.maxWaypoints).map((w) => ({ ...w }))
       : routeToWaypoints(h.route, player.playerIndex, playerCount);
 
   return {
@@ -1364,7 +1364,7 @@ export function stepBattle(
         battle.elapsedSec >= 14.0 ||
         battle.suddenDeathActive);
 
-    // Advance through completed waypoints (up to 2 ordered destinations)
+    // Advance through completed waypoints (up to BALANCE.maxWaypoints ordered destinations)
     while (u.waypointIndex < u.waypoints.length) {
       const wp = u.waypoints[u.waypointIndex];
       if (isWaypointComplete(wp, u, battle, guardReleased)) {
@@ -2238,14 +2238,19 @@ function selectTarget(
 
   const isEnemyReachableOnGround = isEnemyReachableCommitted;
 
+  const hasUnshieldedEnemyCastle = castles.some(
+    (c) => c.alive && c.playerId !== u.playerId && !c.shieldActive,
+  );
+  const huntAllEnemies = suddenDeathActive || (allWaypointsDone && !hasUnshieldedEnemyCastle);
+
   const canEngageUnit = (e: UnitEntity, d: number): boolean => {
-    if (!isMeleeGround || allWaypointsDone || isSiegeRush) return true;
+    if (!isMeleeGround || huntAllEnemies || isSiegeRush) return true;
     if (d <= u.range + e.radius + 0.6) return true;
     return isEnemyReachableCommitted(e, d) && !navGrid.doesSegmentCrossRiver(u.x, u.z, e.x, e.z);
   };
 
   const isRangedTraveling =
-    !allWaypointsDone && !suddenDeathActive && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
+    !huntAllEnemies && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
 
   // Fight-to-the-death target commitment:
   // Once engaged with an alive reachable enemy, fight until one dies — unless out of range and a different enemy intercepts inside weapon range!
@@ -2290,12 +2295,12 @@ function selectTarget(
   }
 
   // Skirmish engagement radius:
-  // - All waypoints done / sudden death -> hunt nearest enemy across the ENTIRE map (999)
+  // - No unshielded enemy castles left (or sudden death) -> hunt nearest enemy across the ENTIRE map (999)
   // - Guard -> defend castle area (15.0)
-  // - Ranged traveling outside objective zone -> only engage enemies strictly inside weapon range
-  // - Melee traveling -> BALANCE.meleeEngageRange (7.0)
+  // - Ranged traveling (incl. post-waypoint march to castle) -> only engage enemies strictly inside weapon range
+  // - Melee traveling (incl. post-waypoint march to castle) -> BALANCE.meleeEngageRange (7.0)
   const aggroRange =
-    allWaypointsDone || suddenDeathActive
+    huntAllEnemies
       ? 999
       : activeWaypoint?.kind === 'guard'
         ? 15.0
@@ -2326,7 +2331,7 @@ function selectTarget(
       if (
         u.prioritizeBackline &&
         (e.classes.includes('ranged') || e.classes.includes('mage')) &&
-        d <= (allWaypointsDone ? 18.0 : maxDist) &&
+        d <= (huntAllEnemies ? 18.0 : maxDist) &&
         d < bestBackD
       ) {
         bestBackD = d;
@@ -2336,7 +2341,7 @@ function selectTarget(
         bestUnitD = d;
         bestUnit = e;
       }
-    } else if (allWaypointsDone || isSiegeRush) {
+    } else if (huntAllEnemies || isSiegeRush) {
       if (
         u.prioritizeBackline &&
         (e.classes.includes('ranged') || e.classes.includes('mage')) &&
@@ -2356,10 +2361,10 @@ function selectTarget(
   if (bestBack) return { kind: 'unit', id: bestBack.id, x: bestBack.x, z: bestBack.z, extraRadius: bestBack.radius, unit: bestBack };
   if (bestUnit) return { kind: 'unit', id: bestUnit.id, x: bestUnit.x, z: bestUnit.z, extraRadius: bestUnit.radius, unit: bestUnit };
 
-  // Universal ally skirmish assist: ANY unit (melee, flying, or ranged) joins an ally fighting within attack/engage radius
-  if (!allWaypointsDone && activeWaypoint?.kind !== 'guard') {
-    const assistCheckRadius = Math.max(u.range + 1.5, BALANCE.meleeEngageRange);
-    const maxAssistEnemyDist = u.range > 3.5 ? u.range + 14.0 : 14.0;
+  // Universal ally skirmish assist: ANY unit (melee, flying, or ranged) joins an ally fighting nearby
+  if (!huntAllEnemies && activeWaypoint?.kind !== 'guard') {
+    const assistCheckRadius = u.range > 3.5 ? u.range : BALANCE.meleeEngageRange;
+    const maxAssistEnemyDist = u.range > 3.5 ? u.range + 4.5 : 10.5;
     let assistTarget: UnitEntity | null = null;
     let assistDist = Infinity;
     for (const ally of livingUnits) {
@@ -2395,7 +2400,7 @@ function selectTarget(
 
   if (loneRangedOnCastle && liveNeighborTower) {
     let rearBest: UnitEntity | null = null;
-    let rearBestD = 50.0;
+    let rearBestD = 65.0;
     for (const e of livingUnits) {
       if (!e.alive || e.playerId === u.playerId) continue;
       const inEnemyTowerZone = towers.some(
@@ -2419,7 +2424,7 @@ function selectTarget(
   // - Otherwise (moving to object/obelisk/guard) -> don't detour into castles
   const structureAggro =
     allWaypointsDone || isSiegeRush
-      ? 140
+      ? 200
       : finishingCapture && (activeWaypoint?.kind === 'obelisk' || activeWaypoint?.kind === 'map_object')
         ? 0
         : activeWaypoint?.kind === 'castle'
@@ -2427,18 +2432,6 @@ function selectTarget(
           : 0;
 
   if (structureAggro <= 0) return null;
-
-  let bestTower: TowerEntity | null = null;
-  let bestTowerD = structureAggro;
-  for (const t of towers) {
-    if (!t.alive || t.playerId === u.playerId) continue;
-    const d = dist(u.x, u.z, t.x, t.z);
-    if (preferredActive && t.playerIndex !== preferredIdx && d > 12) continue;
-    if (d <= bestTowerD) {
-      bestTowerD = d;
-      bestTower = t;
-    }
-  }
 
   let bestCastle: CastleEntity | null = null;
   let bestCastleD = structureAggro;
@@ -2449,6 +2442,24 @@ function selectTarget(
     if (d <= bestCastleD) {
       bestCastleD = d;
       bestCastle = c;
+    }
+  }
+
+  const towerPreferredIdx = preferredActive
+    ? preferredIdx
+    : allWaypointsDone || isSiegeRush
+      ? (bestCastle?.playerIndex ?? null)
+      : null;
+
+  let bestTower: TowerEntity | null = null;
+  let bestTowerD = structureAggro;
+  for (const t of towers) {
+    if (!t.alive || t.playerId === u.playerId) continue;
+    const d = dist(u.x, u.z, t.x, t.z);
+    if (towerPreferredIdx !== null && t.playerIndex !== towerPreferredIdx && d > 12) continue;
+    if (d <= bestTowerD) {
+      bestTowerD = d;
+      bestTower = t;
     }
   }
 

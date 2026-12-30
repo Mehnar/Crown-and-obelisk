@@ -300,6 +300,7 @@ export interface BalanceConfig {
   shopSlots: number;
   benchSlots: number;
   fieldSlotsCount: number;
+  maxWaypoints: number;
   sellRefundRatio: number;
   freeRepositionsPerRound: number;
   extraRepositionCost: number;

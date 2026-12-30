@@ -53,7 +53,7 @@ mapObjTipEl.className = 'map-obj-tip';
 mapObjTipEl.style.display = 'none';
 
 const HINT_PLANNING =
-  'Ctrl/⌘+ЛКМ или рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: Точка ② • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила';
+  `Ctrl/⌘+ЛКМ или рамка: Выбор отряда • ПКМ: Точка ① • Shift+ПКМ: +Точка (до ${BALANCE.maxWaypoints}) • ПКМ по герою: В резерв • WASD/ПКМ-драг: Камера • R: Реролл • F: Ратуша • G: Готов • H: Правила`;
 const HINT_BATTLE =
   '[1] Боевой рог (объект/Обелиск: захват с возвратом • башня/замок: прорыв • враг: фокус • земля: сбор) • [2] Магия • WASD/ПКМ-драг: Камера • H: Правила';
 const HINT_SPECTATOR =
@@ -74,18 +74,27 @@ function getSingleSelectedUid(): string | null {
   return selectedHeroUids.size === 1 ? [...selectedHeroUids][0] : null;
 }
 
-function applyWaypointOrder(target: WaypointTarget, appendSecond: boolean): void {
+function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
   if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || selectedHeroUids.size === 0) return;
   const uids = [...selectedHeroUids].filter((uid) => currentSnapshot!.self.heroes.some((h) => h.uid === uid));
   if (uids.length === 0) return;
 
-  if (appendSecond) {
+  if (appendNext) {
     const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
-    const baseFirst: WaypointTarget =
-      firstHero?.waypoints && firstHero.waypoints.length > 0 ? firstHero.waypoints[0] : { kind: 'obelisk' };
-    const nextWps: WaypointTarget[] = sameWp(baseFirst, target) ? [baseFirst] : [baseFirst, target];
+    const cur: WaypointTarget[] =
+      firstHero?.waypoints && firstHero.waypoints.length > 0
+        ? [...firstHero.waypoints]
+        : [{ kind: 'obelisk' }];
     appendWaypointMode = false;
     scene.setAppendWaypointMode(false);
+    if (sameWp(cur[cur.length - 1], target)) {
+      syncHud();
+      return;
+    }
+    const nextWps: WaypointTarget[] =
+      cur.length < BALANCE.maxWaypoints
+        ? [...cur, target]
+        : [...cur.slice(0, BALANCE.maxWaypoints - 1), target];
     sound.click();
     net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: nextWps });
   } else {
@@ -207,7 +216,7 @@ const scene = new SceneManager(canvasRoot, {
       if (info.objectId === `castle_${currentSnapshot.self.playerIndex}`) {
         actionHint = '<div class="mot-hint">ПКМ: 🛡 Охрана замка</div>';
       } else if (!info.objectId.startsWith('tower_')) {
-        actionHint = '<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: Точка ②</div>';
+        actionHint = `<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: +Точка (до ${BALANCE.maxWaypoints})</div>`;
       }
     }
     mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${actionHint}`;
@@ -451,16 +460,23 @@ const planningHud = new PlanningHUD(
     onAssignWaypoint(target, appendSecond) {
       applyWaypointOrder(target, appendSecond);
     },
-    onClearSecondWaypoint() {
+    onRemoveWaypointAt(index) {
       if (!currentSnapshot || selectedHeroUids.size === 0) return;
       const uids = [...selectedHeroUids];
       const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
-      const baseFirst: WaypointTarget =
-        firstHero?.waypoints && firstHero.waypoints.length > 0 ? firstHero.waypoints[0] : { kind: 'obelisk' };
+      const cur: WaypointTarget[] =
+        firstHero?.waypoints && firstHero.waypoints.length > 0
+          ? [...firstHero.waypoints]
+          : [{ kind: 'obelisk' }];
+      const nextWps = cur.filter((_, i) => i !== index);
       appendWaypointMode = false;
       scene.setAppendWaypointMode(false);
       sound.click();
-      net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: [baseFirst] });
+      net.sendPlanning({
+        type: 'set_waypoints',
+        heroUids: uids,
+        waypoints: nextWps.length > 0 ? nextWps : [{ kind: 'obelisk' }],
+      });
     },
     onClearInspect() {
       inspectedUnit = null;
