@@ -148,7 +148,7 @@ export function setHeroesWaypoints(
   }
 
   const sanitized: WaypointTarget[] = [];
-  for (const wp of rawWaypoints.slice(0, 2)) {
+  for (const wp of rawWaypoints.slice(0, BALANCE.maxWaypoints)) {
     if (!wp || typeof wp !== 'object') continue;
     let valid: WaypointTarget | null = null;
     if (wp.kind === 'obelisk') {
@@ -170,7 +170,8 @@ export function setHeroesWaypoints(
     sanitized.push(valid);
   }
 
-  const finalWaypoints: WaypointTarget[] = sanitized.length > 0 ? sanitized.slice(0, 2) : [{ kind: 'obelisk' }];
+  const finalWaypoints: WaypointTarget[] =
+    sanitized.length > 0 ? sanitized.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' }];
   const route = waypointsToRoute(finalWaypoints, player.playerIndex, state.map.playerCount);
 
   let updated = 0;
