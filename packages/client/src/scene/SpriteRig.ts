@@ -94,7 +94,7 @@ const SPRITE_NATIVE_FACING_LEFT: ReadonlySet<string> = new Set([
   'summon_skeleton',
 ]);
 
-const UNIT_SPRITE_VERSION = 'v2';
+const UNIT_SPRITE_VERSION = 'v3';
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map<string, THREE.Texture>();
 const depthMaterialCache = new Map<string, THREE.MeshDepthMaterial>();
@@ -381,6 +381,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
     light_titan: 5.40,
     dark_devil: 5.15,
     dark_orc: 4.90,
+    undead_golem: 4.90,
   };
   const toweringSize = !isSummon ? TOWERING_HERO_SIZE[heroDefId] : undefined;
   const isTowering = toweringSize !== undefined;
