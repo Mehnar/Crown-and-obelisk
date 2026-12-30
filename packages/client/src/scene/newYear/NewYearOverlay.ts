@@ -344,21 +344,21 @@ export class NewYearOverlay {
   }
 
   public applyWinterAtmosphere(scene: THREE.Scene): void {
-    scene.background = new THREE.Color(0x0f1b2c);
-    scene.fog = new THREE.Fog(0x16263b, 175, 380);
+    scene.background = new THREE.Color(0x20354b);
+    scene.fog = new THREE.Fog(0x2a4159, 200, 440);
 
     for (const child of scene.children) {
       if (child instanceof THREE.HemisphereLight) {
-        child.color.setHex(0xb8d4f0);
-        child.groundColor.setHex(0x283648);
-        child.intensity = 0.88;
+        child.color.setHex(0xdceeff);
+        child.groundColor.setHex(0x3b4d63);
+        child.intensity = 1.24;
       } else if (child instanceof THREE.DirectionalLight) {
         if (child.castShadow) {
-          child.color.setHex(0xf0f4ff);
-          child.intensity = 2.05;
+          child.color.setHex(0xf4f7ff);
+          child.intensity = 2.45;
         } else {
-          child.color.setHex(0x7cc4ff);
-          child.intensity = 0.92;
+          child.color.setHex(0x99d6ff);
+          child.intensity = 1.05;
         }
       }
     }
@@ -416,7 +416,7 @@ export class NewYearOverlay {
 
     if (this.obeliskStar) {
       this.obeliskStar.rotation.y = timeSec * 1.1;
-      this.obeliskStar.position.y = 9.95 + Math.sin(timeSec * 1.8) * 0.14;
+      this.obeliskStar.position.y = 11.55 + Math.sin(timeSec * 1.8) * 0.16;
     }
     for (const rig of this.castleRigs) {
       rig.starMesh.rotation.y = -timeSec * 1.25 + rig.playerIndex;
@@ -747,71 +747,100 @@ export class NewYearOverlay {
       this.addSnowDrift(this.mapDecoGroup, br.x - sideX, br.z - sideZ, 1.25, 0.32);
     }
 
-    // 3. Snowdrifts, snow caps & occasional fairy lights on obstacles (trees, rocks, pillars)
+    // 3. Snowdrifts, snow caps & occasional fairy lights on multi-sprite obstacles (trees, rocks, pillars)
     for (let i = 0; i < map.obstacles.length; i++) {
       const obs = map.obstacles[i];
+      const hash = Math.abs((obs.q ?? i) * 73 + (obs.r ?? i * 3) * 137 + i * 19);
+      const baseAng = ((hash % 360) * Math.PI) / 180;
       const jitter = 0.92 + ((i * 37) % 10) * 0.025;
-      const size = (obs.kind === 'tree' ? obs.radius * 3.55 : obs.kind === 'pillar' ? obs.radius * 3.1 : obs.radius * 2.55) * jitter;
+      const jitterA = 0.92 + (((hash + 11) * 29) % 10) * 0.022;
 
-      this.addSnowDrift(this.mapDecoGroup, obs.x, obs.z, obs.radius * 1.18, obs.kind === 'tree' ? 0.32 : 0.42);
-
-      const bill = new THREE.Group();
-      bill.position.set(obs.x, 0, obs.z);
-      if (obs.kind === 'tree') {
-        this.addSnowCapBillboard(bill, this.snowCapTreeTex, size * 0.88, size * 0.48, size * 0.72, 0.22);
-        // Subtle warm lights on every 4th tree
-        if (i % 4 === 0) {
-          this.addBulbSprite(bill, -size * 0.16, size * 0.46, 0.26, BULB_PALETTE[0], 0.72, i * 0.7, 2.2);
-          this.addBulbSprite(bill, size * 0.14, size * 0.56, 0.26, BULB_PALETTE[2], 0.68, i * 1.1, 2.5);
-          this.addBulbSprite(bill, 0.02, size * 0.34, 0.26, BULB_PALETTE[1], 0.68, i * 1.5, 2.1);
-        }
+      if (obs.kind === 'tree' || obs.kind === 'rock') {
+        this.addSnowDrift(this.mapDecoGroup, obs.x, obs.z, map.hexRadius * 1.02, obs.kind === 'tree' ? 0.34 : 0.44);
       } else {
-        this.addSnowCapBillboard(bill, this.snowCapRockTex, size * 0.78, size * 0.38, size * 0.76, 0.2);
+        this.addSnowDrift(this.mapDecoGroup, obs.x, obs.z, obs.radius * 1.18, 0.42);
       }
-      this.billboards.push(bill);
-      this.mapDecoGroup.add(bill);
+
+      if (obs.kind === 'tree') {
+        const mainSize = obs.radius * 3.85 * jitter;
+        const mainBill = new THREE.Group();
+        mainBill.position.set(obs.x + Math.cos(baseAng) * 0.22, 0, obs.z + Math.sin(baseAng) * 0.22);
+        this.addSnowCapBillboard(mainBill, this.snowCapTreeTex, mainSize * 0.88, mainSize * 0.48, mainSize * 0.72, 0.22);
+        if (i % 4 === 0) {
+          this.addBulbSprite(mainBill, -mainSize * 0.16, mainSize * 0.46, 0.28, BULB_PALETTE[0], 0.78, i * 0.7, 2.2);
+          this.addBulbSprite(mainBill, mainSize * 0.14, mainSize * 0.56, 0.28, BULB_PALETTE[2], 0.72, i * 1.1, 2.5);
+          this.addBulbSprite(mainBill, 0.02, mainSize * 0.34, 0.28, BULB_PALETTE[1], 0.72, i * 1.5, 2.1);
+        }
+        this.billboards.push(mainBill);
+        this.mapDecoGroup.add(mainBill);
+
+        const secSize = obs.radius * 3.15 * jitterA;
+        const secBill = new THREE.Group();
+        secBill.position.set(
+          obs.x + Math.cos(baseAng + 0.35) * 0.92,
+          0,
+          obs.z + Math.sin(baseAng + 0.35) * 0.92,
+        );
+        this.addSnowCapBillboard(secBill, this.snowCapTreeTex, secSize * 0.88, secSize * 0.48, secSize * 0.72, 0.22);
+        this.billboards.push(secBill);
+        this.mapDecoGroup.add(secBill);
+      } else if (obs.kind === 'rock') {
+        const size = obs.radius * 3.15 * jitter;
+        const bill = new THREE.Group();
+        bill.position.set(obs.x + Math.cos(baseAng) * 0.20, 0, obs.z + Math.sin(baseAng) * 0.20);
+        this.addSnowCapBillboard(bill, this.snowCapRockTex, size * 0.78, size * 0.38, size * 0.76, 0.22);
+        this.billboards.push(bill);
+        this.mapDecoGroup.add(bill);
+      } else {
+        const size = obs.radius * 3.1 * jitter;
+        const bill = new THREE.Group();
+        bill.position.set(obs.x, 0, obs.z);
+        this.addSnowCapBillboard(bill, this.snowCapRockTex, size * 0.78, size * 0.38, size * 0.76, 0.22);
+        this.billboards.push(bill);
+        this.mapDecoGroup.add(bill);
+      }
     }
 
-    // 4. Snow caps, drifts & festive sparkles on neutral Map Objects
+    // 4. Snow caps, drifts & festive sparkles on upgraded neutral Map Objects
     for (let i = 0; i < (map.mapObjects?.length ?? 0); i++) {
       const obj = map.mapObjects[i];
-      const spriteSize = obj.kind === 'mage_tower' ? 7.6 : obj.kind === 'obelisk_shard' ? 7.2 : 6.4;
+      const spriteSize = obj.kind === 'mage_tower' ? 9.4 : obj.kind === 'obelisk_shard' ? 8.8 : 8.4;
 
-      this.addSnowDrift(this.mapDecoGroup, obj.x, obj.z, 3.0, 0.42);
+      this.addSnowDrift(this.mapDecoGroup, obj.x, obj.z, 3.5, 0.45);
 
       const bill = new THREE.Group();
       bill.position.set(obj.x, 0, obj.z);
-      this.addSnowCapBillboard(bill, this.snowCapRoofTex, spriteSize * 0.76, spriteSize * 0.36, spriteSize * 0.82, 0.24);
+      this.addSnowCapBillboard(bill, this.snowCapRoofTex, spriteSize * 0.76, spriteSize * 0.36, spriteSize * 0.83, 0.26);
       this.addGarlandSpan(
         bill,
         -spriteSize * 0.28,
         spriteSize * 0.28,
-        spriteSize * 0.52,
-        0.55,
-        0.26,
-        4,
-        0.72,
+        spriteSize * 0.54,
+        0.62,
+        0.28,
+        5,
+        0.78,
         i * 2,
       );
       this.billboards.push(bill);
       this.mapDecoGroup.add(bill);
     }
 
-    // 5. Central Obelisk Holiday Dress-Up (snowdrifts, fairy ring & golden star)
+    // 5. Central Obelisk Holiday Dress-Up (9.2×11.0, snowdrifts, fairy ring & golden star)
     const ox = map.obeliskPos.x;
     const oz = map.obeliskPos.z;
-    this.addSnowDrift(this.mapDecoGroup, ox + 1.8, oz + 0.6, 2.6, 0.48);
-    this.addSnowDrift(this.mapDecoGroup, ox - 1.7, oz - 0.8, 2.4, 0.44);
+    this.addSnowDrift(this.mapDecoGroup, ox + 1.8, oz + 0.6, 2.8, 0.5);
+    this.addSnowDrift(this.mapDecoGroup, ox - 1.7, oz - 0.8, 2.6, 0.46);
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      const r = 3.55;
+      const r = 3.85;
       this.addBulbSprite(
         this.mapDecoGroup,
         ox + Math.cos(a) * r,
         0.85 + (i % 2) * 0.35,
         oz + Math.sin(a) * r,
         BULB_PALETTE[i % BULB_PALETTE.length],
-        1.05,
+        1.1,
         i * 0.65,
         2.5,
       );
@@ -819,12 +848,12 @@ export class NewYearOverlay {
 
     const obBill = new THREE.Group();
     obBill.position.set(ox, 0, oz);
-    this.addSnowCapBillboard(obBill, this.snowCapRockTex, 5.2, 2.3, 8.6, 0.24);
+    this.addSnowCapBillboard(obBill, this.snowCapRockTex, 6.0, 2.6, 10.1, 0.26);
     this.billboards.push(obBill);
     this.mapDecoGroup.add(obBill);
 
     this.obeliskStar = new THREE.Mesh(
-      createStarGeometry(1.15, 0.48, 0.28),
+      createStarGeometry(1.22, 0.5, 0.3),
       new THREE.MeshStandardMaterial({
         color: 0xfef08a,
         emissive: 0xf59e0b,
@@ -833,7 +862,7 @@ export class NewYearOverlay {
         metalness: 0.25,
       }),
     );
-    this.obeliskStar.position.set(ox, 9.95, oz);
+    this.obeliskStar.position.set(ox, 11.55, oz);
     this.mapDecoGroup.add(this.obeliskStar);
 
     const obHalo = new THREE.Sprite(
@@ -845,35 +874,35 @@ export class NewYearOverlay {
         blending: THREE.AdditiveBlending,
       }),
     );
-    obHalo.position.set(ox, 9.95, oz);
-    obHalo.scale.set(5.2, 5.2, 1);
+    obHalo.position.set(ox, 11.55, oz);
+    obHalo.scale.set(5.6, 5.6, 1);
     this.mapDecoGroup.add(obHalo);
 
-    // 6. Castles, Watchtowers & Decorated Mini Christmas Trees with Gifts
+    // 6. Enlarged Castles (15.4×15.4), Watchtowers (6.8×6.8) & Decorated Mini Christmas Trees
     for (const corner of map.corners) {
       const cx = corner.castlePos.x;
       const cz = corner.castlePos.z;
-      this.addSnowDrift(this.mapDecoGroup, cx, cz, 6.2, 0.52);
+      this.addSnowDrift(this.mapDecoGroup, cx, cz, 7.4, 0.56);
 
       const castleBill = new THREE.Group();
       castleBill.position.set(cx, 0, cz);
-      // Two festive sagging garlands across the castle facade
-      this.addGarlandSpan(castleBill, -4.3, 4.3, 8.45, 1.15, 0.32, 10, 1.05, corner.playerIndex);
-      this.addGarlandSpan(castleBill, -4.8, 4.8, 5.15, 0.95, 0.32, 12, 0.98, corner.playerIndex + 2);
+      // Two festive sagging garlands across the enlarged castle facade
+      this.addGarlandSpan(castleBill, -5.0, 5.0, 9.8, 1.35, 0.34, 11, 1.12, corner.playerIndex);
+      this.addGarlandSpan(castleBill, -5.6, 5.6, 5.9, 1.1, 0.34, 13, 1.04, corner.playerIndex + 2);
       // Crisp snow cap draped over the castle battlements
-      this.addSnowCapBillboard(castleBill, this.snowCapRoofTex, 9.2, 4.0, 10.65, 0.26);
+      this.addSnowCapBillboard(castleBill, this.snowCapRoofTex, 10.6, 4.5, 12.2, 0.28);
       this.billboards.push(castleBill);
       this.mapDecoGroup.add(castleBill);
 
       const towerBills: THREE.Group[] = [];
       for (let ti = 0; ti < corner.towerPositions.length; ti++) {
         const tp = corner.towerPositions[ti];
-        this.addSnowDrift(this.mapDecoGroup, tp.x, tp.z, 2.55, 0.38);
+        this.addSnowDrift(this.mapDecoGroup, tp.x, tp.z, 2.9, 0.42);
 
         const tBill = new THREE.Group();
         tBill.position.set(tp.x, 0, tp.z);
-        this.addGarlandSpan(tBill, -1.65, 1.65, 3.6, 0.52, 0.26, 5, 0.72, corner.playerIndex + ti);
-        this.addSnowCapBillboard(tBill, this.snowCapRoofTex, 3.8, 1.85, 5.05, 0.22);
+        this.addGarlandSpan(tBill, -1.95, 1.95, 4.2, 0.6, 0.28, 5, 0.78, corner.playerIndex + ti);
+        this.addSnowCapBillboard(tBill, this.snowCapRoofTex, 4.4, 2.1, 5.9, 0.24);
         this.billboards.push(tBill);
         this.mapDecoGroup.add(tBill);
         towerBills.push(tBill);
@@ -885,8 +914,8 @@ export class NewYearOverlay {
       const outZ = cz / len;
       const sideX = -outZ;
       const sideZ = outX;
-      const treeX = cx + sideX * 7.8 + outX * 1.4;
-      const treeZ = cz + sideZ * 7.8 + outZ * 1.4;
+      const treeX = cx + sideX * 9.0 + outX * 1.6;
+      const treeZ = cz + sideZ * 9.0 + outZ * 1.6;
       const { root: treeRoot, star: starMesh } = this.buildMiniChristmasTree(
         this.mapDecoGroup,
         treeX,
