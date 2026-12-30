@@ -424,6 +424,22 @@ export class PlanningHUD {
         this.cb.onBenchDragMove?.(null, 0, 0);
       }
     });
+
+    window.addEventListener('resize', () => {
+      this.syncInspectorLayout();
+    });
+  }
+
+  private syncInspectorLayout(): void {
+    if (this.rightEl.style.display === 'none') return;
+    const rightRect = this.rightEl.getBoundingClientRect();
+    const dockVisible = this.bottomEl.style.display !== 'none';
+    const dockRect = dockVisible ? this.bottomEl.getBoundingClientRect() : null;
+    if (dockRect && dockRect.height > 0 && dockRect.right > rightRect.left - 4) {
+      this.rightEl.style.maxHeight = `${Math.max(200, Math.floor(dockRect.top - rightRect.top - 10))}px`;
+    } else {
+      this.rightEl.style.maxHeight = `${Math.max(260, Math.floor(window.innerHeight - rightRect.top - 26))}px`;
+    }
   }
 
   public getElements(): HTMLElement[] {
@@ -576,6 +592,7 @@ export class PlanningHUD {
         this.inspectorKey = '';
         this.rightEl.style.display = 'none';
       }
+      this.syncInspectorLayout();
       return;
     }
 
@@ -601,6 +618,7 @@ export class PlanningHUD {
         this.rightEl.style.display = 'none';
       }
     }
+    this.syncInspectorLayout();
   }
 
   public updateLiveBattleStats(frame: BattleFrame): void {
@@ -1502,6 +1520,9 @@ export class PlanningHUD {
         : wp1;
     const isTargetActive = (cand: WaypointTarget) => activeRef !== null && sameWp(activeRef, cand);
 
+    const isOwnedObj = (objectId: string) =>
+      (snapshot.mapObjectStates ?? []).some((s) => s.id === objectId && s.ownerPlayerId === snapshot.self.id);
+
     const chipsHtml = Array.from({ length: displayLen }, (_, idx) => {
       const wp = currentWps[idx];
       const isMixed = Boolean(mixedByIndex[idx]);
@@ -1513,7 +1534,11 @@ export class PlanningHUD {
         return `<span class="wp-chip wp-${idx + 1} wp-mixed"><strong>${wpNum(idx)}</strong> Разные${rmBtn}</span>`;
       }
       if (!wp) return '';
-      return `<span class="wp-chip wp-${idx + 1}"><strong>${wpNum(idx)}</strong> ${formatWaypointLabel(wp, snapshot)}${rmBtn}</span>`;
+      const ownedBadge =
+        wp.kind === 'map_object' && isOwnedObj(wp.objectId)
+          ? `<span class="wp-owned-tag" title="Уже ваш — в бою отряд сразу перейдёт дальше">✓ ваш</span>`
+          : '';
+      return `<span class="wp-chip wp-${idx + 1}"><strong>${wpNum(idx)}</strong> ${formatWaypointLabel(wp, snapshot)}${ownedBadge}${rmBtn}</span>`;
     }).join('');
 
     const canAddMore = currentWps.length < maxWps;
@@ -1541,7 +1566,8 @@ export class PlanningHUD {
             .map((o) => {
               const def = MAP_OBJECT_MAP[o.kind];
               const active = isTargetActive({ kind: 'map_object', objectId: o.id });
-              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="map_object" data-wp-obj="${o.id}" title="${def?.description ?? ''}">${def?.icon ?? '⚑'} ${def?.shortName ?? o.kind}</button>`;
+              const owned = isOwnedObj(o.id);
+              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="map_object" data-wp-obj="${o.id}" title="${def?.description ?? ''}${owned ? ' (уже ваш)' : ''}">${def?.icon ?? '⚑'} ${def?.shortName ?? o.kind}${owned ? ' ✓' : ''}</button>`;
             })
             .join('')}
           ${enemies
@@ -2129,17 +2155,8 @@ export class PlanningHUD {
 
       ${this.renderWaypointButtonsHtml(snapshot, heroWps)}
 
-      ${
-        !hasEvoChoice
-          ? `<details class="evo-accordion">
-              <summary>${mergeStars(hero.star)} Эволюции (2★ / 3★) — ${hero.tier2Branch || hero.tier3Branch ? 'выбраны' : 'посмотреть ветки'}</summary>
-              <div class="evo-accordion-body">${evoHtml}</div>
-            </details>`
-          : ''
-      }
-
-      <div>
-        <div class="side-title" style="margin-bottom:4px;">Предмет героя</div>
+      <div class="hero-item-box ${!equippedArt && snapshot.self.itemInventory.length > 0 ? 'has-available' : ''}">
+        <div class="side-title" style="margin-bottom:2px;">Предмет героя${!equippedArt && snapshot.self.itemInventory.length > 0 ? ` • 🎒 Доступно: ${snapshot.self.itemInventory.length}` : ''}</div>
         ${
           equippedArt
             ? `<div class="branch-card picked" style="flex-direction:row;justify-content:space-between;align-items:center;">
@@ -2153,7 +2170,7 @@ export class PlanningHUD {
         }
         ${
           snapshot.self.itemInventory.length > 0
-            ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">
+            ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px;">
                 ${snapshot.self.itemInventory
                   .map((aid) => {
                     const a = ARTIFACT_MAP[aid];
@@ -2164,6 +2181,15 @@ export class PlanningHUD {
             : ''
         }
       </div>
+
+      ${
+        !hasEvoChoice
+          ? `<details class="evo-accordion">
+              <summary>${mergeStars(hero.star)} Эволюции (2★ / 3★) — ${hero.tier2Branch || hero.tier3Branch ? 'выбраны' : 'посмотреть ветки'}</summary>
+              <div class="evo-accordion-body">${evoHtml}</div>
+            </details>`
+          : ''
+      }
 
       <div style="display:flex;gap:6px;">
         ${

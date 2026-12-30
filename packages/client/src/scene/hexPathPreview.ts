@@ -97,6 +97,11 @@ function findNearestPassable(
   return null;
 }
 
+function isObeliskTransit(tile: ArenaHexTile | undefined, map: ArenaMap): boolean {
+  if (!tile) return false;
+  return tile.kind === 'obelisk' || Math.hypot(tile.x - map.obeliskPos.x, tile.z - map.obeliskPos.z) < 14.5;
+}
+
 function segmentClear(
   tileMap: Map<string, ArenaHexTile>,
   radius: number,
@@ -105,20 +110,30 @@ function segmentClear(
   bx: number,
   bz: number,
   map: ArenaMap,
+  avoidObelisk = false,
 ): boolean {
+  const sH = worldToHex(ax, az, radius);
+  const eH = worldToHex(bx, bz, radius);
+  const enforceAvoidOb =
+    avoidObelisk &&
+    !isObeliskTransit(tileMap.get(key(sH.q, sH.r)), map) &&
+    !isObeliskTransit(tileMap.get(key(eH.q, eH.r)), map);
   const dist = Math.hypot(bx - ax, bz - az);
   const steps = Math.max(2, Math.ceil(dist / 0.9));
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const h = worldToHex(ax + (bx - ax) * t, az + (bz - az) * t, radius);
-    if (!passable(tileMap.get(key(h.q, h.r)), map)) return false;
+    const tile = tileMap.get(key(h.q, h.r));
+    if (!passable(tile, map)) return false;
+    if (enforceAvoidOb && isObeliskTransit(tile, map)) return false;
   }
   return true;
 }
 
 /**
  * Lightweight client-side hex A* path preview matching packages/core/src/pathfinding.ts
- * so ground waypoint previews visibly route over bridges and around rivers, rocks, and trees.
+ * so ground waypoint previews visibly route over bridges and around rivers, rocks, trees,
+ * and the Obelisk island when targeting a non-Obelisk destination.
  */
 export function computeClientPreviewPath(
   map: ArenaMap,
@@ -126,9 +141,12 @@ export function computeClientPreviewPath(
   startZ: number,
   goalX: number,
   goalZ: number,
+  avoidObelisk?: boolean,
 ): Vec2[] {
   const { tileMap, pathCache } = getGrid(map);
-  if (segmentClear(tileMap, map.hexRadius, startX, startZ, goalX, goalZ, map)) {
+  const shouldAvoidObelisk =
+    avoidObelisk ?? Math.hypot(goalX - map.obeliskPos.x, goalZ - map.obeliskPos.z) >= 14.5;
+  if (segmentClear(tileMap, map.hexRadius, startX, startZ, goalX, goalZ, map, shouldAvoidObelisk)) {
     return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
   }
 
@@ -138,7 +156,7 @@ export function computeClientPreviewPath(
 
   const sKey = key(sTile.q, sTile.r);
   const gKey = key(gTile.q, gTile.r);
-  const cacheKey = `${sKey}|${gKey}`;
+  const cacheKey = `${sKey}|${gKey}|${shouldAvoidObelisk ? 1 : 0}`;
   const cached = pathCache.get(cacheKey);
   if (cached) return [{ x: startX, z: startZ }, ...cached];
 
@@ -173,7 +191,10 @@ export function computeClientPreviewPath(
       if (closed.has(nk)) continue;
       const nt = tileMap.get(nk);
       if (!passable(nt, map)) continue;
-      const step = nt!.kind === 'bridge' ? 0.96 : 1.0;
+      let step = nt!.kind === 'bridge' ? 0.96 : 1.0;
+      if (shouldAvoidObelisk && isObeliskTransit(nt, map)) {
+        step += 6.0;
+      }
       const tg = curG + step;
       if (tg < (gScore.get(nk) ?? Infinity)) {
         cameFrom.set(nk, cur);
@@ -207,7 +228,7 @@ export function computeClientPreviewPath(
   while (i < raw.length) {
     let best = i;
     for (let j = raw.length - 1; j > i; j--) {
-      if (segmentClear(tileMap, map.hexRadius, cx, cz, raw[j].x, raw[j].z, map)) {
+      if (segmentClear(tileMap, map.hexRadius, cx, cz, raw[j].x, raw[j].z, map, shouldAvoidObelisk)) {
         best = j;
         break;
       }
