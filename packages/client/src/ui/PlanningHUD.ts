@@ -2300,13 +2300,30 @@ export class PlanningHUD {
     const selHero = selectedHeroUid ? p.heroes.find((h) => h.uid === selectedHeroUid) ?? null : null;
     const selDef = selHero ? HERO_MAP[selHero.defId] ?? null : null;
 
-    const countByDefAndStar = new Map<string, { s1: number; s2: number }>();
-    const fieldDefSet = new Set(p.heroes.filter((h) => h.slotIndex !== null).map((h) => h.defId));
+    const ownedByDef = new Map<
+      string,
+      { s1: number; s2: number; s3: number; onField: boolean; onBench: boolean; maxStar: StarLevel }
+    >();
+    const fieldDefSet = new Set<string>();
     for (const h of p.heroes) {
-      const rec = countByDefAndStar.get(h.defId) ?? { s1: 0, s2: 0 };
+      const rec = ownedByDef.get(h.defId) ?? {
+        s1: 0,
+        s2: 0,
+        s3: 0,
+        onField: false,
+        onBench: false,
+        maxStar: 1 as StarLevel,
+      };
       if (h.star === 1) rec.s1++;
       else if (h.star === 2) rec.s2++;
-      countByDefAndStar.set(h.defId, rec);
+      else if (h.star === 3) rec.s3++;
+      if (h.slotIndex !== null) {
+        rec.onField = true;
+        fieldDefSet.add(h.defId);
+      }
+      if (h.benchIndex !== null) rec.onBench = true;
+      if (h.star > rec.maxStar) rec.maxStar = h.star;
+      ownedByDef.set(h.defId, rec);
     }
 
     const rerollLabel =
@@ -2514,16 +2531,49 @@ export class PlanningHUD {
                 if (!def) return '';
                 const tierColor = TIER_COLORS[def.tier];
                 const canAfford = p.gold >= def.cost;
-                const rec = countByDefAndStar.get(def.id) ?? { s1: 0, s2: 0 };
+                const rec = ownedByDef.get(def.id) ?? {
+                  s1: 0,
+                  s2: 0,
+                  s3: 0,
+                  onField: false,
+                  onBench: false,
+                  maxStar: 1 as StarLevel,
+                };
                 const willMerge3 = rec.s1 >= 2 && rec.s2 >= 2;
-                const willMerge2 = rec.s1 >= 2;
-                const mergeBadge = willMerge3
-                  ? `<span class="merge-badge merge-3">→ ★★★!</span>`
-                  : willMerge2
-                    ? `<span class="merge-badge merge-2">2/3 → ★★!</span>`
-                    : rec.s1 === 1
-                      ? `<span class="merge-badge merge-1">1/3</span>`
-                      : '';
+                const willMerge2 = rec.s1 >= 2 && !willMerge3;
+                const canCollect = (rec.s1 === 1 || rec.s2 >= 1) && !willMerge2 && !willMerge3;
+                const alreadyMaxed = rec.s3 >= 1 && rec.s1 === 0 && rec.s2 === 0;
+                const isNearS3 = canCollect && rec.s2 >= 2;
+                const isOwned = rec.s1 + rec.s2 + rec.s3 > 0;
+
+                let mergeBadge = '';
+                if (willMerge3) {
+                  mergeBadge = `<span class="merge-badge merge-3">★ → ★★★!</span>`;
+                } else if (willMerge2) {
+                  mergeBadge = `<span class="merge-badge merge-2">⬆ 2/3 → ★★!</span>`;
+                } else if (canCollect) {
+                  if (rec.s2 >= 2 && rec.s1 === 1) {
+                    mergeBadge = `<span class="merge-badge merge-near-s3">★★×2 + 1/3</span>`;
+                  } else if (rec.s2 >= 2 && rec.s1 === 0) {
+                    mergeBadge = `<span class="merge-badge merge-near-s3">★★×2 → ★★★</span>`;
+                  } else if (rec.s2 === 1 && rec.s1 === 1) {
+                    mergeBadge = `<span class="merge-badge merge-collect">★★ + 1/3</span>`;
+                  } else if (rec.s2 === 1 && rec.s1 === 0) {
+                    mergeBadge = `<span class="merge-badge merge-collect">Есть ★★</span>`;
+                  } else {
+                    mergeBadge = `<span class="merge-badge merge-collect">1/3 → ★★</span>`;
+                  }
+                } else if (alreadyMaxed) {
+                  mergeBadge = `<span class="merge-badge merge-maxed">✓ Есть ★★★</span>`;
+                }
+
+                const locBadge = isOwned
+                  ? rec.onField
+                    ? `<span class="shop-loc-badge is-field">⚔ На поле</span>`
+                    : rec.onBench
+                      ? `<span class="shop-loc-badge is-bench">📦 Резерв</span>`
+                      : ''
+                  : '';
 
                 const alreadyOnField = fieldDefSet.has(def.id);
                 const matchesFaction = p.synergies.factionCounts[def.faction] > 0;
@@ -2550,19 +2600,44 @@ export class PlanningHUD {
                   }
                 }
                 const synBadge =
-                  willActivateSyn && !willMerge2
+                  willActivateSyn && !willMerge2 && !willMerge3
                     ? `<span class="syn-shop-badge">⚡ +Комбо!</span>`
                     : '';
 
+                const ownershipClasses = [
+                  willMerge3 ? 'shop-owned-merge3 can-merge' : '',
+                  willMerge2 ? 'shop-owned-merge2 can-merge' : '',
+                  canCollect ? 'shop-owned-collect' : '',
+                  isNearS3 ? 'shop-near-s3' : '',
+                  canCollect && rec.onField ? 'shop-on-field' : '',
+                  alreadyMaxed ? 'shop-owned-maxed' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                const cardBorder = willMerge3
+                  ? '#fde047'
+                  : willMerge2
+                    ? '#fbbf24'
+                    : isNearS3
+                      ? '#f59e0b'
+                      : canCollect
+                        ? '#34d399'
+                        : alreadyMaxed
+                          ? '#94a3b8'
+                          : willActivateSyn
+                            ? '#38bdf8'
+                            : tierColor;
+
                 return `
-                  <button class="shop-card ${synMatch ? 'syn-match' : ''} ${willActivateSyn ? 'syn-activate' : ''} ${willMerge2 ? 'can-merge' : ''}"
-                    style="--tier-color:${tierColor};border-color:${willMerge2 ? '#fbbf24' : willActivateSyn ? '#38bdf8' : tierColor}"
+                  <button class="shop-card ${synMatch ? 'syn-match' : ''} ${willActivateSyn ? 'syn-activate' : ''} ${ownershipClasses}"
+                    style="--tier-color:${tierColor};border-color:${cardBorder}"
                     data-buy="${idx}" data-shop-def="${def.id}" ${canAfford ? '' : 'disabled'}>
                     <div class="shop-portrait-box" style="background:radial-gradient(circle at 50% 60%, ${tierColor}33, rgba(10,15,24,0.8))">
                       ${this.portraitHtml(def.id, def.faction, 'hero-portrait', 34)}
-                      <span class="shop-price">${def.cost}g</span>
+                      <span class="shop-price ${canAfford ? '' : 'unaffordable'}">${def.cost}g</span>
                       <span class="shop-move-badge ${def.movementType === 'flying' ? 'is-fly' : 'is-ground'}" title="${def.movementType === 'flying' ? 'Летающий: игнорирует реку, скалы и деревья' : 'Пеший: ходит по мостам'}">${def.movementType === 'flying' ? '🪽' : '🥾'}</span>
-                      ${mergeBadge || synBadge}
+                      ${mergeBadge || synBadge ? `<div class="shop-top-left-badges">${mergeBadge}${synBadge}</div>` : ''}
+                      ${locBadge}
                     </div>
                     <div class="shop-minimal-foot">
                       <span class="shop-name" style="color:${tierColor}">${def.name}</span>

@@ -1114,4 +1114,104 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
     expect(mineU.targetId).toBe(eObj.id);
   });
+
+  it('requires recapturing an enemy-owned Obelisk from zero, pushes back at 1.4x, and freezes while contested', () => {
+    const map = generateArenaMap(3, 909);
+    const p1 = makePlayer('p1', 0, [makeHero('u1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] })]);
+    const p2 = makePlayer('p2', 1, [makeHero('u2', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] })]);
+    const p3 = makePlayer('p3', 2, [makeHero('u3', 'undead_golem', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] })]);
+    const players = [p1, p2, p3];
+    const rng = new SeededRng(909);
+    const battle = createBattleState(1, players, map, rng);
+    const u1 = battle.units.find((u) => u.heroUid === 'u1')!;
+    const u2 = battle.units.find((u) => u.heroUid === 'u2')!;
+    const u3 = battle.units.find((u) => u.heroUid === 'u3')!;
+
+    // Keep everyone away initially, then put only p2 inside Obelisk ring
+    u1.x = 50;
+    u1.z = -50;
+    u2.x = map.obeliskPos.x + 5.8;
+    u2.z = map.obeliskPos.z;
+    u3.x = -50;
+    u3.z = 50;
+    // Prevent combat death interference
+    u1.hp = u1.maxHp = 10000;
+    u2.hp = u2.maxHp = 10000;
+    u3.hp = u3.maxHp = 10000;
+
+    // 1. Player A owns Obelisk fully (owner=p1, capturing=null, progress=1)
+    battle.obelisk.ownerPlayerId = 'p1';
+    battle.obelisk.capturingPlayerId = null;
+    battle.obelisk.progress = 1;
+
+    // 2. Player B enters alone -> must NOT flip instantly! Starts from 0, p1 stays owner
+    stepBattle(battle, players, map, rng, 0.05);
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.capturingPlayerId).toBe('p2');
+    expect(battle.obelisk.progress).toBeCloseTo(0.05 / BALANCE.obeliskCaptureSec, 4);
+
+    // 3. Advance partway (~50%), then verify contested freezes progress
+    for (let i = 0; i < 49; i++) {
+      u2.x = map.obeliskPos.x + 5.8;
+      u2.z = map.obeliskPos.z;
+      stepBattle(battle, players, map, rng, 0.05);
+    }
+    const midProgress = battle.obelisk.progress;
+    expect(midProgress).toBeGreaterThan(0.45);
+    expect(midProgress).toBeLessThan(0.55);
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+
+    u1.x = map.obeliskPos.x - 5.8;
+    u1.z = map.obeliskPos.z;
+    stepBattle(battle, players, map, rng, 0.05);
+    expect(battle.obelisk.contested).toBe(true);
+    expect(battle.obelisk.progress).toBeCloseTo(midProgress, 5);
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+
+    // 4. Owner (p1) drives B out -> pushes B's progress back at 1.4x and restores (capturing=null, progress=1)
+    u2.x = 50;
+    u2.z = 50;
+    stepBattle(battle, players, map, rng, 0.05);
+    expect(battle.obelisk.contested).toBe(false);
+    expect(battle.obelisk.progress).toBeCloseTo(midProgress - (0.05 / BALANCE.obeliskCaptureSec) * 1.4, 4);
+    for (let i = 0; i < 40; i++) {
+      u1.x = map.obeliskPos.x - 5.8;
+      u1.z = map.obeliskPos.z;
+      stepBattle(battle, players, map, rng, 0.05);
+    }
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.capturingPlayerId).toBeNull();
+    expect(battle.obelisk.progress).toBe(1);
+
+    // 5. Third player C enters while enemy B is at ~50% -> pushes B back at 1.4x to 0, then captures 0 -> 1
+    u1.x = 50;
+    u1.z = -50;
+    battle.obelisk.capturingPlayerId = 'p2';
+    battle.obelisk.progress = 0.5;
+    u3.x = map.obeliskPos.x + 5.8;
+    u3.z = map.obeliskPos.z;
+    stepBattle(battle, players, map, rng, 0.05);
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+    expect(battle.obelisk.capturingPlayerId).toBe('p2');
+    expect(battle.obelisk.progress).toBeCloseTo(0.5 - (0.05 / BALANCE.obeliskCaptureSec) * 1.4, 4);
+
+    // Push B down to 0 -> switches capturer to p3
+    for (let i = 0; i < 40 && battle.obelisk.capturingPlayerId === 'p2'; i++) {
+      u3.x = map.obeliskPos.x + 5.8;
+      u3.z = map.obeliskPos.z;
+      stepBattle(battle, players, map, rng, 0.05);
+    }
+    expect(battle.obelisk.capturingPlayerId).toBe('p3');
+    expect(battle.obelisk.ownerPlayerId).toBe('p1');
+
+    // Keep pushing until p3 reaches 100% -> transfers ownership to p3
+    for (let i = 0; i < 120 && battle.obelisk.ownerPlayerId !== 'p3'; i++) {
+      u3.x = map.obeliskPos.x + 5.8;
+      u3.z = map.obeliskPos.z;
+      stepBattle(battle, players, map, rng, 0.05);
+    }
+    expect(battle.obelisk.ownerPlayerId).toBe('p3');
+    expect(battle.obelisk.capturingPlayerId).toBeNull();
+    expect(battle.obelisk.progress).toBe(1);
+  });
 });

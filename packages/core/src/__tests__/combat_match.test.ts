@@ -52,7 +52,8 @@ function runFullBotMatch(seed: number) {
       const sum = engine.state.lastSummary;
       if (sum) {
         for (const d of sum.playerDeltas) {
-          maxSingleRoundDamage = Math.max(maxSingleRoundDamage, d.damageTaken);
+          // Castle shield caps combat/lightning damage; Obelisk Shard intentionally bypasses the shield.
+          maxSingleRoundDamage = Math.max(maxSingleRoundDamage, Math.max(0, d.damageTaken - d.shardDamageTaken));
         }
       }
       engine.startNextPlanningRound();
