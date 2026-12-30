@@ -1990,3 +1990,146 @@ html, body {
   align-items: center;
   gap: 6px;
 }
+
+/* ─── Persistent Squads (1–4) ─── */
+.squad-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.squad-bar-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+.squad-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 3px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+.squad-chip:hover {
+  border-color: var(--sq-color, #94a3b8);
+  background: rgba(30, 41, 59, 0.96);
+  transform: translateY(-1px);
+}
+.squad-chip.occupied {
+  border-color: color-mix(in srgb, var(--sq-color, #38bdf8) 55%, transparent);
+}
+.squad-chip.active {
+  border-color: var(--sq-color, #38bdf8);
+  background: color-mix(in srgb, var(--sq-color, #38bdf8) 22%, rgba(15, 23, 42, 0.95));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--sq-color, #38bdf8) 45%, transparent);
+}
+.squad-chip.empty {
+  opacity: 0.72;
+}
+.squad-chip.empty.can-save {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sq-color, #38bdf8);
+  background: color-mix(in srgb, var(--sq-color, #38bdf8) 10%, rgba(15, 23, 42, 0.9));
+}
+.squad-chip-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 900;
+  color: #0f172a;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.squad-chip-wp {
+  font-size: 11px;
+  line-height: 1;
+}
+.squad-chip-cnt {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.squad-chip-plus {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--sq-color, #94a3b8);
+  line-height: 1;
+  padding: 0 2px;
+}
+.roster-squad-badge {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  min-width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 900;
+  color: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  border: 1px solid rgba(15, 23, 42, 0.85);
+}
+.hero-squad-row,
+.squad-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.squad-assign-btn {
+  width: 24px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--sq-color, #94a3b8) 55%, transparent);
+  background: rgba(30, 41, 59, 0.8);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+.squad-assign-btn:hover {
+  border-color: var(--sq-color, #94a3b8);
+  background: color-mix(in srgb, var(--sq-color, #94a3b8) 25%, rgba(15, 23, 42, 0.95));
+  transform: translateY(-1px);
+}
+.squad-assign-btn.active {
+  background: var(--sq-color, #38bdf8);
+  border-color: var(--sq-color, #38bdf8);
+  color: #0f172a;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--sq-color, #38bdf8) 55%, transparent);
+}
+.squad-assign-btn.detach {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+.squad-assign-btn.detach:hover {
+  background: rgba(185, 28, 28, 0.35);
+  border-color: #f87171;
+}

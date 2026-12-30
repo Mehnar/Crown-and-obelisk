@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import { HERO_MAP } from '@crown/data';
+import { MatchEngine } from '../match.js';
+import { resolveAutoMerges } from '../shop.js';
+import type { HeroInstance } from '../types.js';
+
+function makeHero(
+  uid: string,
+  defId: string,
+  slotIndex: number | null,
+  benchIndex: number | null = null,
+  overrides: Partial<HeroInstance> = {},
+): HeroInstance {
+  return {
+    uid,
+    defId,
+    star: 1,
+    slotIndex,
+    benchIndex,
+    route: 'center',
+    waypoints: [{ kind: 'obelisk' }],
+    squadId: null,
+    tier2Branch: null,
+    tier3Branch: null,
+    artifactId: null,
+    investedGold: HERO_MAP[defId]?.cost ?? 1,
+    purchasedThisRound: false,
+    ...overrides,
+  };
+}
+
+function createEngine() {
+  return new MatchEngine(
+    [
+      { id: 'p0', name: 'Alice', isBot: false, faction: 'light' },
+      { id: 'p1', name: 'Bob', isBot: false, faction: 'dark' },
+    ],
+    4242,
+  );
+}
+
+describe('Permanent Squads (1–4) with Shared Routes', () => {
+  it('newly bought hero starts unassigned (squadId: null)', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    p.gold = 20;
+    const res = engine.applyPlanningCommand('p0', { type: 'buy_hero', shopIndex: 0 });
+    expect(res.ok).toBe(true);
+    expect(p.heroes.length).toBe(1);
+    expect(p.heroes[0].squadId ?? null).toBeNull();
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'obelisk' }]);
+  });
+
+  it('adding to an empty squad adopts hero route; adding to non-empty squad inherits squad multi-waypoint route', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    const objId = engine.state.map.mapObjects[0].id;
+    const route = [{ kind: 'map_object' as const, objectId: objId }, { kind: 'obelisk' as const }, { kind: 'castle' as const, playerIndex: 1 }];
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { waypoints: route }),
+      makeHero('h2', 'light_archer', 1, null, { waypoints: [{ kind: 'guard' }] }),
+      makeHero('h3', 'light_cleric', 2, null, { waypoints: [{ kind: 'obelisk' }] }),
+    ];
+
+    // Empty squad 2 adopts h1's route
+    expect(
+      engine.applyPlanningCommand('p0', { type: 'assign_squad', squadId: 2, heroUids: ['h1'], mode: 'add' }).ok,
+    ).toBe(true);
+    expect(p.heroes[0].squadId).toBe(2);
+    expect(p.heroes[0].waypoints).toEqual(route);
+
+    // Non-empty squad 2 propagates its route to h2 and h3
+    expect(
+      engine.applyPlanningCommand('p0', { type: 'assign_squad', squadId: 2, heroUids: ['h2', 'h3'], mode: 'add' }).ok,
+    ).toBe(true);
+    expect(p.heroes[1].squadId).toBe(2);
+    expect(p.heroes[2].squadId).toBe(2);
+    expect(p.heroes[1].waypoints).toEqual(route);
+    expect(p.heroes[2].waypoints).toEqual(route);
+  });
+
+  it('set mode overwrites squad, detaches removed members (keeping their routes), and unifies new members', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { squadId: 1, waypoints: [{ kind: 'guard' }] }),
+      makeHero('h2', 'light_archer', 1, null, { squadId: 1, waypoints: [{ kind: 'guard' }] }),
+      makeHero('h3', 'dark_orc', 2, null, { waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
+      makeHero('h4', 'dark_bomber', 3, null, { waypoints: [{ kind: 'obelisk' }] }),
+    ];
+
+    expect(
+      engine.applyPlanningCommand('p0', { type: 'assign_squad', squadId: 1, heroUids: ['h3', 'h4'], mode: 'set' }).ok,
+    ).toBe(true);
+
+    // Old members detached but keep guard route
+    expect(p.heroes[0].squadId).toBeNull();
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'guard' }]);
+    expect(p.heroes[1].squadId).toBeNull();
+    expect(p.heroes[1].waypoints).toEqual([{ kind: 'guard' }]);
+
+    // New members share h3's route
+    expect(p.heroes[2].squadId).toBe(1);
+    expect(p.heroes[3].squadId).toBe(1);
+    expect(p.heroes[2].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+    expect(p.heroes[3].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+  });
+
+  it('set_waypoints detaches single hero when detachFromSquad=true, keeps squad when false', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { squadId: 3, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('h2', 'light_archer', 1, null, { squadId: 3, waypoints: [{ kind: 'obelisk' }] }),
+    ];
+
+    // Order whole squad (detachFromSquad: false)
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h1', 'h2'],
+        waypoints: [{ kind: 'castle', playerIndex: 1 }],
+        detachFromSquad: false,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes[0].squadId).toBe(3);
+    expect(p.heroes[1].squadId).toBe(3);
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+
+    // Order single hero (detachFromSquad: true) -> detaches only h1
+    expect(
+      engine.applyPlanningCommand('p0', {
+        type: 'set_waypoints',
+        heroUids: ['h1'],
+        waypoints: [{ kind: 'guard' }],
+        detachFromSquad: true,
+      }).ok,
+    ).toBe(true);
+    expect(p.heroes[0].squadId).toBeNull();
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'guard' }]);
+    expect(p.heroes[1].squadId).toBe(3);
+    expect(p.heroes[1].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+  });
+
+  it('move_to_bench and bench swap via place_hero detach hero from squad', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { squadId: 2, waypoints: [{ kind: 'guard' }] }),
+      makeHero('h2', 'light_archer', 1, null, { squadId: 2, waypoints: [{ kind: 'guard' }] }),
+      makeHero('b1', 'dark_orc', null, 0, { squadId: null }),
+    ];
+
+    // Move h1 to bench
+    expect(engine.applyPlanningCommand('p0', { type: 'move_to_bench', heroUid: 'h1' }).ok).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h1')!.squadId).toBeNull();
+    expect(p.heroes.find((h) => h.uid === 'h2')!.squadId).toBe(2);
+
+    // Swap bench hero b1 onto h2's slot 1 -> h2 goes to bench & detaches
+    expect(engine.applyPlanningCommand('p0', { type: 'place_hero', heroUid: 'b1', slotIndex: 1 }).ok).toBe(true);
+    expect(p.heroes.find((h) => h.uid === 'h2')!.slotIndex).toBeNull();
+    expect(p.heroes.find((h) => h.uid === 'h2')!.squadId).toBeNull();
+    expect(p.heroes.find((h) => h.uid === 'b1')!.slotIndex).toBe(1);
+  });
+
+  it('clear_squad removes squadId while keeping hero routes intact', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+    p.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { squadId: 4, waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
+      makeHero('h2', 'light_archer', 1, null, { squadId: 4, waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
+    ];
+
+    expect(engine.applyPlanningCommand('p0', { type: 'clear_squad', squadId: 4 }).ok).toBe(true);
+    expect(p.heroes[0].squadId).toBeNull();
+    expect(p.heroes[1].squadId).toBeNull();
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+    expect(p.heroes[1].waypoints).toEqual([{ kind: 'castle', playerIndex: 1 }]);
+  });
+
+  it('3-in-1 auto-merge preserves squadId on field survivor and inherits from consumed field copy; clears on bench', () => {
+    const engine = createEngine();
+    const p = engine.getPlayer('p0')!;
+
+    // Case A: survivor already has squadId 2
+    p.heroes = [
+      makeHero('a1', 'light_paladin', 0, null, { squadId: 2, waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
+      makeHero('a2', 'light_paladin', null, 0),
+      makeHero('a3', 'light_paladin', null, 1),
+    ];
+    resolveAutoMerges(p);
+    expect(p.heroes.length).toBe(1);
+    expect(p.heroes[0].star).toBe(2);
+    expect(p.heroes[0].squadId).toBe(2);
+
+    // Case B: survivor on field has no squadId, consumed field copy has squadId 3
+    p.heroes = [
+      makeHero('b1', 'light_archer', 0, null, { tier2Branch: 'branchA', squadId: null }),
+      makeHero('b2', 'light_archer', 1, null, { squadId: 3, waypoints: [{ kind: 'guard' }] }),
+      makeHero('b3', 'light_archer', null, 0),
+    ];
+    resolveAutoMerges(p);
+    expect(p.heroes.length).toBe(1);
+    expect(p.heroes[0].star).toBe(2);
+    expect(p.heroes[0].squadId).toBe(3);
+    expect(p.heroes[0].waypoints).toEqual([{ kind: 'guard' }]);
+
+    // Case C: all copies on bench -> survivor has squadId null
+    p.heroes = [
+      makeHero('c1', 'dark_orc', null, 0, { squadId: 1 }),
+      makeHero('c2', 'dark_orc', null, 1, { squadId: 1 }),
+      makeHero('c3', 'dark_orc', null, 2),
+    ];
+    resolveAutoMerges(p);
+    expect(p.heroes.length).toBe(1);
+    expect(p.heroes[0].slotIndex).toBeNull();
+    expect(p.heroes[0].squadId).toBeNull();
+  });
+});

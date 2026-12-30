@@ -52,12 +52,12 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     cardPlacement: 'right-of-left',
   },
   {
-    title: 'Выбор отряда, до 4 точек и ИИ в бою',
+    title: 'Постоянные отряды (1–4), маршруты и ИИ в бою',
     icon: '🧭',
     bullets: [
-      `<strong>Ctrl/⌘ + ЛКМ</strong> (на macOS — <code>⌘</code> или <code>Ctrl</code>, также <code>Shift + ЛКМ</code>) или <strong>ЛКМ-рамка</strong> выделяют группу героев. <strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+ Точка</strong>) последовательно добавляет точки <strong>②–④</strong> (до ${BALANCE.maxWaypoints}). Все приказы и перестановки <strong>бесплатны</strong>.`,
-      'В пути юниты обязаны дойти до точек: встретив врага в радиусе атаки, <strong>бьются до смерти одного из них</strong>; если рядом дерётся союзник — <strong>подключаются к бою</strong> (или перехватывают врага на пути).',
-      'После всех точек отряд не рассыпается по карте, а идёт к <strong>ближайшему незащищённому замку</strong> (с дорожным агром и помощью союзникам), затем — к следующему замку.',
+      `<strong>Ctrl/⌘ + ЛКМ</strong> или <strong>ЛКМ-рамка</strong> выделяют героев. <strong>Постоянные отряды 1–4:</strong> <code>1–4</code> выбирает отряд, <code>Ctrl/⌘+1–4</code> сохраняет выделение, <code>Shift+1–4</code> добавляет (новый герой сразу перенимает маршрут отряда!). <strong>ПКМ</strong> по чипу расформирует отряд.`,
+      `<strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или <strong>+ Точка</strong>) добавляет точки <strong>②–④</strong> (до ${BALANCE.maxWaypoints}). Если поменять маршрут одному герою, он открепляется от отряда. Все приказы <strong>бесплатны</strong>.`,
+      'После всех точек отряд идёт к <strong>ближайшему незащищённому замку</strong> (с дорожным агром и помощью союзникам), затем — к следующему замку.',
     ],
     highlightSelectors: ['.bench-strip-panel'],
     cardPlacement: 'top',
@@ -228,6 +228,7 @@ export class OnboardingModal {
           <ul class="onb-list">
             <li><strong>${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой</strong> (итоги раунда: ${BALANCE.roundSummarySec}с).</li>
             <li><strong>Ctrl/⌘ + ЛКМ</strong> (на macOS — <code>⌘</code> или <code>Ctrl</code>, также <code>Shift + ЛКМ</code>) или <strong>ЛКМ-рамка</strong> выделяют отряд. <strong>ПКМ</strong> по объекту/Обелиску/замку врага (или своему замку — <strong>🛡 Охрана</strong>) ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+ Точка</strong>) последовательно добавляет точки <strong>②–④</strong> (до ${BALANCE.maxWaypoints}). В инспекторе любую точку можно удалить кнопкой <code>✕</code>.</li>
+            <li><strong>Постоянные отряды (<code>1–4</code> в планировании):</strong> <code>1–4</code> выбирает отряд (чипы над нижней панелью), <code>Ctrl/⌘ + 1–4</code> перезаписывает отряд выделением, <code>Shift + 1–4</code> добавляет выделенных (также <code>Ctrl/⌘ + ЛКМ</code> при открытом отряде меняет его состав на лету), <strong>ПКМ</strong> по чипу расформирует отряд. Добавленный в непустой отряд герой автоматически перенимает его маршрут; изменение маршрута одному герою или уход на скамейку открепляет его от отряда; слияние <code>3-в-1</code> сохраняет отряд на поле.</li>
             <li>Все перестановки и назначение маршрутов <strong>полностью бесплатны</strong>.</li>
           </ul>
         </div>
