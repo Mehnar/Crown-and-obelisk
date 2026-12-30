@@ -7,8 +7,42 @@ import { clearAndDisposeGroup } from './dispose.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
+import {
+  createPerimeterFillGeometry,
+  createPerimeterOutlineGeometry,
+  getNineteenHexPerimeter,
+  getSevenHexPerimeter,
+  getSingleHexPerimeter,
+} from './hexPerimeter.js';
 
-const ENV_SPRITE_VERSION = 'v2';
+const ENV_SPRITE_VERSION = 'hex3';
+
+// Exact projective alignment matching the Blender camera (camPitch = 0.80 rad, uncropped 512x512 PNGs).
+const CAM_PITCH = 0.80;
+const COS_P = Math.cos(CAM_PITCH);
+const SIN_P = Math.sin(CAM_PITCH);
+
+export const OBJ_Z_OFF = 2.00;
+const OBJ_PLANE_W = 7.4;
+const OBJ_PLANE_H = OBJ_PLANE_W / COS_P;
+const OBJ_V_MID = 1.65;
+const OBJ_CENTER_Y = (OBJ_V_MID + OBJ_Z_OFF * SIN_P) / COS_P;
+
+export const OBELISK_Z_OFF = 5.20;
+const OBELISK_PLANE_W = 15.6;
+const OBELISK_PLANE_H = OBELISK_PLANE_W / COS_P;
+const OBELISK_V_MID = 3.30;
+const OBELISK_CENTER_Y = (OBELISK_V_MID + OBELISK_Z_OFF * SIN_P) / COS_P;
+
+// Calibrated from measured post-processed visTop / worldTopY of each uncropped 1-hex sprite
+const OBJ_LABEL_Y_BY_KIND: Record<string, number> = {
+  gold_mine: 7.85,
+  barracks: 7.95,
+  stables: 7.80,
+  mage_tower: 10.05,
+  obelisk_shard: 9.45,
+  magic_carpet: 9.15,
+};
 const envLoader = new THREE.TextureLoader();
 const envCache = new Map<string, THREE.Texture>();
 const envDepthMatCache = new Map<string, THREE.MeshDepthMaterial>();
@@ -462,7 +496,7 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     ctx.stroke();
   }
 
-  // Neutral object island 7-hex carved stone courtyards + central plinth
+  // Neutral object island 7-hex carved stone courtyards (exact 1-hex shadow bed under monument, zero square plinth)
   for (const obj of map.mapObjects ?? []) {
     const objTiles = map.hexTiles.filter((t) => t.kind === 'object_pad' && t.objectId === obj.id);
     const centerKey = `${obj.q},${obj.r}`;
@@ -475,34 +509,31 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
       excludeGridKeys: new Set([centerKey]),
       vignetteRadiusWorld: 5.4,
     });
-    drawBuildingPlinthHex(toU(obj.x), toV(obj.z), 'rgba(226, 204, 152, 0.42)');
+    ctx.fillStyle = '#363d42';
+    drawHexPath(ctx, toU(obj.x), toV(obj.z), pxHexR * 1.02);
+    ctx.fill();
   }
 
-  // Central Obelisk 19-hex carved stone plaza + runic center plinth & inner flat-top hex inlay
+  // Central Obelisk 19-hex carved stone plaza (exact 7-hex shadow bed under monument, zero square plinth)
   const obTiles = map.hexTiles.filter((t) => t.kind === 'obelisk');
+  const obCoreKeys = new Set(
+    obTiles.filter((t) => Math.hypot(t.x, t.z) < 4.6).map((t) => `${t.q},${t.r}`),
+  );
   drawHexClusterFlagstone(obTiles, 0, 0, {
     baseHex: '#6f7883',
     rimHex: '#454f5b',
     curbHex: '#323a44',
     slabStroke: 'rgba(34, 42, 50, 0.42)',
     innerGridStroke: 'rgba(40, 52, 64, 0.26)',
-    excludeGridKeys: new Set(['0,0']),
+    excludeGridKeys: obCoreKeys,
     vignetteRadiusWorld: 8.6,
   });
-  drawBuildingPlinthHex(toU(0), toV(0), 'rgba(110, 200, 242, 0.62)');
-  const runeHexR = (5.4 / (R * 2)) * S;
-  ctx.strokeStyle = 'rgba(110, 200, 242, 0.36)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  for (let k = 0; k < 6; k++) {
-    const ang = (Math.PI / 3) * k;
-    const hx = toU(0) + Math.cos(ang) * runeHexR;
-    const hy = toV(0) + Math.sin(ang) * runeHexR;
-    if (k === 0) ctx.moveTo(hx, hy);
-    else ctx.lineTo(hx, hy);
+  ctx.fillStyle = '#363d42';
+  for (const t of obTiles) {
+    if (Math.hypot(t.x, t.z) >= 4.6) continue;
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.02);
+    ctx.fill();
   }
-  ctx.closePath();
-  ctx.stroke();
 
   // Full-hex impassable rocky bedrock & rubble beds for rock tiles (matches river hex ownership)
   const rockTiles = map.hexTiles.filter((t) => t.kind === 'rock');
@@ -757,8 +788,10 @@ export class MapMesh {
 
   private obeliskBillboard: THREE.Group;
   private obeliskRing: THREE.Mesh;
+  private obeliskInnerOutline: THREE.Mesh;
   private obeliskProgressMesh: THREE.Mesh;
   private obeliskCollider: THREE.Mesh;
+  private obeliskHexR = 2.2;
   private suddenDeathRing: THREE.Mesh;
   private dustPoints: THREE.Points;
 
@@ -843,68 +876,65 @@ export class MapMesh {
     );
     this.group.add(this.dustPoints);
 
-    // Ancient Runic Obelisk billboard standee with hex-grounded pedestal & silhouette cast shadow
+    // Ancient Runic Obelisk billboard standee locked to exact 7-hex 18-edge footprint
     this.obeliskBillboard = new THREE.Group();
-    const obHexShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(2.6, 6),
-      new THREE.MeshBasicMaterial({ color: 0x0e141b, transparent: true, opacity: 0.28, depthWrite: false }),
-    );
-    obHexShadow.rotation.x = -Math.PI / 2;
-    obHexShadow.rotation.z = Math.PI / 6;
-    obHexShadow.position.y = 0.048;
-    this.group.add(obHexShadow);
-
     const obShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(4.4, 20),
-      new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.56, depthWrite: false }),
+      new THREE.CircleGeometry(6.1, 24),
+      new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.44, depthWrite: false }),
     );
     obShadow.rotation.x = -Math.PI / 2;
-    obShadow.position.y = 0.06;
+    obShadow.position.y = 0.032;
     this.group.add(obShadow);
 
     const obTex = loadEnvTex('obelisk_hd2d');
     const obPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(9.2, 11.0),
+      new THREE.PlaneGeometry(OBELISK_PLANE_W, OBELISK_PLANE_H),
       new THREE.MeshStandardMaterial({
         map: obTex,
-        color: 0xedf2f7,
+        color: 0xf2f5f8,
         alphaTest: 0.42,
         roughness: 0.85,
         side: THREE.DoubleSide,
       }),
     );
-    obPlane.position.y = 5.25;
+    obPlane.position.set(0, OBELISK_CENTER_Y, OBELISK_Z_OFF);
     obPlane.castShadow = true;
     obPlane.customDepthMaterial = loadEnvDepthMat('obelisk_hd2d', obTex);
     this.obeliskBillboard.add(obPlane);
     this.group.add(this.obeliskBillboard);
 
     this.obeliskCollider = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.6, 5.6, 11.0, 10),
+      new THREE.CylinderGeometry(5.6, 5.6, 15.0, 12),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    this.obeliskCollider.position.y = 5.5;
+    this.obeliskCollider.position.y = 7.5;
     this.obeliskCollider.userData = { isObelisk: true };
     this.group.add(this.obeliskCollider);
 
-    // Obelisk flat-top hex capture radius ring + progress fill aligned with 19-hex plaza
-    const ringGeo = new THREE.RingGeometry(8.15, 8.65, 6);
-    ringGeo.rotateX(-Math.PI / 2);
-    this.obeliskRing = new THREE.Mesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }),
+    // Subtle 18-edge 7-hex inner sanctuary outline hugging the Obelisk monument
+    const ob7Pts = getSevenHexPerimeter(this.obeliskHexR * 0.996);
+    this.obeliskInnerOutline = new THREE.Mesh(
+      createPerimeterOutlineGeometry(ob7Pts, 1.032, 0.985),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }),
     );
-    this.obeliskRing.position.y = 0.1;
+    this.obeliskInnerOutline.position.y = 0.042;
+    this.group.add(this.obeliskInnerOutline);
+
+    // Exact 30-edge 19-hex capture perimeter ring + progress fill matching the Obelisk stone plaza
+    const ob19Pts = getNineteenHexPerimeter(this.obeliskHexR * 0.996);
+    this.obeliskRing = new THREE.Mesh(
+      createPerimeterOutlineGeometry(ob19Pts, 1.028, 0.972),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.obeliskRing.position.y = 0.10;
     this.group.add(this.obeliskRing);
 
-    const progGeo = new THREE.CircleGeometry(8.15, 6);
-    progGeo.rotateX(-Math.PI / 2);
     this.obeliskProgressMesh = new THREE.Mesh(
-      progGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.2, side: THREE.DoubleSide }),
+      createPerimeterFillGeometry(ob19Pts, 0.98),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.19, side: THREE.DoubleSide, depthWrite: false }),
     );
-    this.obeliskProgressMesh.position.y = 0.07;
-    this.obeliskProgressMesh.scale.set(0.01, 0.01, 0.01);
+    this.obeliskProgressMesh.position.y = 0.068;
+    this.obeliskProgressMesh.scale.set(0.01, 1, 0.01);
     this.group.add(this.obeliskProgressMesh);
 
     this.suddenDeathRing = new THREE.Mesh(
@@ -916,6 +946,18 @@ export class MapMesh {
   }
 
   public syncMap(map: ArenaMap, selfPlayerIndex: number): void {
+    if (Math.abs(map.hexRadius - this.obeliskHexR) > 0.001) {
+      this.obeliskHexR = map.hexRadius;
+      const ob7Pts = getSevenHexPerimeter(map.hexRadius * 0.996);
+      const ob19Pts = getNineteenHexPerimeter(map.hexRadius * 0.996);
+      this.obeliskInnerOutline.geometry.dispose();
+      this.obeliskInnerOutline.geometry = createPerimeterOutlineGeometry(ob7Pts, 1.032, 0.985);
+      this.obeliskRing.geometry.dispose();
+      this.obeliskRing.geometry = createPerimeterOutlineGeometry(ob19Pts, 1.028, 0.972);
+      this.obeliskProgressMesh.geometry.dispose();
+      this.obeliskProgressMesh.geometry = createPerimeterFillGeometry(ob19Pts, 0.98);
+    }
+
     const newIslandKey = `${map.playerCount}:${map.seed}:${map.arenaRadius}`;
     if (newIslandKey !== this.islandKey) {
       this.islandKey = newIslandKey;
@@ -1033,6 +1075,7 @@ export class MapMesh {
       dz: number,
       subSize: number,
       flip: boolean,
+      yRatio = 0.455,
     ) => {
       const tex = loadEnvTex(texName);
       const bill = new THREE.Group();
@@ -1047,7 +1090,7 @@ export class MapMesh {
           side: THREE.DoubleSide,
         }),
       );
-      mesh.position.y = subSize * 0.465;
+      mesh.position.y = subSize * yRatio;
       mesh.castShadow = true;
       mesh.customDepthMaterial = loadEnvDepthMat(texName, tex);
       if (flip) mesh.scale.x = -1;
@@ -1059,11 +1102,12 @@ export class MapMesh {
     for (let i = 0; i < map.obstacles.length; i++) {
       const obs = map.obstacles[i];
       const hash = Math.abs((obs.q ?? i) * 73 + (obs.r ?? i * 3) * 137 + i * 19);
-      const baseAng = ((hash % 360) * Math.PI) / 180;
-      const jitter = 0.92 + ((i * 37) % 10) * 0.025;
-      const jitterA = 0.92 + (((hash + 11) * 29) % 10) * 0.022;
-      const jitterB = 0.92 + (((hash + 23) * 41) % 10) * 0.022;
-      const jitterC = 0.92 + (((hash + 37) * 53) % 10) * 0.022;
+      const jitter = 0.95 + ((i * 37) % 10) * 0.02;
+      const jitterA = 0.94 + (((hash + 11) * 29) % 10) * 0.02;
+      const jitterB = 0.94 + (((hash + 23) * 41) % 10) * 0.02;
+      const jitterC = 0.94 + (((hash + 37) * 53) % 10) * 0.02;
+      const jx = (k: number) => (((hash + k * 17) % 7) - 3) * 0.05;
+      const jz = (k: number) => (((hash + k * 23) % 7) - 3) * 0.04;
 
       const root = new THREE.Group();
       root.position.set(obs.x, 0, obs.z);
@@ -1096,39 +1140,27 @@ export class MapMesh {
         radialShadow.position.y = 0.055;
         root.add(radialShadow);
 
+        // Deterministic hex-quadrant coverage anchored to south-front (+Z), back (-Z), left, and right
+        // so rock/forest hexes fill cleanly to every hex corner with zero bare front triangle.
         if (obs.kind === 'rock') {
           const placements = [
-            { r: 0.20, ang: baseAng, size: obs.radius * 3.15 * jitter, v: hash % 3, flip: i % 2 === 1 },
-            { r: 0.88, ang: baseAng + 0.45, size: obs.radius * 2.20 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
-            { r: 0.85, ang: baseAng + 2.55, size: obs.radius * 2.00 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
-            { r: 0.96, ang: baseAng + 4.55, size: obs.radius * 1.55 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
+            { dx: jx(1), dz: -0.32 + jz(1), size: obs.radius * 3.35 * jitter, v: hash % 3, flip: i % 2 === 1 },
+            { dx: -0.96 + jx(2), dz: 0.16 + jz(2), size: obs.radius * 2.45 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
+            { dx: 0.96 + jx(3), dz: 0.16 + jz(3), size: obs.radius * 2.45 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
+            { dx: jx(4), dz: 0.92 + jz(4), size: obs.radius * 2.25 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
           ];
           for (const p of placements) {
-            addBillboard(
-              root,
-              ROCK_VARIANTS[p.v],
-              Math.cos(p.ang) * p.r,
-              Math.sin(p.ang) * p.r,
-              p.size,
-              p.flip,
-            );
+            addBillboard(root, ROCK_VARIANTS[p.v], p.dx, p.dz, p.size, p.flip, 0.435);
           }
         } else {
           const placements = [
-            { r: 0.22, ang: baseAng, size: obs.radius * 3.85 * jitter, v: hash % 3, flip: i % 2 === 1 },
-            { r: 0.92, ang: baseAng + 0.35, size: obs.radius * 3.15 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
-            { r: 0.88, ang: baseAng + 2.45, size: obs.radius * 2.90 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
-            { r: 0.95, ang: baseAng + 4.55, size: obs.radius * 2.25 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
+            { dx: jx(1), dz: -0.32 + jz(1), size: obs.radius * 4.05 * jitter, v: hash % 3, flip: i % 2 === 1 },
+            { dx: -0.96 + jx(2), dz: 0.16 + jz(2), size: obs.radius * 3.30 * jitterA, v: (hash + 1) % 3, flip: hash % 2 === 0 },
+            { dx: 0.96 + jx(3), dz: 0.16 + jz(3), size: obs.radius * 3.30 * jitterB, v: (hash + 2) % 3, flip: (hash + 1) % 2 === 0 },
+            { dx: jx(4), dz: 0.92 + jz(4), size: obs.radius * 2.75 * jitterC, v: (hash + 1) % 3, flip: hash % 3 === 0 },
           ];
           for (const p of placements) {
-            addBillboard(
-              root,
-              TREE_VARIANTS[p.v],
-              Math.cos(p.ang) * p.r,
-              Math.sin(p.ang) * p.r,
-              p.size,
-              p.flip,
-            );
+            addBillboard(root, TREE_VARIANTS[p.v], p.dx, p.dz, p.size, p.flip, 0.455);
           }
         }
       } else {
@@ -1156,6 +1188,13 @@ export class MapMesh {
     clearAndDisposeGroup(this.mapObjectsGroup);
     this.mapObjectVisuals = [];
 
+    const singleHexPts = getSingleHexPerimeter(map.hexRadius * 0.992);
+    const baseOutlineGeo = createPerimeterOutlineGeometry(singleHexPts, 1.045, 0.955);
+    const cluster7Pts = getSevenHexPerimeter(map.hexRadius * 0.996);
+    const captureRingGeo = createPerimeterOutlineGeometry(cluster7Pts, 1.032, 0.972);
+    const captureFillGeo = createPerimeterFillGeometry(cluster7Pts, 0.985);
+    const shadowTex = getEnvContactShadowTex();
+
     for (const obj of map.mapObjects ?? []) {
       const def = MAP_OBJECT_MAP[obj.kind];
       if (!def) continue;
@@ -1163,86 +1202,87 @@ export class MapMesh {
       const root = new THREE.Group();
       root.position.set(obj.x, 0, obj.z);
 
-      const plinthShadow = new THREE.Mesh(
-        new THREE.CircleGeometry(map.hexRadius * 1.06, 6),
-        new THREE.MeshBasicMaterial({ color: 0x101419, transparent: true, opacity: 0.26, depthWrite: false }),
-      );
-      plinthShadow.rotation.x = -Math.PI / 2;
-      plinthShadow.rotation.z = Math.PI / 6;
-      plinthShadow.position.y = 0.045;
-      root.add(plinthShadow);
-
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(3.9, 20),
-        new THREE.MeshBasicMaterial({ map: getEnvContactShadowTex(), transparent: true, opacity: 0.54, depthWrite: false }),
+        new THREE.CircleGeometry(2.35, 18),
+        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.44, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.055;
+      shadow.position.y = 0.032;
       root.add(shadow);
 
-      const hexOuterR = obj.captureRadius * 1.05;
-      const ringGeo = new THREE.RingGeometry(hexOuterR - 0.38, hexOuterR, 6);
-      ringGeo.rotateX(-Math.PI / 2);
-      const ring = new THREE.Mesh(
-        ringGeo,
+      // Subtle 6-edge 1-hex base perimeter outline hugging the exact painted sprite footprint
+      const baseOutline = new THREE.Mesh(
+        baseOutlineGeo.clone(),
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(def.color).getHex(),
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.44,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
       );
-      ring.position.y = 0.1;
+      baseOutline.position.y = 0.04;
+      root.add(baseOutline);
+
+      // Exact 18-edge 7-hex capture perimeter ring + progress fill matching the object island plaza
+      const ring = new THREE.Mesh(
+        captureRingGeo.clone(),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(def.color).getHex(),
+          transparent: true,
+          opacity: 0.62,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      ring.position.y = 0.10;
       root.add(ring);
 
-      const progGeo = new THREE.CircleGeometry(hexOuterR - 0.38, 6);
-      progGeo.rotateX(-Math.PI / 2);
       const progressMesh = new THREE.Mesh(
-        progGeo,
+        captureFillGeo.clone(),
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(def.color).getHex(),
           transparent: true,
-          opacity: 0.18,
+          opacity: 0.19,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
       );
-      progressMesh.position.y = 0.07;
+      progressMesh.position.y = 0.068;
       progressMesh.scale.set(0.01, 1, 0.01);
       root.add(progressMesh);
 
       const billboard = new THREE.Group();
       const tex = loadEnvTex(def.spriteId);
-      const spriteSize = obj.kind === 'mage_tower' ? 9.4 : obj.kind === 'obelisk_shard' ? 8.8 : 8.4;
       const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(spriteSize, spriteSize),
+        new THREE.PlaneGeometry(OBJ_PLANE_W, OBJ_PLANE_H),
         new THREE.MeshStandardMaterial({
           map: tex,
-          color: 0xedf2f7,
+          color: 0xf2f5f8,
           alphaTest: 0.42,
           roughness: 0.85,
           side: THREE.DoubleSide,
         }),
       );
-      plane.position.y = spriteSize * 0.465;
+      plane.position.set(0, OBJ_CENTER_Y, OBJ_Z_OFF);
       plane.castShadow = true;
       plane.customDepthMaterial = loadEnvDepthMat(def.spriteId, tex);
       billboard.add(plane);
-      root.add(billboard);
-
-      const collider = new THREE.Mesh(
-        new THREE.CylinderGeometry(4.2, 4.2, spriteSize + 0.8, 10),
-        new THREE.MeshBasicMaterial({ visible: false }),
-      );
-      collider.position.y = spriteSize * 0.45;
-      collider.userData = { isMapObject: true, objectId: obj.id, objectKind: obj.kind };
-      root.add(collider);
 
       const labelText = `${def.icon} ${def.shortName}`;
       const labelSprite = createObjectLabelSprite(labelText, def.color);
-      labelSprite.position.set(0, spriteSize + 1.0, 0);
-      root.add(labelSprite);
+      labelSprite.position.set(0, OBJ_LABEL_Y_BY_KIND[obj.kind] ?? 8.5, OBJ_Z_OFF);
+      billboard.add(labelSprite);
+
+      root.add(billboard);
+
+      const collider = new THREE.Mesh(
+        new THREE.CylinderGeometry(4.2, 4.2, 9.2, 10),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      collider.position.y = 4.5;
+      collider.userData = { isMapObject: true, objectId: obj.id, objectKind: obj.kind };
+      root.add(collider);
 
       this.mapObjectsGroup.add(root);
       this.mapObjectVisuals.push({
@@ -1257,6 +1297,9 @@ export class MapMesh {
         lastLabelColor: def.color,
       });
     }
+    baseOutlineGeo.dispose();
+    captureRingGeo.dispose();
+    captureFillGeo.dispose();
   }
 
   public getMapObjectPickables(): THREE.Object3D[] {
@@ -1731,6 +1774,7 @@ export class MapMesh {
     }
 
     (this.obeliskRing.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+    (this.obeliskInnerOutline.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
     (this.obeliskProgressMesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
 
     const s = Math.max(0.01, ownerPlayerIndex !== null ? 1 : progress);

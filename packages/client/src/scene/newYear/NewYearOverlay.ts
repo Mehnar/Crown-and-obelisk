@@ -2,7 +2,19 @@ import * as THREE from 'three';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../../clientTypes.js';
 import { clearAndDisposeGroup, disposeObject3D } from '../dispose.js';
 import { CASTLE_Z_OFF, TOWER_Z_OFF } from '../CastleMesh.js';
+import { OBELISK_Z_OFF, OBJ_Z_OFF } from '../MapMesh.js';
 import { setNewYearInMatch } from './hudDecor.js';
+
+const OBELISK_STAR_BASE_Y = 14.35;
+
+const OBJ_GARLAND_CONFIG: Record<string, { halfW: number; yTop: number; sag: number; count: number }> = {
+  gold_mine: { halfW: 1.25, yTop: 3.85, sag: 0.35, count: 5 },
+  barracks: { halfW: 1.75, yTop: 3.80, sag: 0.45, count: 6 },
+  stables: { halfW: 1.75, yTop: 3.85, sag: 0.45, count: 6 },
+  mage_tower: { halfW: 1.55, yTop: 6.30, sag: 0.45, count: 5 },
+  obelisk_shard: { halfW: 1.65, yTop: 3.20, sag: 0.40, count: 5 },
+  magic_carpet: { halfW: 1.55, yTop: 5.00, sag: 0.40, count: 5 },
+};
 
 const BULB_PALETTE = [0xffd166, 0xff4d5a, 0x4cc9f0, 0x4ade80];
 
@@ -446,7 +458,7 @@ export class NewYearOverlay {
     }
 
     if (this.obeliskStar) {
-      const bobY = 10.95 + Math.sin(timeSec * 1.8) * 0.14;
+      const bobY = OBELISK_STAR_BASE_Y + Math.sin(timeSec * 1.8) * 0.14;
       this.obeliskStar.rotation.y = timeSec * 1.1;
       this.obeliskStar.position.y = bobY;
       if (this.obeliskHalo) {
@@ -705,17 +717,18 @@ export class NewYearOverlay {
     blanket.renderOrder = 1;
     this.mapDecoGroup.add(blanket);
 
-    // 2. Subtle festive fairy lights on selected pine groves (snow is baked directly into *_winter sprites!)
+    // 2. Subtle festive fairy lights on selected pine groves (aligned to deterministic main tree placement)
     for (let i = 0; i < map.obstacles.length; i++) {
       const obs = map.obstacles[i];
       if (obs.kind !== 'tree' || i % 3 !== 0) continue;
       const hash = Math.abs((obs.q ?? i) * 73 + (obs.r ?? i * 3) * 137 + i * 19);
-      const baseAng = ((hash % 360) * Math.PI) / 180;
-      const jitter = 0.92 + ((i * 37) % 10) * 0.025;
-      const mainSize = obs.radius * 3.85 * jitter;
+      const jitter = 0.95 + ((i * 37) % 10) * 0.02;
+      const jx = (((hash + 17) % 7) - 3) * 0.05;
+      const jz = (((hash + 23) % 7) - 3) * 0.04;
+      const mainSize = obs.radius * 4.05 * jitter;
 
       const treeLights = new THREE.Group();
-      treeLights.position.set(obs.x + Math.cos(baseAng) * 0.22, 0, obs.z + Math.sin(baseAng) * 0.22);
+      treeLights.position.set(obs.x + jx, 0, obs.z - 0.32 + jz);
       this.addBulbSprite(treeLights, -mainSize * 0.14, mainSize * 0.44, 0.24, BULB_PALETTE[0], 0.68, i * 0.7, 2.1);
       this.addBulbSprite(treeLights, mainSize * 0.13, mainSize * 0.54, 0.24, BULB_PALETTE[2], 0.64, i * 1.1, 2.5);
       this.addBulbSprite(treeLights, 0.02, mainSize * 0.34, 0.24, BULB_PALETTE[1], 0.64, i * 1.5, 2.0);
@@ -723,41 +736,41 @@ export class NewYearOverlay {
       this.mapDecoGroup.add(treeLights);
     }
 
-    // 3. Festive facade garlands on neutral Map Objects (zero floating caps, zero drifts)
+    // 3. Festive facade garlands on neutral Map Objects (aligned to exact 1-hex sprite facades at OBJ_Z_OFF)
     for (let i = 0; i < (map.mapObjects?.length ?? 0); i++) {
       const obj = map.mapObjects[i];
-      const spriteSize = obj.kind === 'mage_tower' ? 9.4 : obj.kind === 'obelisk_shard' ? 8.8 : 8.4;
+      const gCfg = OBJ_GARLAND_CONFIG[obj.kind] ?? { halfW: 1.55, yTop: 3.85, sag: 0.42, count: 5 };
 
       const bill = new THREE.Group();
       bill.position.set(obj.x, 0, obj.z);
       this.addGarlandSpan(
         bill,
-        -spriteSize * 0.26,
-        spriteSize * 0.26,
-        spriteSize * 0.48,
-        0.55,
-        0.24,
-        5,
-        0.74,
+        -gCfg.halfW,
+        gCfg.halfW,
+        gCfg.yTop,
+        gCfg.sag,
+        OBJ_Z_OFF + 0.25,
+        gCfg.count,
+        0.66,
         i * 2,
       );
       this.billboards.push(bill);
       this.mapDecoGroup.add(bill);
     }
 
-    // 4. Central Obelisk Holiday Dress-Up (golden star + plinth fairy light ring)
+    // 4. Central Obelisk Holiday Dress-Up (golden star above exact spire tip + 7-hex sanctuary fairy light ring)
     const ox = map.obeliskPos.x;
     const oz = map.obeliskPos.z;
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      const r = 2.45;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r = 5.1;
       this.addBulbSprite(
         this.mapDecoGroup,
         ox + Math.cos(a) * r,
-        0.55 + (i % 2) * 0.16,
+        1.05 + (i % 2) * 0.14,
         oz + Math.sin(a) * r,
         BULB_PALETTE[i % BULB_PALETTE.length],
-        0.88,
+        0.86,
         i * 0.65,
         2.5,
       );
@@ -773,7 +786,7 @@ export class NewYearOverlay {
         metalness: 0.25,
       }),
     );
-    this.obeliskStar.position.set(ox, 10.95, oz);
+    this.obeliskStar.position.set(ox, OBELISK_STAR_BASE_Y, oz);
     this.mapDecoGroup.add(this.obeliskStar);
 
     this.obeliskHalo = new THREE.Sprite(
@@ -785,9 +798,10 @@ export class NewYearOverlay {
         blending: THREE.AdditiveBlending,
       }),
     );
-    this.obeliskHalo.position.set(ox, 10.95, oz);
+    this.obeliskHalo.position.set(ox, OBELISK_STAR_BASE_Y, oz);
     this.obeliskHalo.scale.set(4.6, 4.6, 1);
     this.mapDecoGroup.add(this.obeliskHalo);
+    void OBELISK_Z_OFF;
 
     // 5. Castles, Watchtowers & Painted HD-2D Christmas Trees (zero white pancakes, zero empty Lv2 circle)
     for (const corner of map.corners) {
@@ -812,55 +826,52 @@ export class NewYearOverlay {
         towerBills.push(tBill);
       }
 
-      // Place painted HD-2D Christmas tree in the clearest spot flanking the 7-hex citadel
-      // (avoiding enlarged castle, random rock/tree obstacles, watchtowers, and unit spawn slots)
+      // Snap painted HD-2D Christmas tree onto the best clear walkable 'arena' hex center beside the 7-hex citadel
       const len = Math.hypot(cx, cz) || 1;
       const outX = cx / len;
       const outZ = cz / len;
       const sideX = -outZ;
       const sideZ = outX;
+      const prefAnchorX = cx + sideX * 7.8 + outX * 0.8;
+      const prefAnchorZ = cz + sideZ * 7.8 + outZ * 0.8;
 
-      const candidates: Array<{ x: number; z: number; pref: number }> = [
-        { x: cx + sideX * 7.8 + outX * 1.0, z: cz + sideZ * 7.8 + outZ * 1.0, pref: 0.0 },
-        { x: cx - sideX * 7.8 + outX * 1.0, z: cz - sideZ * 7.8 + outZ * 1.0, pref: 0.2 },
-        { x: cx + sideX * 7.6 - outX * 1.6, z: cz + sideZ * 7.6 - outZ * 1.6, pref: 0.4 },
-        { x: cx - sideX * 7.6 - outX * 1.6, z: cz - sideZ * 7.6 - outZ * 1.6, pref: 0.5 },
-        { x: cx + sideX * 9.0 + outX * 2.2, z: cz + sideZ * 9.0 + outZ * 2.2, pref: 0.7 },
-        { x: cx - sideX * 9.0 + outX * 2.2, z: cz - sideZ * 9.0 + outZ * 2.2, pref: 0.8 },
-        { x: cx + sideX * 6.4 + outX * 4.6, z: cz + sideZ * 6.4 + outZ * 4.6, pref: 1.0 },
-        { x: cx - sideX * 6.4 + outX * 4.6, z: cz - sideZ * 6.4 + outZ * 4.6, pref: 1.1 },
-      ];
-
-      let bestPos = candidates[0];
+      let bestPos: { x: number; z: number } = { x: prefAnchorX, z: prefAnchorZ };
       let bestScore = -Infinity;
-      for (const cand of candidates) {
-        const distFromOrigin = Math.hypot(cand.x, cand.z);
-        if (distFromOrigin > map.arenaRadius - 1.5) continue;
+      for (const tile of map.hexTiles) {
+        if (tile.kind !== 'arena') continue;
+        const castleDist = Math.hypot(tile.x - cx, tile.z - cz);
+        if (castleDist < 6.4 || castleDist > 14.5) continue;
 
-        const castleDist = Math.hypot(cand.x - cx, cand.z - cz);
         let minTowerDist = Infinity;
         for (const tp of corner.towerPositions) {
-          minTowerDist = Math.min(minTowerDist, Math.hypot(cand.x - tp.x, cand.z - tp.z));
+          minTowerDist = Math.min(minTowerDist, Math.hypot(tile.x - tp.x, tile.z - tp.z));
         }
         let minSlotDist = Infinity;
         for (const sp of corner.slots) {
-          minSlotDist = Math.min(minSlotDist, Math.hypot(cand.x - sp.x, cand.z - sp.z));
+          minSlotDist = Math.min(minSlotDist, Math.hypot(tile.x - sp.x, tile.z - sp.z));
         }
         let minObsDist = Infinity;
         for (const obs of map.obstacles) {
-          minObsDist = Math.min(minObsDist, Math.hypot(cand.x - obs.x, cand.z - obs.z));
+          minObsDist = Math.min(minObsDist, Math.hypot(tile.x - obs.x, tile.z - obs.z));
+        }
+        let minRiverDist = Infinity;
+        for (const rt of map.hexTiles) {
+          if (rt.kind !== 'river' && rt.kind !== 'bridge') continue;
+          minRiverDist = Math.min(minRiverDist, Math.hypot(tile.x - rt.x, tile.z - rt.z));
         }
 
-        const clearance = Math.min(castleDist * 0.95, minTowerDist * 1.0, minSlotDist * 1.1, minObsDist * 1.0);
+        const clearance = Math.min(castleDist * 0.9, minTowerDist * 1.0, minSlotDist * 1.1, minObsDist * 1.0, minRiverDist * 1.0);
         const hardPenalty =
-          (castleDist < 7.6 ? -25 : 0) +
-          (minTowerDist < 4.4 ? -20 : 0) +
+          (castleDist < 7.2 ? -25 : 0) +
+          (minTowerDist < 4.2 ? -20 : 0) +
           (minSlotDist < 3.4 ? -20 : 0) +
-          (minObsDist < 4.8 ? -20 : 0);
-        const score = clearance + hardPenalty - cand.pref;
+          (minObsDist < 4.2 ? -20 : 0) +
+          (minRiverDist < 3.6 ? -18 : 0);
+        const anchorDist = Math.hypot(tile.x - prefAnchorX, tile.z - prefAnchorZ);
+        const score = clearance + hardPenalty - anchorDist * 0.16;
         if (score > bestScore) {
           bestScore = score;
-          bestPos = cand;
+          bestPos = { x: tile.x, z: tile.z };
         }
       }
 
