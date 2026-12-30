@@ -101,6 +101,8 @@ export interface ArenaMap {
   mapObjects: MapObjectPlacement[];
 }
 
+export type SquadId = 1 | 2 | 3 | 4;
+
 export interface HeroInstance {
   uid: string;
   defId: string;
@@ -108,7 +110,8 @@ export interface HeroInstance {
   slotIndex: number | null; // 0..14 on field, null if on bench
   benchIndex: number | null; // 0..6 on bench, null if on field
   route: RouteId;
-  waypoints: WaypointTarget[]; // 0..2 ordered destinations
+  waypoints: WaypointTarget[]; // 0..4 ordered destinations
+  squadId?: SquadId | null; // optional persistent squad (1..4)
   tier2Branch: BranchKey | null; // unlocked at 2★
   tier3Branch: BranchKey | null; // unlocked at 3★
   artifactId: string | null; // equipped Hero Item
@@ -718,7 +721,9 @@ export type PlanningCommand =
   | { type: 'place_hero'; heroUid: string; slotIndex: number }
   | { type: 'move_to_bench'; heroUid: string }
   | { type: 'set_route'; heroUid: string; route: RouteId }
-  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[] }
+  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[]; detachFromSquad?: boolean }
+  | { type: 'assign_squad'; squadId: SquadId; heroUids: string[]; mode: 'set' | 'add' | 'remove' }
+  | { type: 'clear_squad'; squadId: SquadId }
   | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
   | { type: 'upgrade_town_hall' }
   | { type: 'upgrade_fortifications' }

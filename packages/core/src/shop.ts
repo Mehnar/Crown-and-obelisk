@@ -130,6 +130,7 @@ export function buyHeroFromShop(
     benchIndex: targetBench,
     route: 'center',
     waypoints: [{ kind: 'obelisk' }],
+    squadId: null,
     tier2Branch: null,
     tier3Branch: null,
     artifactId: null,
@@ -187,6 +188,16 @@ export function resolveAutoMerges(player: PlayerState): string[] {
       }
 
       survivor.star = Math.min(3, survivor.star + 1) as StarLevel;
+      const squadDonor =
+        survivor.slotIndex !== null && !survivor.squadId
+          ? consumed.find((c) => c.slotIndex !== null && c.squadId != null) ??
+            consumed.find((c) => c.squadId != null)
+          : undefined;
+      if (squadDonor && squadDonor.squadId != null) {
+        survivor.squadId = squadDonor.squadId;
+        survivor.waypoints = (squadDonor.waypoints ?? []).map((w) => ({ ...w }));
+        survivor.route = squadDonor.route;
+      }
       for (const c of consumed) {
         survivor.investedGold += c.investedGold;
         if (!survivor.tier2Branch && c.tier2Branch) {
@@ -212,6 +223,9 @@ export function resolveAutoMerges(player: PlayerState): string[] {
       // If survivor ended up temporarily unplaced (from full-bench merge buy), assign first free bench slot
       if (survivor.slotIndex === null && survivor.benchIndex === null) {
         survivor.benchIndex = findFreeBenchSlot(player) ?? 0;
+      }
+      if (survivor.slotIndex === null) {
+        survivor.squadId = null;
       }
 
       survivor.purchasedThisRound = true;

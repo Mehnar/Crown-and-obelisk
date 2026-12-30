@@ -17,8 +17,10 @@ import {
   stepBattle,
 } from './combat.js';
 import {
+  assignHeroesToSquad,
   calculateRoundIncome,
   chooseHeroEvolution,
+  clearPlayerSquad,
   getCitadelStartingHp,
   getFreeRepositionsMax,
   getFreeRerollsMax,
@@ -173,7 +175,11 @@ export class MatchEngine {
       case 'set_route':
         return setHeroRoute(player, cmd.heroUid, cmd.route, this.state.map.playerCount);
       case 'set_waypoints':
-        return setHeroesWaypoints(this.state, player, cmd.heroUids, cmd.waypoints);
+        return setHeroesWaypoints(this.state, player, cmd.heroUids, cmd.waypoints, cmd.detachFromSquad);
+      case 'assign_squad':
+        return assignHeroesToSquad(this.state, player, cmd.squadId, cmd.heroUids, cmd.mode);
+      case 'clear_squad':
+        return clearPlayerSquad(player, cmd.squadId);
       case 'choose_evolution':
         return chooseHeroEvolution(player, cmd.heroUid, cmd.star, cmd.branch);
       case 'upgrade_town_hall':
