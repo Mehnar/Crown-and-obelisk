@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HERO_MAP, PLAYER_COLORS } from '@crown/data';
+import { BALANCE, HERO_MAP, PLAYER_COLORS } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import type { ArenaMap, ClientSnapshot, MapObjectRuntimeState, Vec2 } from '../clientTypes.js';
 import { clearAndDisposeGroup } from './dispose.js';
@@ -145,7 +145,7 @@ function createWaterMaterial(): THREE.ShaderMaterial {
         col += vec3(0.62, 0.90, 1.0) * crest * 0.65;
 
         // Crisp cyan rim shimmer approaching outer island waterfalls
-        float edgeFoam = smoothstep(41.5, 48.5, r) * smoothstep(0.38, 0.68, n2);
+        float edgeFoam = smoothstep(58.0, 66.0, r) * smoothstep(0.38, 0.68, n2);
         col += vec3(0.75, 0.94, 1.0) * edgeFoam * 0.55;
 
         gl_FragColor = vec4(col, 0.95);
@@ -379,7 +379,7 @@ export class MapMesh {
     const palette = [new THREE.Color(0x93c5fd), new THREE.Color(0xfbbf24), new THREE.Color(0x6ee7b7)];
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 4 + Math.random() * 52;
+      const r = 4 + Math.random() * 68;
       pos[i * 3] = Math.cos(a) * r;
       pos[i * 3 + 1] = 1.0 + Math.random() * 16;
       pos[i * 3 + 2] = Math.sin(a) * r;
@@ -1221,7 +1221,10 @@ export class MapMesh {
       const isSelected = selectedHeroUids.has(h.uid);
       const isFlying = def.movementType === 'flying' || ownsCarpet;
       const wps: WaypointTarget[] =
-        h.waypoints && h.waypoints.length > 0 ? h.waypoints.slice(0, 2) : [{ kind: 'obelisk' }];
+        h.waypoints && h.waypoints.length > 0 ? h.waypoints.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' }];
+
+      const WP_COLORS = [0xfbbf24, 0xe879f9, 0x38bdf8, 0x4ade80] as const;
+      const WP_HEX = ['#fbbf24', '#e879f9', '#38bdf8', '#4ade80'] as const;
 
       let curX = slot.x;
       let curZ = slot.z;
@@ -1229,7 +1232,7 @@ export class MapMesh {
       for (let wi = 0; wi < wps.length; wi++) {
         const wp = wps[wi];
         const target = this.resolveWpPos(snapshot, wp);
-        const color = wi === 0 ? (isFlying ? 0x38bdf8 : 0xfbbf24) : 0xe879f9;
+        const color = wi === 0 ? (isFlying ? 0x38bdf8 : WP_COLORS[0]) : WP_COLORS[wi % WP_COLORS.length];
         const opacity = isSelected ? 0.96 : 0.45;
 
         const pts: Vec2[] = isFlying
@@ -1286,13 +1289,13 @@ export class MapMesh {
 
             const badge = new THREE.Sprite(
               new THREE.SpriteMaterial({
-                map: getBadgeTexture(wi === 0 ? '1' : '2', wi === 0 ? '#fbbf24' : '#e879f9'),
+                map: getBadgeTexture(String(wi + 1), WP_HEX[wi % WP_HEX.length]),
                 transparent: true,
                 depthTest: false,
               }),
             );
             badge.scale.set(2.3, 2.3, 1);
-            badge.position.set(target.x + (wi === 1 ? 1.6 : 0), 3.6, target.z);
+            badge.position.set(target.x + (wi % 2 === 1 ? 1.6 : wi >= 2 ? -1.6 : 0), 3.6 + (wi >= 2 ? 0.5 : 0), target.z);
             this.arrowsGroup.add(badge);
           }
         }

@@ -57,8 +57,8 @@ export class SceneManager {
   private currentTarget = new THREE.Vector3(0, 0, 12);
   private desiredYaw = 0;
   private currentYaw = 0;
-  private desiredDist = 80;
-  private currentDist = 80;
+  private desiredDist = 98;
+  private currentDist = 98;
   private camPitch = 0.80;
   private shakeIntensity = 0;
 
@@ -118,7 +118,7 @@ export class SceneManager {
     this.scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 420);
+    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 560);
 
     // === Cinematic Twilight Dark-Fantasy 3-Point Lighting ===
     const hemi = new THREE.HemisphereLight(0x7cb2da, 0x16222a, 0.56);
@@ -129,8 +129,8 @@ export class SceneManager {
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 12;
-    sun.shadow.camera.far = 210;
-    const d = 64;
+    sun.shadow.camera.far = 260;
+    const d = 80;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
@@ -666,12 +666,12 @@ export class SceneManager {
     // Frames player's own castle + 5x3 slots + river + central Obelisk above bottom dock
     this.desiredTarget.set(c.castlePos.x * 0.34, 0, c.castlePos.z * 0.34);
     this.desiredYaw = c.angle - Math.PI / 2;
-    this.desiredDist = 84;
+    this.desiredDist = 98;
   }
 
   public focusObelisk(): void {
     this.desiredTarget.set(0, 0, 0);
-    this.desiredDist = 56;
+    this.desiredDist = 70;
   }
 
   public previewBenchDrag(
@@ -1130,7 +1130,7 @@ export class SceneManager {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.desiredDist = Math.max(22, Math.min(118, this.desiredDist + e.deltaY * 0.048));
+        this.desiredDist = Math.max(22, Math.min(165, this.desiredDist + e.deltaY * 0.048));
       },
       { passive: false },
     );
@@ -1217,8 +1217,9 @@ export class SceneManager {
   }
 
   private clampTarget(): void {
-    this.desiredTarget.x = Math.max(-48, Math.min(48, this.desiredTarget.x));
-    this.desiredTarget.z = Math.max(-48, Math.min(48, this.desiredTarget.z));
+    const limit = Math.max(48, (this.lastSnapshot?.map.arenaRadius ?? BALANCE.arenaRadius) - 4);
+    this.desiredTarget.x = Math.max(-limit, Math.min(limit, this.desiredTarget.x));
+    this.desiredTarget.z = Math.max(-limit, Math.min(limit, this.desiredTarget.z));
   }
 
   private projectObjectTop(obj: THREE.Object3D): { x: number; y: number } {
@@ -1261,9 +1262,9 @@ export class SceneManager {
     if (this.currentPhase === 'LOBBY') {
       this.desiredYaw += 0.08 * dt;
       this.desiredTarget.set(0, 0, 0);
-      this.desiredDist = 80;
+      this.desiredDist = 108;
     } else {
-      const pan = 38 * dt;
+      const pan = 48 * dt;
       const forward = new THREE.Vector3(-Math.sin(this.desiredYaw), 0, -Math.cos(this.desiredYaw));
       const right = new THREE.Vector3(Math.cos(this.desiredYaw), 0, -Math.sin(this.desiredYaw));
       if (this.codes.has('KeyW') || this.codes.has('ArrowUp')) this.desiredTarget.addScaledVector(forward, pan);
