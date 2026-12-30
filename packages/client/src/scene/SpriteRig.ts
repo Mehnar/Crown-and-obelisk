@@ -42,32 +42,39 @@ export interface BuildSpriteOptions {
   tier3Branch?: BranchKey | null;
 }
 
-// Heroes upgraded to the 3/4 dark-fantasy multi-pose battle sprite pipeline (all native facing RIGHT)
+// All 24 heroes + 2 summons upgraded to the 3/4 dark-fantasy 3-pose battle sprite pipeline (all native facing RIGHT)
 const MULTI_STATE_SPRITES: ReadonlySet<string> = new Set([
-  // Light Faction (7/8 full 3-pose)
+  // Light Faction (8/8)
   'light_paladin',
   'light_archer',
   'light_cleric',
   'light_catapult',
   'light_griffin',
   'light_angel',
+  'light_archangel',
   'light_titan',
-  // Fallen Legion (5/8 full 3-pose)
+  // Fallen Legion (8/8)
   'dark_orc',
   'dark_bomber',
   'dark_imp_master',
   'dark_warlock',
+  'dark_rider',
+  'dark_dragon',
+  'dark_efreet',
   'dark_devil',
+  // Undead Horde (8/8)
+  'undead_golem',
+  'undead_crossbow',
+  'undead_necro',
+  'undead_lich',
+  'undead_vampire',
+  'undead_dragon',
+  'undead_death_knight',
+  'undead_wraith',
+  // Summons (2/2)
+  'summon_imp',
+  'summon_skeleton',
 ]);
-
-// Heroes whose new realistic 3/4 RIGHT-facing idle (and some extra poses) are ready,
-// awaiting remaining poses after image-generation quota resets.
-const PARTIAL_NEW_SPRITES: Readonly<Record<string, Partial<Record<SpritePose, string>>>> = {
-  light_archangel: { idle: 'light_archangel_idle', attack: 'light_archangel_attack', hit: 'light_archangel_idle' },
-  dark_rider: { idle: 'dark_rider_idle', attack: 'dark_rider_idle', hit: 'dark_rider_hit' },
-  dark_dragon: { idle: 'dark_dragon_idle', attack: 'dark_dragon_idle', hit: 'dark_dragon_idle' },
-  dark_efreet: { idle: 'dark_efreet_idle', attack: 'dark_efreet_idle', hit: 'dark_efreet_idle' },
-};
 
 // Audited visually from the legacy raw HD-2D sprite PNGs:
 // these sprites naturally face LEFT and must be mirrored horizontally to face RIGHT.
@@ -364,8 +371,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   const star: StarLevel = opts.star ?? 1;
   const spriteId = isSummon ? (summonKind === 'imp' ? 'summon_imp' : 'summon_skeleton') : heroDefId;
   const isFullMultiPose = MULTI_STATE_SPRITES.has(spriteId);
-  const partialPoseMap = PARTIAL_NEW_SPRITES[spriteId];
-  const isUpgradedArt = isFullMultiPose || Boolean(partialPoseMap);
+  const isUpgradedArt = isFullMultiPose;
   const isLegacySprite = !isUpgradedArt;
 
   const root = new THREE.Group();
@@ -442,10 +448,10 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
 
   let poseTextures: Record<SpritePose, THREE.Texture>;
   let poseDepthMaterials: Record<SpritePose, THREE.MeshDepthMaterial>;
-  if (isFullMultiPose || partialPoseMap) {
-    const idleKey = partialPoseMap?.idle ?? `${spriteId}_idle`;
-    const atkKey = partialPoseMap?.attack ?? `${spriteId}_attack`;
-    const hitKey = partialPoseMap?.hit ?? `${spriteId}_hit`;
+  if (isFullMultiPose) {
+    const idleKey = `${spriteId}_idle`;
+    const atkKey = `${spriteId}_attack`;
+    const hitKey = `${spriteId}_hit`;
     const idleTex = getSpriteTexture(idleKey);
     const atkTex = getSpriteTexture(atkKey);
     const hitTex = getSpriteTexture(hitKey);
