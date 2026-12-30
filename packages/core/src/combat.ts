@@ -37,7 +37,8 @@ export function getRoundCastleDamageCap(round: number): number {
 export function getTowerRoundScale(round: number): number {
   const start = BALANCE.fortifications.towerRoundScaleStart;
   const perRound = BALANCE.fortifications.towerRoundScalePerRound;
-  return 1 + Math.max(0, round - (start - 1)) * perRound;
+  const maxScale = BALANCE.fortifications.towerRoundScaleMax;
+  return Math.min(maxScale, 1 + Math.max(0, round - (start - 1)) * perRound);
 }
 
 export function createBattleState(
@@ -112,7 +113,7 @@ export function createBattleState(
     const towerCount = BALANCE.fortifications.towerCount[fortLv] ?? 1;
     const towerHp = Math.round((BALANCE.fortifications.towerHp[fortLv] ?? 950) * towerRoundScale);
     const towerDmg = Math.round((BALANCE.fortifications.towerDamage[fortLv] ?? 70) * towerRoundScale);
-    const towerArmor = BALANCE.fortifications.towerArmor[fortLv] ?? 25;
+    const towerArmor = BALANCE.fortifications.towerArmor[fortLv] ?? 20;
     const towerSlowFactor = BALANCE.fortifications.towerSlowFactor[fortLv] ?? 0;
     const towerSplashRadius = BALANCE.fortifications.towerSplashRadius[fortLv] ?? 0;
     for (let t = 0; t < towerCount; t++) {
@@ -982,6 +983,7 @@ export function stepBattle(
   const livingUnits: UnitEntity[] = [];
   const livingAuras: UnitEntity[] = [];
   const alivePlayerSet = new Set<string>();
+  const initialUnitCount = battle.units.length;
 
   for (const u of battle.units) {
     if (!u.alive) continue;
@@ -1862,6 +1864,14 @@ export function stepBattle(
 
   updateObelisk(battle, livingUnits, players, playerMap, dt, soleSurvivorId !== null);
   updateMapObjects(battle, livingUnits, players, dt, soleSurvivorId !== null);
+
+  // Ensure units spawned mid-tick (e.g. death-triggered skeletons) respect structure/obstacle bounds immediately
+  for (let i = initialUnitCount; i < battle.units.length; i++) {
+    const spawned = battle.units[i];
+    if (spawned.alive) {
+      resolveObstaclesAndBounds(spawned, map, battle.towers, battle.castles, navGrid);
+    }
+  }
 
   // Round termination check (Update 0.01: NO forced 12s Siege Rush abort — attack castles until shield/time!)
   const aliveUnitPlayers = new Set<string>();

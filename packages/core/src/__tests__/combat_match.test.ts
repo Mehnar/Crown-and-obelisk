@@ -582,7 +582,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     p2Tower.atkTimer = 0;
     const impHpBefore = imp!.hp;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
-    // Imp deals 0.35x damage to tower, mitigated by Lv.1 tower armor (25)
+    // Imp deals 0.35x damage to tower, mitigated by Lv.1 tower armor (20)
     expect(towerHpBefore - p2Tower.hp).toBeCloseTo(
       imp!.damage * 0.35 * (100 / (100 + p2Tower.armor)),
       1,
@@ -664,7 +664,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     }
   });
 
-  it('scales tower HP and damage by +10%/round starting at round 3 and sets armor', () => {
+  it('scales tower HP and damage by +8%/round starting at round 3 (capped at x1.5) and sets armor', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'A', isBot: false },
@@ -681,25 +681,30 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const b2 = createBattleState(2, engine.state.players, engine.state.map, new SeededRng(1001));
     const b3 = createBattleState(3, engine.state.players, engine.state.map, new SeededRng(1001));
     const b5 = createBattleState(5, engine.state.players, engine.state.map, new SeededRng(1001));
+    const b12 = createBattleState(12, engine.state.players, engine.state.map, new SeededRng(1001));
 
     const p1t1 = b1.towers.find((t) => t.playerId === 'p1')!;
     const p1t2 = b2.towers.find((t) => t.playerId === 'p1')!;
     const p1t3 = b3.towers.find((t) => t.playerId === 'p1')!;
     const p2t5 = b5.towers.find((t) => t.playerId === 'p2')!;
+    const p2t12 = b12.towers.find((t) => t.playerId === 'p2')!;
 
     expect(p1t1.maxHp).toBe(950);
     expect(p1t1.damage).toBe(70);
-    expect(p1t1.armor).toBe(25);
+    expect(p1t1.armor).toBe(20);
     expect(p1t1.range).toBe(14.0);
     expect(p1t2.maxHp).toBe(950);
     expect(p1t2.damage).toBe(70);
-    expect(p1t3.maxHp).toBe(Math.round(950 * 1.1));
-    expect(p1t3.damage).toBe(Math.round(70 * 1.1));
-    expect(p2t5.maxHp).toBe(Math.round(2100 * 1.3));
-    expect(p2t5.damage).toBe(Math.round(135 * 1.3));
-    expect(p2t5.armor).toBe(65);
+    expect(p1t3.maxHp).toBe(Math.round(950 * 1.08));
+    expect(p1t3.damage).toBe(Math.round(70 * 1.08));
+    expect(p2t5.maxHp).toBe(Math.round(2100 * 1.24));
+    expect(p2t5.damage).toBe(Math.round(135 * 1.24));
+    expect(p2t5.armor).toBe(50);
     expect(p2t5.slowFactor).toBeCloseTo(0.3, 4);
     expect(p2t5.splashRadius).toBeCloseTo(2.5, 4);
+    // Cap at x1.5 by round 9+
+    expect(p2t12.maxHp).toBe(Math.round(2100 * 1.5));
+    expect(p2t12.damage).toBe(Math.round(135 * 1.5));
   });
 
   it('reduces melee and ranged damage to towers using standard armor formula', () => {
@@ -719,7 +724,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     ];
     p2.heroes = [];
 
-    // Melee hit on Lv.3 tower (armor 65) — kill the second tower so targeting is unambiguous
+    // Melee hit on Lv.3 tower (armor 50) — kill the second tower so targeting is unambiguous
     const rngMelee = new SeededRng(1002);
     const bMelee = createBattleState(1, engine.state.players, engine.state.map, rngMelee);
     const melee = bMelee.units.find((u) => u.heroUid === 'm1')!;
@@ -736,10 +741,10 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     melee.atkTimer = 0;
     const meleeHpBefore = tMelee.hp;
     stepBattle(bMelee, engine.state.players, engine.state.map, rngMelee, 0.05);
-    const meleeExpected = melee.damage * (1 + melee.siegeBonus) * (100 / (100 + 65));
+    const meleeExpected = melee.damage * (1 + melee.siegeBonus) * (100 / (100 + 50));
     expect(meleeHpBefore - tMelee.hp).toBeCloseTo(meleeExpected, 1);
 
-    // Ranged hit on Lv.3 tower (armor 65)
+    // Ranged hit on Lv.3 tower (armor 50)
     const rngRanged = new SeededRng(1002);
     const bRanged = createBattleState(1, engine.state.players, engine.state.map, rngRanged);
     const meleeHidden = bRanged.units.find((u) => u.heroUid === 'm1')!;
@@ -759,7 +764,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     for (let i = 0; i < 20 && tRanged.hp === rangedHpBefore; i++) {
       stepBattle(bRanged, engine.state.players, engine.state.map, rngRanged, 0.05);
     }
-    const rangedExpected = ranged.damage * (1 + ranged.siegeBonus) * (100 / (100 + 65));
+    const rangedExpected = ranged.damage * (1 + ranged.siegeBonus) * (100 / (100 + 50));
     expect(rangedHpBefore - tRanged.hp).toBeCloseTo(rangedExpected, 1);
   });
 

@@ -361,6 +361,7 @@ export interface BalanceConfig {
     towerAtkCooldown: number;
     towerRoundScaleStart: number;
     towerRoundScalePerRound: number;
+    towerRoundScaleMax: number;
     towerSlowFactor: Record<number, number>;
     towerSlowDuration: number;
     towerSplashRadius: Record<number, number>;
