@@ -90,6 +90,7 @@ export const BALANCE: BalanceConfig = {
     towerSlowDuration: 2.5,
     towerSplashRadius: { 1: 0, 2: 0, 3: 2.5 },
     towerSplashRatio: 0.5,
+    siegeTowerArmorIgnore: 0.5,
   },
   guild: {
     maxLevel: 3,

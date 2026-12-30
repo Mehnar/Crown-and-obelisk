@@ -1993,6 +1993,7 @@ export class PlanningHUD {
             `<br>• <strong>Lv1:</strong> ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP, ${fc.towerArmor[1]} бр., ${fc.towerDamage[1]} ур.)` +
             `<br>• <strong>Lv2 (${fc.upgradeCosts[2]}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +
             `<br>• <strong>Lv3 (${fc.upgradeCosts[3]}g):</strong> ${fc.towerCount[3]} крист. баш. (${fc.towerHp[3]} HP, ${fc.towerArmor[3]} бр., ${fc.towerDamage[3]} ур., замедление -${Math.round(fc.towerSlowFactor[3] * 100)}% + сплеш R=${fc.towerSplashRadius[3]} на ${Math.round(fc.towerSplashRatio * 100)}%).`;
+          extra = `Осадники и герои с осадным бонусом игнорируют <strong>${Math.round(fc.siegeTowerArmorIgnore * 100)}%</strong> брони башен.`;
         } else {
           title = `Гильдия (Lv${p.guildLevel})`;
           body = 'Усиливает глобальную магию [2] в бою (урон, лечение и DoT): Lv1 ×1.0 → Lv2 ×1.45 → Lv3 ×1.95.';
