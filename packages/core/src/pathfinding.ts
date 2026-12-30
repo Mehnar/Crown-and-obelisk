@@ -54,6 +54,7 @@ export class HexNavGrid {
   public readonly hexRadius: number;
   public readonly tileMap = new Map<string, ArenaHexTile>();
   private readonly blockedCoreKeys = new Set<string>();
+  private readonly obeliskTransitKeys = new Set<string>();
   private pathCache = new Map<string, ArenaHexTile[]>();
 
   constructor(map: ArenaMap) {
@@ -61,9 +62,14 @@ export class HexNavGrid {
     for (const tile of map.hexTiles) {
       const k = hexKey(tile.q, tile.r);
       this.tileMap.set(k, tile);
+      const dOb = Math.hypot(tile.x - map.obeliskPos.x, tile.z - map.obeliskPos.z);
       // Ring 0 & Ring 1 sit inside the solid Obelisk altar collision cylinder (r ≈ 4.35 + unit.radius)
-      if (Math.hypot(tile.x - map.obeliskPos.x, tile.z - map.obeliskPos.z) < 4.6) {
+      if (dOb < 4.6) {
         this.blockedCoreKeys.add(k);
+      }
+      // Central Obelisk island & moat ring: avoided by A* when marching to a non-Obelisk target
+      if (tile.kind === 'obelisk' || dOb < 14.5) {
+        this.obeliskTransitKeys.add(k);
       }
     }
   }
@@ -141,7 +147,20 @@ export class HexNavGrid {
     return false;
   }
 
-  public isSegmentClearForGround(ax: number, az: number, bx: number, bz: number, margin = 0.78): boolean {
+  public isSegmentClearForGround(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    margin = 0.78,
+    avoidObelisk = false,
+  ): boolean {
+    const startH = worldToHex(ax, az, this.hexRadius);
+    const endH = worldToHex(bx, bz, this.hexRadius);
+    const enforceAvoidObelisk =
+      avoidObelisk &&
+      !this.obeliskTransitKeys.has(hexKey(startH.q, startH.r)) &&
+      !this.obeliskTransitKeys.has(hexKey(endH.q, endH.r));
     const dx = bx - ax;
     const dz = bz - az;
     const dist = Math.hypot(dx, dz);
@@ -153,7 +172,11 @@ export class HexNavGrid {
       const t = i / steps;
       const px = ax + dx * t;
       const pz = az + dz * t;
-      if (!this.isNavPassable(this.getTileAtWorld(px, pz))) return false;
+      const centerTile = this.getTileAtWorld(px, pz);
+      if (!this.isNavPassable(centerTile)) return false;
+      if (enforceAvoidObelisk && centerTile && this.obeliskTransitKeys.has(hexKey(centerTile.q, centerTile.r))) {
+        return false;
+      }
       if (margin > 0) {
         if (!this.isNavPassable(this.getTileAtWorld(px + nx * margin, pz + nz * margin))) return false;
         if (!this.isNavPassable(this.getTileAtWorld(px - nx * margin, pz - nz * margin))) return false;
@@ -162,12 +185,12 @@ export class HexNavGrid {
     return true;
   }
 
-  private runHexAStar(startTile: ArenaHexTile, goalTile: ArenaHexTile): ArenaHexTile[] {
+  private runHexAStar(startTile: ArenaHexTile, goalTile: ArenaHexTile, avoidObelisk = false): ArenaHexTile[] {
     const sKey = hexKey(startTile.q, startTile.r);
     const gKey = hexKey(goalTile.q, goalTile.r);
     if (sKey === gKey) return [goalTile];
 
-    const cacheKey = `${sKey}|${gKey}`;
+    const cacheKey = `${sKey}|${gKey}|${avoidObelisk ? 1 : 0}`;
     const cached = this.pathCache.get(cacheKey);
     if (cached) return cached;
 
@@ -206,7 +229,10 @@ export class HexNavGrid {
         if (!this.isNavPassable(nTile)) continue;
 
         // Slight preference for crossing bridges cleanly rather than grazing bank edges
-        const stepCost = nTile!.kind === 'bridge' ? 0.96 : 1.0;
+        let stepCost = nTile!.kind === 'bridge' ? 0.96 : 1.0;
+        if (avoidObelisk && this.obeliskTransitKeys.has(nk)) {
+          stepCost += 6.0;
+        }
         const tentativeG = curG + stepCost;
         if (tentativeG < (gScore.get(nk) ?? Infinity)) {
           cameFrom.set(nk, currentKey);
@@ -235,8 +261,14 @@ export class HexNavGrid {
     return path;
   }
 
-  public findGroundPath(startX: number, startZ: number, goalX: number, goalZ: number): Vec2[] {
-    if (this.isSegmentClearForGround(startX, startZ, goalX, goalZ, 0.78)) {
+  public findGroundPath(
+    startX: number,
+    startZ: number,
+    goalX: number,
+    goalZ: number,
+    avoidObelisk = false,
+  ): Vec2[] {
+    if (this.isSegmentClearForGround(startX, startZ, goalX, goalZ, 0.78, avoidObelisk)) {
       return [{ x: goalX, z: goalZ }];
     }
 
@@ -244,7 +276,7 @@ export class HexNavGrid {
     const goalTile = this.findNearestPassableHex(goalX, goalZ);
     if (!startTile || !goalTile) return [{ x: goalX, z: goalZ }];
 
-    const raw = this.runHexAStar(startTile, goalTile);
+    const raw = this.runHexAStar(startTile, goalTile, avoidObelisk);
     if (raw.length === 0) return [{ x: goalX, z: goalZ }];
 
     // Build point sequence ending at exact world goal if goal itself is passable
@@ -264,7 +296,7 @@ export class HexNavGrid {
     while (idx < pts.length) {
       let best = idx;
       for (let j = pts.length - 1; j > idx; j--) {
-        if (this.isSegmentClearForGround(curX, curZ, pts[j].x, pts[j].z, 0.78)) {
+        if (this.isSegmentClearForGround(curX, curZ, pts[j].x, pts[j].z, 0.78, avoidObelisk)) {
           best = j;
           break;
         }
