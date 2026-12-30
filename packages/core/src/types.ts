@@ -260,6 +260,7 @@ export interface UnitEntity {
   atkCooldown: number;
   atkTimer: number;
   aoeRadius: number;
+  aoeSecondaryRatio?: number;
   cleaveRatio: number;
   cleaveRadius: number;
   cleaveBurnDps: number;

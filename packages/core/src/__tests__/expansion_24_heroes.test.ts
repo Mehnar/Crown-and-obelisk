@@ -170,7 +170,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     }
   });
 
-  it('Titan 3B sets siegeBonus to +100% total (not +150%) and +25% HP', () => {
+  it('Titan 3B sets siegeBonus to +150% total and +40% HP', () => {
     const p1 = makePlayer('p1', 0, [
       makeHero('t_base', 'light_titan', { star: 1, slotIndex: 0 }),
       makeHero('t_3b', 'light_titan', { star: 3, slotIndex: 1, tier2Branch: 'branchA', tier3Branch: 'branchB' }),
@@ -180,8 +180,8 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     const uBase = battle.units.find((u) => u.heroUid === 't_base')!;
     const u3B = battle.units.find((u) => u.heroUid === 't_3b')!;
     expect(uBase.siegeBonus).toBeCloseTo(0.5, 4);
-    expect(u3B.siegeBonus).toBeCloseTo(1.0, 4);
-    expect(u3B.maxHp).toBe(Math.round(560 * BALANCE.starHpMult[3] * 1.25));
+    expect(u3B.siegeBonus).toBeCloseTo(1.5, 4);
+    expect(u3B.maxHp).toBe(Math.round(560 * BALANCE.starHpMult[3] * 1.4));
   });
 
   it('Angel aura heals self and allied heroes, does NOT stack across two Angels, and 3B cleaves at R=2.6', () => {
@@ -203,7 +203,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
 
     expect(a2.auraRadius).toBeCloseTo(8.0, 4);
-    expect(a2.auraHealPerSec).toBeCloseTo(16, 4);
+    expect(a2.auraHealPerSec).toBeCloseTo(18, 4);
     expect(a3b.cleaveRatio).toBeCloseTo(0.35, 4);
     expect(a3b.cleaveRadius).toBeCloseTo(2.6, 4);
 
@@ -215,10 +215,10 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     a3b.x = -30; a3b.z = -30;
     e1.x = 30; e1.z = -30;
 
-    // Step 1 second (20 ticks of 0.05s): should heal by max(10, 16) = 16 HP, NOT 10 + 16 = 26 HP
+    // Step 1 second (20 ticks of 0.05s): should heal by max(10, 18) = 18 HP, NOT 10 + 18 = 28 HP
     for (let i = 0; i < 20; i++) stepBattle(battle, [p1, p2], map, rng, 0.05);
-    expect(ally.hp).toBeCloseTo(116, 0);
-    expect(a2.hp).toBeCloseTo(116, 0);
+    expect(ally.hp).toBeCloseTo(118, 0);
+    expect(a2.hp).toBeCloseTo(118, 0);
   });
 
   it('Devil activates Curse via factionCounts.dark (including chaos_pact), does NOT stack, and shreds armor without going below 0', () => {
@@ -261,12 +261,12 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     // 1 tick populates frameDmgMult from Devil passive (single max: 0.12, NOT 0.24)
     stepBattle(battle, [p1, p2], map, rng, 0.05);
     expect(d3.frameDmgMult).toBeCloseTo(1.12, 3);
-    expect(d2.armorShred).toBe(12);
+    expect(d2.armorShred).toBe(14);
     expect(d2.armorShredDuration).toBeCloseTo(4.0, 3);
 
-    // Both Devils hit e1: armor debuff must equal max(8, 12) = 12 (never stack to 20) and refresh timer <= 4s
+    // Both Devils hit e1: armor debuff must equal max(8, 14) = 14 (never stack to 22) and refresh timer <= 4s
     for (let i = 0; i < 6; i++) stepBattle(battle, [p1, p2], map, rng, 0.05);
-    expect(e1.armorDebuffAmount).toBe(12);
+    expect(e1.armorDebuffAmount).toBe(14);
     expect(e1.armorDebuffTimer).toBeGreaterThan(0);
     expect(e1.armorDebuffTimer).toBeLessThanOrEqual(4.01);
 
@@ -293,7 +293,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(uEfreet.frameDmgMult).toBeCloseTo(1.18, 3);
   });
 
-  it('Efreet 3B burns ONLY secondary cleave targets and refreshes without stacking', () => {
+  it('Efreet 3B burns BOTH primary and secondary cleave targets at 30 DPS and grants +25% HP', () => {
     const p1 = makePlayer('p1', 0, [
       makeHero('ef', 'dark_efreet', { star: 3, slotIndex: 0, tier2Branch: 'branchA', tier3Branch: 'branchB' }),
     ]);
@@ -310,8 +310,9 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
 
     expect(ef.cleaveRadius).toBeCloseTo(2.7, 3);
     expect(ef.cleaveRatio).toBeCloseTo(0.45, 3);
-    expect(ef.cleaveBurnDps).toBe(12);
+    expect(ef.cleaveBurnDps).toBe(30);
     expect(ef.cleaveBurnDuration).toBe(3.0);
+    expect(ef.maxHp).toBe(Math.round(275 * BALANCE.starHpMult[3] * 1.25));
 
     ef.x = 0; ef.z = 10; ef.atkTimer = 0;
     primary.x = 1.4; primary.z = 10; primary.hp = 5000; primary.maxHp = 5000;
@@ -319,12 +320,13 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     // Distance primary <-> secondary = 1.8 <= 2.7
     // Force Efreet to attack immediately via stepBattle
     for (let i = 0; i < 6; i++) stepBattle(battle, [p1, p2], map, rng, 0.05);
-    expect(primary.burnTimer).toBe(0);
+    expect(primary.burnTimer).toBeGreaterThan(0);
+    expect(primary.burnDotDps).toBe(30);
     expect(secondary.burnTimer).toBeGreaterThan(0);
-    expect(secondary.burnDotDps).toBe(12);
+    expect(secondary.burnDotDps).toBe(30);
   });
 
-  it('Death Knight aura gives +10/+15/+20 armor strictly to undead heroes (non-stacking)', () => {
+  it('Death Knight aura gives +10/+15/+22 armor strictly to undead heroes (non-stacking)', () => {
     const p1 = makePlayer('p1', 0, [
       makeHero('dk1', 'undead_death_knight', { star: 1, slotIndex: 0 }),
       makeHero('dk2', 'undead_death_knight', { star: 3, slotIndex: 1, tier2Branch: 'branchA', tier3Branch: 'branchA' }),
@@ -343,7 +345,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
 
     expect(dk1.auraArmor).toBe(10);
-    expect(dk2.auraArmor).toBe(20); // NOT 10 + 15 + 20 = 45!
+    expect(dk2.auraArmor).toBe(22); // NOT 10 + 15 + 22 = 47!
 
     dk1.x = 0; dk1.z = 10;
     dk2.x = 0.8; dk2.z = 10;
@@ -352,8 +354,8 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     e1.x = 30; e1.z = -30;
 
     stepBattle(battle, [p1, p2], map, rng, 0.05);
-    expect(dk2.frameArmorBonus).toBe(20);
-    expect(uAlly.frameArmorBonus).toBe(20);
+    expect(dk2.frameArmorBonus).toBe(22);
+    expect(uAlly.frameArmorBonus).toBe(22);
     expect(lAlly.frameArmorBonus).toBe(0);
   });
 
@@ -518,5 +520,67 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(HERO_MAP.undead_necro.tier2B.modifiers).toMatchObject({ summonStatMult: 1.35, damageMult: 1.2 });
     expect(HERO_MAP.undead_necro.tier3B.modifiers).toMatchObject({ summonStatMult: 1.45, antiHealAdd: 0.45 });
     expect(HERO_MAP.undead_dragon.tier3B.modifiers).toMatchObject({ summonStatMult: 1.55, hpMult: 1.4 });
+  });
+
+  it('triggers on-hit stun probabilistically (30% chance, no 100% permastun)', () => {
+    const map = generateArenaMap(2, 1);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('aa', 'light_archangel', { star: 3, slotIndex: 0, tier2Branch: 'branchB', tier3Branch: 'branchB' }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('dummy', 'light_paladin', { star: 3, slotIndex: 0 }),
+    ]);
+    const rng = new SeededRng(2026);
+    const battle = createBattleState(1, [p1, p2], map, rng);
+    const aa = battle.units.find((u) => u.heroUid === 'aa')!;
+    const dummy = battle.units.find((u) => u.heroUid === 'dummy')!;
+    expect(aa.stunDurationOnHit).toBe(1.0);
+    expect(BALANCE.onHitStunChance).toBe(0.3);
+
+    aa.x = 0; aa.z = 10;
+    dummy.x = 1.6; dummy.z = 10;
+    dummy.hp = 50000; dummy.maxHp = 50000; dummy.baseMaxHp = 50000;
+    dummy.damage = 0;
+
+    let stuns = 0;
+    const attempts = 40;
+    for (let i = 0; i < attempts; i++) {
+      dummy.stunTimer = 0;
+      aa.atkTimer = 0;
+      aa.targetId = dummy.id;
+      stepBattle(battle, [p1, p2], map, rng, 0.05);
+      if (dummy.stunTimer > 0) stuns += 1;
+    }
+    expect(stuns).toBeGreaterThan(0);
+    expect(stuns).toBeLessThan(attempts);
+  });
+
+  it('applies 60% secondary AoE damage on Archer 2★A volley shots', () => {
+    const map = generateArenaMap(2, 1);
+    const p1 = makePlayer('p1', 0, [
+      makeHero('ar', 'light_archer', { star: 2, slotIndex: 0, tier2Branch: 'branchA' }),
+    ]);
+    const p2 = makePlayer('p2', 1, [
+      makeHero('e1', 'dark_orc', { star: 1, slotIndex: 0 }),
+      makeHero('e2', 'dark_orc', { star: 1, slotIndex: 1 }),
+    ]);
+    const rng = new SeededRng(77);
+    const battle = createBattleState(1, [p1, p2], map, rng);
+    const ar = battle.units.find((u) => u.heroUid === 'ar')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const e2 = battle.units.find((u) => u.heroUid === 'e2')!;
+    expect(ar.aoeSecondaryRatio).toBeCloseTo(0.6, 3);
+
+    ar.x = 0; ar.z = 20; ar.atkTimer = 0; ar.targetId = e1.id; ar.critChance = 0;
+    e1.x = 0; e1.z = 12; e1.hp = 5000; e1.maxHp = 5000; e1.baseMaxHp = 5000; e1.armor = 10; e1.damage = 0;
+    e2.x = 1.6; e2.z = 12; e2.hp = 5000; e2.maxHp = 5000; e2.baseMaxHp = 5000; e2.armor = 10; e2.damage = 0;
+
+    for (let i = 0; i < 15 && e1.hp === 5000; i++) {
+      stepBattle(battle, [p1, p2], map, rng, 0.05);
+    }
+    const primaryDmg = 5000 - e1.hp;
+    const secondaryDmg = 5000 - e2.hp;
+    expect(primaryDmg).toBeGreaterThan(0);
+    expect(secondaryDmg).toBeCloseTo(primaryDmg * 0.6, 0);
   });
 });

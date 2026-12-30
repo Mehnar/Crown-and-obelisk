@@ -47,6 +47,7 @@ export const BALANCE: BalanceConfig = {
   mageTowerMageHealMult: 0.2,
   obeliskShardEndRoundDamage: 3,
   meleeEngageRange: 7.0,
+  onHitStunChance: 0.3,
   hornDurationSec: 6.0,
   hornSiegeDurationSec: 7.5,
   hornFocusDurationSec: 6.5,
