@@ -426,4 +426,120 @@ describe('Permanent Squads (1–4) with Shared Routes', () => {
       expect(u.rallyTarget).not.toBeNull();
     }
   });
+
+  it('enforces strict route corridor, short chase leash (10u), and cross-squad isolation while marching', () => {
+    const engine = createEngine();
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    const objA = engine.state.map.mapObjects[0];
+    p0.heroes = [
+      makeHero('a1', 'light_paladin', 0, null, { squadId: 1, waypoints: [{ kind: 'map_object', objectId: objA.id }] }),
+      makeHero('a2', 'light_archer', 1, null, { squadId: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ];
+    p1.heroes = [
+      makeHero('e1', 'dark_orc', 0, null, { waypoints: [{ kind: 'obelisk' }] }),
+    ];
+    const rng = new SeededRng(1201);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const a1 = battle.units.find((u) => u.heroUid === 'a1')!;
+    const a2 = battle.units.find((u) => u.heroUid === 'a2')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+
+    // 1) Squad 1 marching to objA ignores a passing enemy 10u away (outside corridor) even though Squad 2 hero a2 is fighting e1
+    a1.x = 0;
+    a1.z = 30;
+    a2.x = 1.5;
+    a2.z = 26;
+    a2.squadId = 2;
+    e1.x = 0;
+    e1.z = 20;
+    a2.targetId = e1.id;
+    e1.targetId = a2.id;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(a1.targetId).not.toBe(e1.id);
+
+    // 2) Short chase leash: if a1 had tagged a passing enemy e1 not targeting a1/squad1 and e1 moves >10u away, drop chase!
+    a1.targetId = e1.id;
+    e1.targetId = null;
+    e1.x = a1.x;
+    e1.z = a1.z - 11.5;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(a1.targetId).not.toBe(e1.id);
+  });
+
+  it('holds captured waypoint until local enemies are cleared, then synchronously advances squad and picks one shared fallback castle', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'Alice', isBot: false, faction: 'light' },
+        { id: 'p1', name: 'Bob', isBot: false, faction: 'dark' },
+        { id: 'p2', name: 'Carol', isBot: false, faction: 'undead' },
+      ],
+      1302,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    const objA = engine.state.map.mapObjects[0];
+    p0.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, {
+        squadId: 1,
+        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+      }),
+      makeHero('h2', 'light_archer', 1, null, {
+        squadId: 1,
+        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+      }),
+    ];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0, null, { waypoints: [{ kind: 'obelisk' }] })];
+    const rng = new SeededRng(1302);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const h2 = battle.units.find((u) => u.heroUid === 'h2')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const stA = battle.mapObjects.find((o) => o.id === objA.id)!;
+
+    // Mark objA captured by p0, keep enemy e1 contesting inside ring
+    stA.ownerPlayerId = 'p0';
+    stA.progress = 1;
+    h1.x = objA.x + 2;
+    h1.z = objA.z;
+    h2.x = objA.x - 2;
+    h2.z = objA.z;
+    e1.x = objA.x + 4;
+    e1.z = objA.z;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.waypointIndex).toBe(0);
+    expect(h2.waypointIndex).toBe(0);
+
+    // Clear enemy -> both squadmates synchronously advance to WP2 (obelisk) on the same tick
+    e1.alive = false;
+    e1.hp = 0;
+    h1.targetId = null;
+    h2.targetId = null;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.waypointIndex).toBe(1);
+    expect(h2.waypointIndex).toBe(1);
+
+    // After completing all waypoints, split h1 & h2 slightly toward opposite castles -> both must pick the SAME shared castle
+    const c1 = battle.castles.find((c) => c.playerIndex === 1)!;
+    const c2 = battle.castles.find((c) => c.playerIndex === 2)!;
+    for (const t of battle.towers) {
+      t.alive = false;
+      t.hp = 0;
+    }
+    battle.obelisk.ownerPlayerId = 'p0';
+    h1.waypointIndex = 2;
+    h2.waypointIndex = 2;
+    const midX = (c1.x + c2.x) * 0.5;
+    const midZ = (c1.z + c2.z) * 0.5;
+    const dirX = c1.x - c2.x;
+    const dirZ = c1.z - c2.z;
+    const len = Math.hypot(dirX, dirZ) || 1;
+    h1.x = midX + (dirX / len) * 6;
+    h1.z = midZ + (dirZ / len) * 6;
+    h2.x = midX - (dirX / len) * 4;
+    h2.z = midZ - (dirZ / len) * 4;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.targetId).toBe(h2.targetId);
+    expect(h1.targetId === c1.id || h1.targetId === c2.id).toBe(true);
+  });
 });

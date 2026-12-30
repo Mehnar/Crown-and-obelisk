@@ -1462,9 +1462,13 @@ export function stepBattle(
         battle.suddenDeathActive);
 
     // Advance through completed waypoints (up to BALANCE.maxWaypoints ordered destinations)
+    // Hold at captured obelisk/map_object until local enemies are cleared and squadmates finish fighting.
     while (u.waypointIndex < u.waypoints.length) {
       const wp = u.waypoints[u.waypointIndex];
-      if (isWaypointComplete(wp, u, battle, guardReleased)) {
+      if (
+        isWaypointComplete(wp, u, battle, guardReleased) &&
+        !shouldHoldWaypointForCombat(wp, u, battle, livingUnits, map)
+      ) {
         u.waypointIndex += 1;
         u.cachedPath = undefined;
         u.cachedPathGoalKey = undefined;
@@ -1613,49 +1617,13 @@ export function stepBattle(
         }
       } else {
         u.targetId = null;
-        const hasAliveSquadHeroMate =
-          u.squadId !== null &&
-          livingUnits.some(
-            (m) =>
-              m.alive &&
-              m.role === 'hero' &&
-              m.playerId === u.playerId &&
-              m.squadId === u.squadId &&
-              m.id !== u.id,
-          );
         const combatMate = findCombatSquadHeroMate(u, livingUnits);
-        const isLoneRangedVsTower =
-          activeWaypoint?.kind === 'castle' &&
-          !unitSiegeRush &&
-          !hasAliveSquadHeroMate &&
-          isSquishyRanged(u) &&
-          !findFlankMeleeEscort(u, livingUnits, false) &&
-          livingUnits.some((e) => e.alive && e.playerId !== u.playerId) &&
-          battle.towers.some((t) => t.alive && t.playerIndex === activeWaypoint.playerIndex);
         if (combatMate) {
           if (dist(u.x, u.z, combatMate.x, combatMate.z) > 3.2) {
             desiredX = combatMate.x;
             desiredZ = combatMate.z;
           } else {
             shouldMove = false;
-          }
-        } else if (isLoneRangedVsTower) {
-          const enemyTower = battle.towers.find(
-            (t) => t.alive && t.playerIndex === activeWaypoint.playerIndex,
-          );
-          const safeDist = BALANCE.fortifications.towerRange + 1.5;
-          if (enemyTower && dist(u.x, u.z, enemyTower.x, enemyTower.z) <= safeDist + 0.6) {
-            shouldMove = false;
-          } else {
-            const wpPos = getWaypointWorldPos(
-              u,
-              activeWaypoint,
-              map,
-              battle.castles,
-              battle.mapObjects,
-            );
-            desiredX = wpPos.x;
-            desiredZ = wpPos.z;
           }
         } else if (
           activeWaypoint?.kind === 'obelisk' &&
@@ -1679,6 +1647,7 @@ export function stepBattle(
             map,
             battle.castles,
             battle.mapObjects,
+            livingUnits,
           );
           if (dist(u.x, u.z, wpPos.x, wpPos.z) > 2.2) {
             desiredX = wpPos.x;
@@ -1903,27 +1872,6 @@ export function stepBattle(
         u.x += u.vx * dt;
         u.z += u.vz * dt;
 
-        // Lone ranged safety perimeter: never walk into live enemy tower range while unescorted on castle flank!
-        if (
-          activeWaypoint?.kind === 'castle' &&
-          isSquishyRanged(u) &&
-          !unitSiegeRush &&
-          !(u.rallyMode === 'siege' && u.rallyTimer > 0) &&
-          !findFlankMeleeEscort(u, livingUnits, false)
-        ) {
-          const safeDist = BALANCE.fortifications.towerRange + 1.5;
-          for (const t of battle.towers) {
-            if (!t.alive || t.playerId === u.playerId) continue;
-            const tdx = u.x - t.x;
-            const tdz = u.z - t.z;
-            const td = Math.hypot(tdx, tdz) || 0.001;
-            if (td < safeDist) {
-              u.x = t.x + (tdx / td) * safeDist;
-              u.z = t.z + (tdz / td) * safeDist;
-            }
-          }
-        }
-
         u.facing = Math.atan2(u.vx, u.vz);
         resolveObstaclesAndBounds(u, map, battle.towers, battle.castles, navGrid);
       }
@@ -1984,9 +1932,10 @@ export function stepBattle(
       if (!u.alive || u.playerId === tower.playerId) continue;
       const d = dist(tower.x, tower.z, u.x, u.z);
       const inNormalRange = d <= tower.range + u.radius;
+      const attackingOwnTower = u.targetId !== null && u.targetId.startsWith(`tower_${tower.playerIndex}_`);
       const shootingOwnDefense =
         (u.targetId === tower.id && d <= u.range + 2.55 + 0.5) ||
-        (u.targetId === ownCastleId && d <= Math.max(tower.range + 4.5, u.range + 3.5));
+        ((attackingOwnTower || u.targetId === ownCastleId) && d <= Math.max(tower.range + 5.0, u.range + 3.5));
       if (!inNormalRange && !shootingOwnDefense) continue;
       if (u.role === 'hero') {
         if (d < bestHeroD) {
@@ -2334,7 +2283,13 @@ function findFlankMeleeEscort(
   let bestD = 18.0;
   for (const a of livingUnits) {
     if (!a.alive || a === u || a.playerId !== u.playerId) continue;
-    if (!anyRoute && a.route !== u.route) continue;
+    if (!anyRoute) {
+      if (u.squadId !== null) {
+        if (a.squadId !== u.squadId) continue;
+      } else if (a.route !== u.route) {
+        continue;
+      }
+    }
     if (a.range > 3.5 && !a.classes.includes('tank')) continue;
     const d = dist(u.x, u.z, a.x, a.z);
     if (d <= bestD) {
@@ -2454,12 +2409,84 @@ function isWaypointComplete(
   return true;
 }
 
+function shouldHoldWaypointForCombat(
+  wp: WaypointTarget,
+  u: UnitEntity,
+  battle: BattleState,
+  livingUnits: UnitEntity[],
+  map: ArenaMap,
+): boolean {
+  if (wp.kind !== 'obelisk' && wp.kind !== 'map_object') return false;
+  if (u.targetId !== null && livingUnits.some((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId)) {
+    return true;
+  }
+  if (u.squadId !== null && findCombatSquadHeroMate(u, livingUnits) !== null) {
+    return true;
+  }
+  if (wp.kind === 'obelisk') {
+    if (dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 12.0) {
+      return livingUnits.some(
+        (e) =>
+          e.alive &&
+          e.playerId !== u.playerId &&
+          dist(e.x, e.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 3.5,
+      );
+    }
+    return false;
+  }
+  const obj = battle.mapObjects.find((o) => o.id === wp.objectId);
+  if (obj && dist(u.x, u.z, obj.x, obj.z) <= obj.captureRadius + 12.0) {
+    return livingUnits.some(
+      (e) =>
+        e.alive &&
+        e.playerId !== u.playerId &&
+        dist(e.x, e.z, obj.x, obj.z) <= obj.captureRadius + 3.5,
+    );
+  }
+  return false;
+}
+
+function findSharedFallbackCastle(
+  u: UnitEntity,
+  livingUnits: UnitEntity[],
+  castles: CastleEntity[],
+): CastleEntity | null {
+  let refX = u.x;
+  let refZ = u.z;
+  if (u.squadId !== null) {
+    const doneMates = livingUnits.filter(
+      (m) =>
+        m.alive &&
+        m.role === 'hero' &&
+        m.playerId === u.playerId &&
+        m.squadId === u.squadId &&
+        m.waypointIndex >= m.waypoints.length,
+    );
+    if (doneMates.length > 0) {
+      refX = doneMates.reduce((acc, m) => acc + m.x, 0) / doneMates.length;
+      refZ = doneMates.reduce((acc, m) => acc + m.z, 0) / doneMates.length;
+    }
+  }
+  let nearest: CastleEntity | null = null;
+  let bestD = Infinity;
+  for (const c of castles) {
+    if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
+    const d = dist(refX, refZ, c.x, c.z);
+    if (d < bestD - 0.01 || (Math.abs(d - bestD) <= 0.01 && nearest !== null && c.playerIndex < nearest.playerIndex)) {
+      bestD = d;
+      nearest = c;
+    }
+  }
+  return nearest;
+}
+
 function getWaypointWorldPos(
   u: UnitEntity,
   wp: WaypointTarget | null,
   map: ArenaMap,
   castles: CastleEntity[],
   mapObjects: MapObjectRuntimeState[],
+  livingUnits: UnitEntity[] = [],
 ): Vec2 {
   if (wp) {
     if (wp.kind === 'obelisk') return map.obeliskPos;
@@ -2476,17 +2503,8 @@ function getWaypointWorldPos(
       if (c) return { x: c.x, z: c.z };
     }
   }
-  // Fallback when all waypoints complete: nearest unshielded enemy castle
-  let nearest: CastleEntity | null = null;
-  let bestD = Infinity;
-  for (const c of castles) {
-    if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
-    const d = dist(u.x, u.z, c.x, c.z);
-    if (d < bestD) {
-      bestD = d;
-      nearest = c;
-    }
-  }
+  // Fallback when all waypoints complete: unified nearest unshielded enemy castle for the squad
+  const nearest = findSharedFallbackCastle(u, livingUnits, castles);
   return nearest ? { x: nearest.x, z: nearest.z } : map.obeliskPos;
 }
 
@@ -2558,10 +2576,11 @@ function selectTarget(
 
   const isRangedTraveling =
     !huntAllEnemies && !contestCenter && activeWaypoint?.kind !== 'guard' && u.range > 3.5;
+  const onMarchWithActiveRoute =
+    !huntAllEnemies && !isSiegeRush && activeWaypoint?.kind !== 'guard' && !contestCenter;
 
-  // Fight-to-the-death target commitment:
-  // Once engaged with an alive reachable enemy, fight until one dies — unless out of range and a different enemy intercepts inside weapon range
-  // (or a map-object-bound unit would be pulled across a river, past leash, or into the Obelisk brawl).
+  // Target commitment with strict route chase leash:
+  // Finish nearby duels, drop chases against passing/fleeing enemies beyond 10.0u (14.0u if actively threatening me/squad).
   if (u.targetId) {
     const existing = livingUnits.find((e) => e.alive && e.id === u.targetId && e.playerId !== u.playerId);
     if (existing) {
@@ -2578,7 +2597,26 @@ function selectTarget(
         !travelingToMapObj ||
         inWeaponRange ||
         (ed <= 12.0 && (!isInObeliskZone(existing.x, existing.z) || isNearTargetObj(existing.x, existing.z)));
-      if (guardWithinLeash && meleeNoRiverJump && mapObjWithinLeash && isEnemyReachableCommitted(existing, ed)) {
+      const enemyThreatensMeOrSquad =
+        existing.targetId === u.id ||
+        (u.squadId !== null &&
+          livingUnits.some(
+            (m) =>
+              m.alive &&
+              m.playerId === u.playerId &&
+              m.squadId === u.squadId &&
+              m.id !== u.id &&
+              isEnemyThreateningUnit(existing, m),
+          ));
+      const withinRouteLeash =
+        !onMarchWithActiveRoute || inWeaponRange || (enemyThreatensMeOrSquad ? ed <= 14.0 : ed <= 10.0);
+      if (
+        guardWithinLeash &&
+        meleeNoRiverJump &&
+        mapObjWithinLeash &&
+        withinRouteLeash &&
+        isEnemyReachableCommitted(existing, ed)
+      ) {
         // Intercept check: if still chasing `existing` outside attack range and another reachable enemy steps directly into weapon range, fight the interceptor
         if (ed > u.range + existing.radius) {
           if (u.squadId !== null) {
@@ -2663,6 +2701,18 @@ function selectTarget(
       const attackingMe = e.targetId === u.id;
       const pathBlockRange = u.range > 3.5 ? Math.min(u.range, 6.5) + e.radius : 4.8;
       if (!nearObj && !attackingMe && d > pathBlockRange) continue;
+    } else if (onMarchWithActiveRoute) {
+      const attackingMe = e.targetId === u.id;
+      const nearGoal =
+        activeWaypoint?.kind === 'obelisk'
+          ? dist(e.x, e.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 7.5
+          : activeWaypoint?.kind === 'castle'
+            ? castles.some((c) => c.playerIndex === activeWaypoint.playerIndex && dist(e.x, e.z, c.x, c.z) <= 18.0)
+            : false;
+      if (!nearGoal && !attackingMe) {
+        const corridorRange = u.range > 3.5 ? Math.min(u.range, 7.0) + e.radius : 5.5;
+        if (d > corridorRange) continue;
+      }
     }
     const maxDist = isRangedTraveling ? aggroRange + e.radius : aggroRange;
     if (d > maxDist && !inContest) continue;
@@ -2719,9 +2769,10 @@ function selectTarget(
     let assistDist = Infinity;
     for (const ally of livingUnits) {
       if (!ally.alive || ally === u || ally.playerId !== u.playerId) continue;
+      // Cross-squad route isolation: while pursuing an active waypoint, only assist allies sharing the same destination
       if (
-        travelingToMapObj &&
-        !isSameWaypoint(u.waypoints[u.waypointIndex], ally.waypoints[ally.waypointIndex])
+        activeWaypoint !== null &&
+        !isSameWaypoint(activeWaypoint, ally.waypoints[ally.waypointIndex])
       ) {
         continue;
       }
@@ -2758,50 +2809,8 @@ function selectTarget(
   if (fallbackBack) return { kind: 'unit', id: fallbackBack.id, x: fallbackBack.x, z: fallbackBack.z, extraRadius: fallbackBack.radius, unit: fallbackBack };
   if (fallbackUnit) return { kind: 'unit', id: fallbackUnit.id, x: fallbackUnit.x, z: fallbackUnit.z, extraRadius: fallbackUnit.radius, unit: fallbackUnit };
 
-  // Lone ranged flanker vs live enemy tower: refuse to suicide under tower while enemy units still live; pivot to rear-flank enemy army!
-  const hasAliveSquadHeroMate =
-    u.squadId !== null &&
-    livingUnits.some(
-      (m) =>
-        m.alive &&
-        m.role === 'hero' &&
-        m.playerId === u.playerId &&
-        m.squadId === u.squadId &&
-        m.id !== u.id,
-    );
-  const loneRangedOnCastle =
-    isCastleWp &&
-    !isSiegeRush &&
-    !hasAliveSquadHeroMate &&
-    isSquishyRanged(u) &&
-    !findFlankMeleeEscort(u, livingUnits, false) &&
-    livingUnits.some((e) => e.alive && e.playerId !== u.playerId);
-  const liveNeighborTower =
-    preferredIdx !== null &&
-    towers.some((t) => t.alive && t.playerIndex === preferredIdx);
-
-  if (loneRangedOnCastle && liveNeighborTower) {
-    let rearBest: UnitEntity | null = null;
-    let rearBestD = 65.0;
-    for (const e of livingUnits) {
-      if (!e.alive || e.playerId === u.playerId) continue;
-      const inEnemyTowerZone = towers.some(
-        (t) => t.alive && t.playerId !== u.playerId && dist(e.x, e.z, t.x, t.z) <= 9.5,
-      );
-      const d = dist(u.x, u.z, e.x, e.z) + (inEnemyTowerZone ? 16 : 0);
-      if (d <= rearBestD) {
-        rearBestD = d;
-        rearBest = e;
-      }
-    }
-    if (rearBest) {
-      return { kind: 'unit', id: rearBest.id, x: rearBest.x, z: rearBest.z, extraRadius: rearBest.radius, unit: rearBest };
-    }
-    return null;
-  }
-
   // Structure targeting:
-  // - If all waypoints done (and no alive enemies remain) OR Siege Rush -> nearest unshielded enemy castle (and towers in path)
+  // - If all waypoints done (and no alive enemies remain) OR Siege Rush -> unified nearest unshielded enemy castle (and towers in path)
   // - If current WP is a castle -> engage that castle's towers/castle
   // - Otherwise (moving to object/obelisk/guard) -> don't detour into castles
   const structureAggro =
@@ -2817,13 +2826,25 @@ function selectTarget(
 
   let bestCastle: CastleEntity | null = null;
   let bestCastleD = structureAggro;
-  for (const c of castles) {
-    if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
-    if (preferredActive && c.playerIndex !== preferredIdx) continue;
-    const d = dist(u.x, u.z, c.x, c.z);
-    if (d <= bestCastleD) {
-      bestCastleD = d;
-      bestCastle = c;
+  if (!preferredActive && allWaypointsDone) {
+    const shared = findSharedFallbackCastle(u, livingUnits, castles);
+    if (shared) {
+      const sd = dist(u.x, u.z, shared.x, shared.z);
+      if (sd <= structureAggro) {
+        bestCastle = shared;
+        bestCastleD = sd;
+      }
+    }
+  }
+  if (!bestCastle) {
+    for (const c of castles) {
+      if (!c.alive || c.playerId === u.playerId || c.shieldActive) continue;
+      if (preferredActive && c.playerIndex !== preferredIdx) continue;
+      const d = dist(u.x, u.z, c.x, c.z);
+      if (d <= bestCastleD) {
+        bestCastleD = d;
+        bestCastle = c;
+      }
     }
   }
 
