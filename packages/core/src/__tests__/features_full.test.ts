@@ -125,13 +125,13 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
     expect(frame.units.every((u) => Number.isFinite(u.hp) && Number.isFinite(u.x))).toBe(true);
   });
 
-  it('casts all 3 Guild Global Spells and Battle Horn and generates 4x3 grids for 2-4 players', () => {
-    for (const faction of ['light', 'dark', 'undead'] as const) {
-      const hDef = HEROES.find((h) => h.faction === faction)!;
+  it('casts all 4 Citadel Global Spells and Battle Horn and generates 4x3 grids for 2-4 players', () => {
+    for (const faction of ['light', 'dark', 'undead', 'arcane'] as const) {
+      const hDef = HEROES.find((h) => h.faction === (faction === 'arcane' ? 'light' : faction))!;
       const engine = new MatchEngine(
         [
-          { id: 'p1', name: 'Caster', isBot: false },
-          { id: 'p2', name: 'Target', isBot: false },
+          { id: 'p1', name: 'Caster', isBot: false, faction },
+          { id: 'p2', name: 'Target', isBot: false, faction: 'light' },
         ],
         88,
       );
@@ -164,11 +164,11 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
     }
   });
 
-  it('exposes live synergies (active + in-progress) and dominantFaction on PublicEnemyView for hover & spectator mode', () => {
+  it('exposes live synergies (active + in-progress), citadelFaction, and spellFaction on PublicEnemyView for hover & spectator mode', () => {
     const engine = new MatchEngine(
       [
-        { id: 'spec', name: 'Eliminated', isBot: false },
-        { id: 'p2', name: 'ActiveFoe', isBot: false },
+        { id: 'spec', name: 'Eliminated', isBot: false, faction: 'arcane' },
+        { id: 'p2', name: 'ActiveFoe', isBot: false, faction: 'dark' },
       ],
       1234,
     );
@@ -188,8 +188,10 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
     const snap = engine.getClientSnapshot('spec');
     expect(snap.self.alive).toBe(false);
     const foeView = snap.players.find((p) => p.id === 'p2')!;
+    expect(foeView.citadelFaction).toBe('dark');
+    expect(foeView.spellFaction).toBe('dark');
     expect(foeView.dominantFaction).toBe('dark');
-    expect(foeView.synergies.some((s) => s.id === 'dark' && s.count === 3 && s.activeTierCount === 3)).toBe(true);
+    expect(foeView.synergies.some((s) => s.id === 'dark' && s.count === 4 && s.activeTierCount === 3)).toBe(true);
     expect(foeView.synergies.some((s) => s.id === 'tank' && s.count === 1 && s.activeTierCount === null)).toBe(true);
   });
 });

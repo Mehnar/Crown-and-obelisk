@@ -293,7 +293,7 @@ export const HEROES: HeroDef[] = [
     id: 'undead_necro',
     name: 'Некромант',
     faction: 'undead',
-    classes: ['summoner'],
+    classes: ['summoner', 'mage'],
     movementType: 'ground',
     tier: 2,
     cost: 2,

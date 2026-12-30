@@ -1,13 +1,26 @@
-import type { ClassId, FactionId } from '@crown/data';
+import type { CitadelFactionId, ClassId } from '@crown/data';
 
-export function factionIcon(faction: FactionId, size = 14): string {
+export function factionIcon(faction: CitadelFactionId, size = 14): string {
   if (faction === 'light') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#f5d061" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="#f5d061"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>`;
   }
   if (faction === 'dark') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#ef5350"><path d="M12 2C9 7 5 9.5 5 14a7 7 0 0 0 14 0c0-4.5-4-7-7-12zm0 16a3 3 0 0 1-3-3c0-1.5 1-3 3-5 2 2 3 3.5 3 5a3 3 0 0 1-3 3z"/></svg>`;
   }
+  if (faction === 'arcane') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round"><polygon points="12,2 19,10 12,22 5,10" fill="rgba(56,189,248,0.28)"/><path d="M12 2v20M5 10h14" stroke="#a78bfa" stroke-width="1.4"/></svg>`;
+  }
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#66bb6a"><path d="M12 3a7 7 0 0 0-7 7c0 2.7 1.5 5 3.7 6.2V19a1 1 0 0 0 1 1h4.6a1 1 0 0 0 1-1v-2.8C17.5 15 19 12.7 19 10a7 7 0 0 0-7-7zM9.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>`;
+}
+
+export function citadelAvatarHtml(
+  faction: CitadelFactionId,
+  className: string,
+  borderColor?: string,
+  alt = '',
+): string {
+  const styleAttr = borderColor ? ` style="border-color:${borderColor}"` : '';
+  return `<img class="${className}" src="/portraits/faction_${faction}.png" alt="${alt}" draggable="false"${styleAttr} />`;
 }
 
 export function classIcon(classId: ClassId, size = 14): string {

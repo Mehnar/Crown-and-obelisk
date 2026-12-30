@@ -1,4 +1,4 @@
-import type { BranchKey, ClassId, FactionId, MapObjectKind, MovementType, RouteId, StarLevel, WaypointTarget } from '@crown/data';
+import type { BranchKey, CitadelFactionId, ClassId, FactionId, MapObjectKind, MovementType, RouteId, StarLevel, WaypointTarget } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
 export type HornMode = 'rally' | 'siege' | 'focus';
@@ -159,6 +159,8 @@ export interface ComputedPlayerSynergies {
   classCounts: Record<ClassId, number>;
   activeList: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  spellFaction: CitadelFactionId;
+  citadelEmblemActive: boolean;
   factionBonuses: Record<FactionId, FactionSynergyBonus>;
   allArmor: number;
   allHealMult: number;
@@ -176,6 +178,8 @@ export interface ComputedPlayerSynergies {
   rangedCritChance: number;
   rangedCritMult: number;
   spellPowerMult: number;
+  mageDamageMult: number;
+  mageArmorPen: number;
   cooldownReduction: number;
   extraSpellCharges: number;
   assassinMoveSpeedMult: number;
@@ -193,6 +197,7 @@ export interface PlayerState {
   playerIndex: number;
   color: string;
   cosmeticFaction: FactionId;
+  citadelFaction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;
@@ -338,6 +343,7 @@ export interface UnitEntity {
   rallyMode: HornMode | null;
   rallyTargetId: string | null;
   rallyTargetKind: 'unit' | 'tower' | 'castle' | null;
+  armorPen: number;
   targetId: string | null;
   frameArmorBonus: number;
   frameDmgMult: number;
@@ -432,6 +438,7 @@ export interface ProjectileEntity {
   fireZoneDuration: number;
   siegeBonus: number;
   towerArmorIgnore?: number;
+  armorPen?: number;
   heroBonus: number;
   lifesteal: number;
   fromTower: boolean;
@@ -442,7 +449,7 @@ export interface ZoneEffect {
   id: string;
   playerId: string;
   playerIndex: number;
-  kind: 'fire' | 'plague' | 'dawn' | 'meteor_burn';
+  kind: 'fire' | 'plague' | 'dawn' | 'meteor_burn' | 'frost';
   x: number;
   z: number;
   radius: number;
@@ -451,6 +458,7 @@ export interface ZoneEffect {
   dps: number;
   slowFactor: number;
   antiHeal: number;
+  armorDebuff?: number;
   color: string;
   tickTimer: number;
 }
@@ -504,7 +512,8 @@ export interface BattlePlayerControls {
   hornUsed: boolean;
   spellChargesLeft: number;
   spellId: string;
-  spellFaction: FactionId;
+  spellFaction: CitadelFactionId;
+  fallenHeroSkeletonsRemaining: number;
 }
 
 export interface BattleState {
@@ -573,6 +582,7 @@ export interface PublicEnemyView {
   playerIndex: number;
   color: string;
   cosmeticFaction: FactionId;
+  citadelFaction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;
@@ -586,6 +596,7 @@ export interface PublicEnemyView {
   doctrines: string[];
   synergies: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  spellFaction: CitadelFactionId;
   lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }

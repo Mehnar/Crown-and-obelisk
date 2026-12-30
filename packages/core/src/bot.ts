@@ -1,6 +1,7 @@
-import { BALANCE, HERO_MAP, SPELL_BY_FACTION, SYNERGIES } from '@crown/data';
-import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, WaypointTarget } from '@crown/data';
+import { BALANCE, CITADEL_MAP, HERO_MAP, SPELL_BY_FACTION, SYNERGIES } from '@crown/data';
+import type { BranchKey, BranchModifiers, CitadelFactionId, ClassId, FactionId, HeroDef, WaypointTarget } from '@crown/data';
 import { castBattleHorn, castGuildSpell } from './combat.js';
+import { getFortificationsUpgradeCost, getGuildUpgradeCost } from './economy.js';
 import type { SeededRng } from './rng.js';
 import { computePlayerSynergies, getHeroEffectiveFactions } from './synergies.js';
 import type { BattleState, HeroInstance, MatchState, PlanningCommand, PlayerState, UnitEntity } from './types.js';
@@ -440,28 +441,36 @@ function getSynergyDeltaScore(bot: PlayerState, def: HeroDef): number {
 
   if (seen.has(def.id)) return 0;
 
+  const citadel = CITADEL_MAP[bot.citadelFaction ?? bot.cosmeticFaction ?? 'light'];
+  const withEmblem = (kind: 'faction' | 'class', id: FactionId | ClassId, raw: number): number => {
+    if (raw >= 1 && citadel?.emblemKind === kind && citadel.emblemTarget === id) {
+      return raw + 1;
+    }
+    return raw;
+  };
+
   let score = 0;
   const effFactions = getHeroEffectiveFactions(def.faction, bot.doctrines);
   for (const f of effFactions) {
-    const prev = fCounts[f];
-    const next = prev + 1;
+    const prev = withEmblem('faction', f, fCounts[f]);
+    const next = withEmblem('faction', f, fCounts[f] + 1);
     const synDef = SYNERGIES.find((s) => s.kind === 'faction' && s.id === f);
     if (!synDef) continue;
     if (synDef.tiers.some((t) => prev < t.count && next >= t.count)) {
       score += next >= 5 ? 22 : 15;
-    } else if (prev >= 1) {
+    } else if (prev >= 1 || next >= 2) {
       score += 4;
     }
   }
 
   for (const c of def.classes) {
-    const prev = cCounts[c];
-    const next = prev + 1;
+    const prev = withEmblem('class', c, cCounts[c]);
+    const next = withEmblem('class', c, cCounts[c] + 1);
     const synDef = SYNERGIES.find((s) => s.kind === 'class' && s.id === c);
     if (!synDef) continue;
     if (synDef.tiers.some((t) => prev < t.count && next >= t.count)) {
       score += tIsTopTier(synDef.tiers.map((t) => t.count), next) ? 16 : 12;
-    } else if (prev >= 1) {
+    } else if (prev >= 1 || next >= 2) {
       score += 3;
     }
   }
@@ -664,15 +673,23 @@ function heroCombatValue(h: HeroInstance, bot: PlayerState): number {
       for (const f of getHeroEffectiveFactions(d.faction, bot.doctrines)) fCounts[f] += 1;
       for (const c of d.classes) cCounts[c] += 1;
     }
+    const citadel = CITADEL_MAP[bot.citadelFaction ?? bot.cosmeticFaction ?? 'light'];
+    const withEmblem = (kind: 'faction' | 'class', id: FactionId | ClassId, raw: number): number =>
+      raw >= 1 && citadel?.emblemKind === kind && citadel.emblemTarget === id ? raw + 1 : raw;
+
     for (const f of getHeroEffectiveFactions(def.faction, bot.doctrines)) {
+      const prev = withEmblem('faction', f, fCounts[f]);
+      const next = withEmblem('faction', f, fCounts[f] + 1);
       const synDef = SYNERGIES.find((s) => s.kind === 'faction' && s.id === f);
-      if (synDef?.tiers.some((t) => fCounts[f] < t.count && fCounts[f] + 1 >= t.count)) {
+      if (synDef?.tiers.some((t) => prev < t.count && next >= t.count)) {
         synScore += 10;
       }
     }
     for (const c of def.classes) {
+      const prev = withEmblem('class', c, cCounts[c]);
+      const next = withEmblem('class', c, cCounts[c] + 1);
       const synDef = SYNERGIES.find((s) => s.kind === 'class' && s.id === c);
-      if (synDef?.tiers.some((t) => cCounts[c] < t.count && cCounts[c] + 1 >= t.count)) {
+      if (synDef?.tiers.some((t) => prev < t.count && next >= t.count)) {
         synScore += 8;
       }
     }
@@ -737,34 +754,32 @@ function maybeUpgradeCastleBuildings(state: MatchState, bot: PlayerState, applyC
   const ownsMageTower = state.mapObjectStates.some((o) => o.kind === 'mage_tower' && o.ownerPlayerId === bot.id);
 
   // Fortifications
-  if (bot.fortificationsLevel < 2) {
-    const cost = BALANCE.fortifications.upgradeCosts[2];
+  const fortCost = getFortificationsUpgradeCost(bot);
+  if (bot.fortificationsLevel < 2 && fortCost !== undefined) {
     const urgent = state.round >= 2 && (bot.lastRoundDamageTaken >= 6 || bot.hp <= 82);
-    if (boardFilled && (state.round >= 3 || urgent) && bot.gold >= cost) {
+    const lightDiscount = bot.citadelFaction === 'light' && state.round >= 2;
+    if (boardFilled && (state.round >= 3 || urgent || lightDiscount) && bot.gold >= fortCost) {
       applyCmd(bot.id, { type: 'upgrade_fortifications' });
     }
-  } else if (bot.fortificationsLevel < 3) {
-    const cost = BALANCE.fortifications.upgradeCosts[3];
+  } else if (bot.fortificationsLevel < 3 && fortCost !== undefined) {
     if (
       state.round >= 7 &&
-      bot.gold >= cost &&
-      (bot.hp <= 65 || bot.lastRoundDamageTaken >= 10 || bot.gold >= cost + 6)
+      bot.gold >= fortCost &&
+      (bot.hp <= 65 || bot.lastRoundDamageTaken >= 10 || bot.gold >= fortCost + 6)
     ) {
       applyCmd(bot.id, { type: 'upgrade_fortifications' });
     }
   }
 
   // Mage Guild
-  if (bot.guildLevel < 2) {
-    const cost = BALANCE.guild.upgradeCosts[2];
-    const mageFocus = syn.classCounts.mage >= 3 || ownsMageTower;
-    if ((state.round >= 4 || (state.round >= 3 && mageFocus)) && bot.gold >= cost) {
+  const guildCost = getGuildUpgradeCost(bot);
+  const mageFocus = syn.classCounts.mage >= 3 || ownsMageTower || bot.citadelFaction === 'arcane';
+  if (bot.guildLevel < 2 && guildCost !== undefined) {
+    if ((state.round >= 4 || (state.round >= 3 && mageFocus)) && bot.gold >= guildCost) {
       applyCmd(bot.id, { type: 'upgrade_guild' });
     }
-  } else if (bot.guildLevel < 3) {
-    const cost = BALANCE.guild.upgradeCosts[3];
-    const mageFocus = syn.classCounts.mage >= 3 || ownsMageTower;
-    if (state.round >= 6 && bot.gold >= cost && (mageFocus || bot.gold >= cost + 6)) {
+  } else if (bot.guildLevel < 3 && guildCost !== undefined) {
+    if (state.round >= 6 && bot.gold >= guildCost && (mageFocus || bot.gold >= guildCost + 6)) {
       applyCmd(bot.id, { type: 'upgrade_guild' });
     }
   }
@@ -1156,7 +1171,7 @@ function unitSpellWeight(u: UnitEntity): number {
   return 1 + (u.star - 1) * 0.65 + (HERO_MAP[u.heroDefId]?.tier ?? 1) * 0.15;
 }
 
-function trySmartGlobalSpell(battle: BattleState, bot: PlayerState, spellFaction: FactionId): void {
+function trySmartGlobalSpell(battle: BattleState, bot: PlayerState, spellFaction: CitadelFactionId): void {
   const spell = SPELL_BY_FACTION[spellFaction];
   if (!spell) return;
   const r = spell.radius;
@@ -1203,10 +1218,6 @@ function trySmartGlobalSpell(battle: BattleState, bot: PlayerState, spellFaction
         const missingPct = Math.max(0, 1 - a.hp / Math.max(1, a.maxHp));
         score += w * (missingPct >= 0.15 ? 0.9 + missingPct * 1.8 : 0.25);
       }
-      for (const e of enemies) {
-        if (Math.hypot(e.x - pt.x, e.z - pt.z) > r) continue;
-        score += unitSpellWeight(e) * 0.55;
-      }
     } else if (spellFaction === 'dark') {
       for (const e of enemies) {
         if (Math.hypot(e.x - pt.x, e.z - pt.z) > r) continue;
@@ -1216,6 +1227,15 @@ function trySmartGlobalSpell(battle: BattleState, bot: PlayerState, spellFaction
         const isBacklineOrHealer =
           e.healAmount > 0 || e.auraHealPerSec > 0 || Boolean(def && def.stats.range > 3.5);
         score += w * (hpPct > 0.15 ? 1.2 : 0.45) + (isBacklineOrHealer ? 0.45 : 0);
+      }
+    } else if (spellFaction === 'arcane') {
+      // arcane_frost_rift: freeze clusters, especially high-armor frontline and high-star threats
+      for (const e of enemies) {
+        if (Math.hypot(e.x - pt.x, e.z - pt.z) > r) continue;
+        const w = unitSpellWeight(e);
+        const effArmor = e.armor + e.frameArmorBonus;
+        const hpPct = e.hp / Math.max(1, e.maxHp);
+        score += w * (0.95 + hpPct * 0.35) + (effArmor >= 20 ? 0.55 : 0);
       }
     } else {
       // undead_death_breath
@@ -1246,7 +1266,7 @@ function trySmartGlobalSpell(battle: BattleState, bot: PlayerState, spellFaction
       castGuildSpell(battle, bot, emergency.x, emergency.z);
       return;
     }
-    if ((battle.elapsedSec >= 7 && bestScore >= 3.2) || (battle.elapsedSec >= 18 && bestScore >= 1.8)) {
+    if ((battle.elapsedSec >= 7 && bestScore >= 2.4) || (battle.elapsedSec >= 18 && bestScore >= 1.5)) {
       castGuildSpell(battle, bot, bestPos.x, bestPos.z);
     }
   } else {

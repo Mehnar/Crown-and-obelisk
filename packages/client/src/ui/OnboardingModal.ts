@@ -1,4 +1,4 @@
-import { BALANCE, FACTION_NAMES, MAP_OBJECTS, SPELLS } from '@crown/data';
+import { BALANCE, CITADELS, CITADEL_FACTION_NAMES, MAP_OBJECTS, SPELLS } from '@crown/data';
 
 interface OnboardingStep {
   title: string;
@@ -269,15 +269,29 @@ export class OnboardingModal {
           </div>
         </div>
         <div class="guide-section">
-          <h4>✨ Глобальная магия <code>[2]</code> (зависит от доминирующей фракции)</h4>
-          <p class="guide-note">Выбирается по большинству уникальных героев на поле (при равенстве приоритет: <strong>Свет → Падшие → Нежить</strong>). Усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}) и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
+          <h4>🏰 Цитадели (выбор стороны в лобби)</h4>
+          <p class="guide-note">Каждая из 4 Цитаделей даёт уникальную пассивку, эмблему <strong>+1</strong> (если на поле есть ≥1 подходящий герой) и привязанное заклинание <code>[2]</code>. Общий пул героев в магазине не ограничен:</p>
+          <div class="guide-obj-grid">
+            ${CITADELS.map(
+              (c) => `
+              <div class="guide-obj-card" style="border-color:${c.color}77;">
+                <div class="guide-obj-head" style="color:${c.color};"><strong>${c.name}</strong></div>
+                <div class="guide-obj-desc"><strong>Эмблема:</strong> ${c.emblemSummary}<br/><strong>Пассивка:</strong> ${c.passiveSummary}</div>
+              </div>
+            `,
+            ).join('')}
+          </div>
+        </div>
+        <div class="guide-section">
+          <h4>✨ Глобальная магия <code>[2]</code> (привязана к вашей Цитадели)</h4>
+          <p class="guide-note">Заклинание всегда определяется выбранной в лобби Цитаделью и усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}), синергией <strong>Маг (3)/(5)</strong> и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
           <div class="guide-obj-grid" style="grid-template-columns:1fr;">
             ${SPELLS.map(
               (sp) => `
               <div class="guide-obj-card" style="border-color:${sp.color}77;">
                 <div class="guide-obj-head" style="color:${sp.color};">
                   <strong>${sp.name}</strong>
-                  <span class="guide-spell-meta">${FACTION_NAMES[sp.faction]} • R=${sp.radius}${sp.damageBase > 0 ? ` • ${sp.damageBase} ур.` : ''}${sp.healBase > 0 ? ` • +${sp.healBase} хил` : ''}${sp.dotDps > 0 ? ` • ${sp.dotDps}/с×${sp.dotDuration}с` : ''}${sp.stunDuration > 0 ? ` • стан ${sp.stunDuration}с` : ''}</span>
+                  <span class="guide-spell-meta">${CITADEL_FACTION_NAMES[sp.faction]} • R=${sp.radius}${sp.damageBase > 0 ? ` • ${sp.damageBase} ур.` : ''}${sp.healBase > 0 ? ` • +${sp.healBase} хил` : ''}${sp.dotDps > 0 ? ` • ${sp.dotDps}/с×${sp.dotDuration}с` : ''}${sp.stunDuration > 0 ? ` • заморозка/стан ${sp.stunDuration}с` : ''}${sp.armorDebuff ? ` • -${sp.armorDebuff} брони` : ''}</span>
                 </div>
                 <div class="guide-obj-desc">${sp.description}</div>
               </div>
@@ -295,7 +309,7 @@ export class OnboardingModal {
           <li><strong>Экономика:</strong> базово <strong>+${BALANCE.roundBaseGold}g</strong> за раунд, бонус за уровень Ратуши, серия поражений (до <strong>+${BALANCE.loseStreakGoldMax}g</strong>), Обелиск и Золотая шахта. Реролл магазина <code>[R]</code>: <strong>${BALANCE.rerollCost}g</strong>.</li>
           <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (сетка 5×3) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни (R=${BALANCE.fortifications.towerRange} + ответный огонь по стрелкам/осадникам, ур. 2 — замедление, ур. 3 — сплеш; осадники пробивают ${Math.round(BALANCE.fortifications.siegeTowerArmorIgnore * 100)}% брони). <strong>Гильдия:</strong> сила магии <code>[2]</code>.</li>
           <li><strong>Слияние:</strong> <strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором ветки эволюции (при слиянии 3× ★★ с разными ветками 2★ ветка 2★ выбирается заново; <code>Tab</code> переключает героев, ожидающих эволюцию).</li>
-          <li><strong>Синергии</strong> считаются только по <strong>уникальным</strong> героям. <strong>Доктрины</strong> — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, <strong>Предметы</strong> — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong>.</li>
+          <li><strong>Синергии</strong> считаются только по <strong>уникальным</strong> героям (+1 от эмблемы вашей Цитадели при наличии ≥1 подходящего героя). <strong>Маг (3)/(5)</strong> усиливает магию, лечение, поджоги, даёт пробитие брони 25%/45% и снижает кд лечения и призыва. <strong>Доктрины</strong> — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, <strong>Предметы</strong> — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong> (Аркана выбирает 1 из 4).</li>
         </ul>
       </div>
       <div class="guide-section">

@@ -1,5 +1,5 @@
-import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
-import type { ClassId, FactionId } from '@crown/data';
+import { BALANCE, CITADEL_MAP, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
+import type { CitadelFactionId, ClassId, FactionId } from '@crown/data';
 import type { BattleFrame, ClientSnapshot, HeroDamageStat } from '../clientTypes.js';
 import { classIcon, factionIcon, mergeStars } from './icons.js';
 
@@ -241,6 +241,14 @@ export class BattleHUD {
           : 'ОБЕЛИСК: НЕЙТРАЛЕН';
     const pct = owner ? 100 : Math.round(frame.obelisk.progress * 100);
 
+    const selfCitadel = CITADEL_MAP[snapshot.self.citadelFaction ?? 'light'];
+    const rushDur = selfCitadel?.openingRushSec ?? 0;
+    const rushLeft =
+      snapshot.self.alive && rushDur > 0 && frame.elapsedSec <= rushDur
+        ? Math.max(0, rushDur - frame.elapsedSec)
+        : 0;
+    const rushPct = rushDur > 0 ? Math.max(0, Math.min(100, Math.round((rushLeft / rushDur) * 100))) : 0;
+
     this.obeliskEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;width:100%;">
         <span style="color:${barColor}">${label}</span>
@@ -249,6 +257,14 @@ export class BattleHUD {
       <div class="obelisk-track">
         <div class="obelisk-fill" style="width:${pct}%;background:${barColor};"></div>
       </div>
+      ${
+        rushLeft > 0 && selfCitadel
+          ? `<div class="chaos-rush-badge">
+              <span>🔥 НАТИСК ХАОСА (${Math.ceil(rushLeft)}с) • +${Math.round(selfCitadel.openingRushMoveSpeedMult * 100)}% бег • +${Math.round(selfCitadel.openingRushAtkSpeedMult * 100)}% АС • +${selfCitadel.openingRushArmorBonus} бр.</span>
+              <div class="chaos-rush-track"><div class="chaos-rush-fill" style="width:${rushPct}%;"></div></div>
+            </div>`
+          : ''
+      }
       ${
         owner
           ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;">⚡ Бафф: +${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон • +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада • +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор.</div>`
@@ -324,9 +340,10 @@ export class BattleHUD {
 
   private renderControls(
     snapshot: ClientSnapshot,
-    ctrl: { hornUsed: boolean; spellChargesLeft: number; spellFaction: 'light' | 'dark' | 'undead' } | null,
+    ctrl: { hornUsed: boolean; spellChargesLeft: number; spellFaction: CitadelFactionId } | null,
   ): void {
-    const spellFaction = ctrl?.spellFaction ?? snapshot.self.synergies.dominantFaction;
+    const citadelId: CitadelFactionId = snapshot.self.citadelFaction ?? snapshot.self.synergies.spellFaction ?? 'light';
+    const spellFaction = ctrl?.spellFaction ?? citadelId;
     const key = `${ctrl?.hornUsed ? 1 : 0}|${ctrl?.spellChargesLeft ?? 0}|${spellFaction}|${this.activeMode ?? ''}`;
     if (key === this.lastControlsKey) return;
     this.lastControlsKey = key;

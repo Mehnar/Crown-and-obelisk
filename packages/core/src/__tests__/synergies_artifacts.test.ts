@@ -9,8 +9,8 @@ describe('Unique-Hero Synergies, Doctrines, Auras & Routes', () => {
   it('counts ONLY UNIQUE hero defId with 3/5 faction thresholds (3 = faction-only)', () => {
     const engine = new MatchEngine(
       [
-        { id: 'p1', name: 'One', isBot: false },
-        { id: 'p2', name: 'Two', isBot: false },
+        { id: 'p1', name: 'One', isBot: false, faction: 'dark' },
+        { id: 'p2', name: 'Two', isBot: false, faction: 'undead' },
       ],
       77,
     );
@@ -51,13 +51,19 @@ describe('Unique-Hero Synergies, Doctrines, Auras & Routes', () => {
     expect(dup.allArmor).toBe(0);
     expect(dup.factionBonuses.light.armor).toBe(0);
 
-    // 2 unique Light heroes do NOT yet activate Light (3)
+    // 2 unique Light heroes (non-Light citadel) do NOT yet activate Light (3)
     p1.heroes[1].defId = 'light_archer';
     const twoUniq = computePlayerSynergies(p1);
     expect(twoUniq.uniqueHeroCount).toBe(2);
     expect(twoUniq.factionCounts.light).toBe(2);
     expect(twoUniq.allArmor).toBe(0);
     expect(twoUniq.factionBonuses.light.armor).toBe(0);
+
+    // With Light citadel emblem (+1), 2 unique Light heroes DO activate Light (3)!
+    const lightEmblem = computePlayerSynergies({ ...p1, citadelFaction: 'light' });
+    expect(lightEmblem.citadelEmblemActive).toBe(true);
+    expect(lightEmblem.factionCounts.light).toBe(3);
+    expect(lightEmblem.factionBonuses.light.armor).toBe(20);
 
     // 3rd unique Light hero activates Light (3) as faction-only bonus!
     p1.heroes.push({
@@ -83,7 +89,7 @@ describe('Unique-Hero Synergies, Doctrines, Auras & Routes', () => {
     p1.doctrines.push('fall_from_grace', 'chaos_pact');
     const chained = computePlayerSynergies(p1);
     expect(chained.factionCounts.undead).toBe(3);
-    expect(chained.factionCounts.dark).toBe(3);
+    expect(chained.factionCounts.dark).toBe(4); // 3 chained + 1 Dark citadel emblem!
     expect(chained.factionBonuses.undead.lifesteal).toBeGreaterThan(0);
     expect(chained.factionBonuses.dark.damageMult).toBeGreaterThan(0);
   });

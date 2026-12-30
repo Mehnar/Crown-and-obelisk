@@ -1,6 +1,6 @@
-import { ARTIFACT_MAP, BALANCE, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
-import type { BranchModifiers, FactionId, HeroDef, WaypointTarget } from '@crown/data';
-import { routeToWaypoints } from './economy.js';
+import { ARTIFACT_MAP, BALANCE, CITADEL_MAP, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
+import type { BranchModifiers, CitadelFactionId, FactionId, HeroDef, WaypointTarget } from '@crown/data';
+import { getCitadelStartingHp, routeToWaypoints } from './economy.js';
 import { getNeighborIndices } from './map.js';
 import { getNavGrid, isGroundPassableTile } from './pathfinding.js';
 import type { HexNavGrid } from './pathfinding.js';
@@ -53,6 +53,7 @@ export function createBattleState(
   const castles: CastleEntity[] = [];
   const controls: Record<string, BattlePlayerControls> = {};
   const damageByHero: BattleState['damageByHero'] = {};
+  const vfxQueue: BattleState['vfxQueue'] = [];
 
   const mapObjects: MapObjectRuntimeState[] = persistentMapObjects
     ? persistentMapObjects.map((o) => ({
@@ -87,12 +88,15 @@ export function createBattleState(
     const corner = map.corners[player.playerIndex];
     const syn = computePlayerSynergies(player);
 
-    const spell = SPELL_BY_FACTION[syn.dominantFaction];
+    const citadelFaction: CitadelFactionId = player.citadelFaction ?? player.cosmeticFaction ?? 'light';
+    const citadel = CITADEL_MAP[citadelFaction];
+    const spell = SPELL_BY_FACTION[citadelFaction];
     controls[player.id] = {
       hornUsed: false,
       spellChargesLeft: 1 + syn.extraSpellCharges,
       spellId: spell.id,
-      spellFaction: syn.dominantFaction,
+      spellFaction: citadelFaction,
+      fallenHeroSkeletonsRemaining: citadel?.fallenHeroSkeletonCount ?? 0,
     };
 
     castles.push({
@@ -102,7 +106,7 @@ export function createBattleState(
       x: corner.castlePos.x,
       z: corner.castlePos.z,
       hp: player.hp,
-      maxHp: BALANCE.startingHp,
+      maxHp: getCitadelStartingHp(citadelFaction),
       roundDamageTaken: 0,
       shieldActive: false,
       alive: true,
@@ -197,6 +201,24 @@ export function createBattleState(
         kills: 0,
       };
     }
+
+    if (citadel && citadel.openingRushSec > 0) {
+      const pHeroes = units.filter((u) => u.playerId === player.id && u.role === 'hero');
+      if (pHeroes.length > 0) {
+        const cx = pHeroes.reduce((acc, u) => acc + u.x, 0) / pHeroes.length;
+        const cz = pHeroes.reduce((acc, u) => acc + u.z, 0) / pHeroes.length;
+        vfxQueue.push({
+          type: 'explosion',
+          playerId: player.id,
+          playerIndex: player.playerIndex,
+          x: cx,
+          z: cz,
+          radius: 6.5,
+          color: '#ef5350',
+          text: `🔥 ${player.name}: Натиск Хаоса (${citadel.openingRushSec}с)!`,
+        });
+      }
+    }
   }
 
   return {
@@ -226,7 +248,7 @@ export function createBattleState(
     zones: [],
     controls,
     damageByHero,
-    vfxQueue: [],
+    vfxQueue,
     finished: false,
     winnerSurvivorId: null,
   };
@@ -503,7 +525,12 @@ function spawnHeroUnit(
       (1 + (item?.heroHpMult ?? 0)),
   );
   const damage = Math.round(
-    def.stats.damage * starDmg * acc.dmgMult * (syn.allDamageMult + fbDamageMult) * eliteDmgMult,
+    def.stats.damage *
+      starDmg *
+      acc.dmgMult *
+      (syn.allDamageMult + fbDamageMult) *
+      (isMage ? syn.mageDamageMult : 1) *
+      eliteDmgMult,
   );
   const armor = def.stats.armor + acc.armorBonus + syn.allArmor + fbArmor + (isTank ? syn.tankArmor : 0);
   const range = def.stats.range + acc.rangeBonus + (isRanged ? syn.rangedRangeBonus : 0);
@@ -606,7 +633,7 @@ function spawnHeroUnit(
     antiHeal: (def.stats.antiHeal ?? 0) + acc.antiHealAdd,
     stunDurationOnHit: Math.max(def.stats.stunDuration ?? 0, acc.stunDur),
     knockbackOnHit: Math.max(def.stats.knockback ?? 0, acc.knockback),
-    fireZoneDps: acc.fireZoneDps ?? def.stats.fireZoneDps ?? 0,
+    fireZoneDps: (acc.fireZoneDps ?? def.stats.fireZoneDps ?? 0) * (isMage ? syn.spellPowerMult : 1),
     fireZoneRadius: acc.fireZoneRadius ?? def.stats.fireZoneRadius ?? 2.6,
     fireZoneDuration: acc.fireZoneDuration ?? def.stats.fireZoneDuration ?? 0,
     deathExplodeRatio: Math.max(def.stats.deathExplodeRatio ?? 0, acc.deathExplodeRatio, docDeathExplodeRatio),
@@ -619,8 +646,13 @@ function spawnHeroUnit(
     auraMoveSpeedMult: (auraDef?.moveSpeedMult ?? 0) + (item?.auraMoveSpeedMult ?? 0),
     auraLifesteal: (auraDef?.lifesteal ?? 0) + acc.auraLifestealAdd + (item?.auraLifesteal ?? 0),
     auraAoeRadiusMult: auraDef?.aoeRadiusMult ?? 0,
-    auraHealPerSec: (baseAuraHealPerSec + acc.auraHealPerSecAdd) * (syn.allHealMult + fbHealMult),
-    auraEnemyBurnDps: (auraDef?.enemyBurnDps ?? 0) + acc.auraEnemyBurnAdd + (item?.auraBurnDps ?? 0),
+    auraHealPerSec:
+      (baseAuraHealPerSec + acc.auraHealPerSecAdd) *
+      (isMage ? syn.spellPowerMult : 1) *
+      (syn.allHealMult + fbHealMult),
+    auraEnemyBurnDps:
+      ((auraDef?.enemyBurnDps ?? 0) + acc.auraEnemyBurnAdd) * (isMage ? syn.spellPowerMult : 1) +
+      (item?.auraBurnDps ?? 0),
     auraEnemySlow: Math.min(0.6, (auraDef?.enemySlow ?? 0) + acc.auraEnemySlowAdd),
     auraEnemyAntiHeal: Math.max(auraDef?.enemyAntiHeal ?? 0, item?.auraAntiHeal ?? 0),
     auraHpMult: item?.auraHpMult ?? 0,
@@ -633,7 +665,10 @@ function spawnHeroUnit(
     skeletonSummonBonus: acc.skeletonSummonBonusSet ?? def.stats.skeletonSummonBonus ?? 0,
     skeletonStatHpMult: (def.stats.skeletonStatHpMult ?? 1) + acc.skeletonStatHpMultAdd,
     skeletonStatDmgMult: (def.stats.skeletonStatDmgMult ?? 1) + acc.skeletonStatDmgMultAdd,
-    summonInterval: baseSummonInterval > 0 ? Math.max(2.5, baseSummonInterval * acc.summonIntervalMult) : 0,
+    summonInterval:
+      baseSummonInterval > 0
+        ? Math.max(2.5, baseSummonInterval * acc.summonIntervalMult * (isMage ? 1 - syn.cooldownReduction : 1))
+        : 0,
     summonTimer: baseSummonInterval > 0 ? baseSummonInterval * 0.55 : 0,
     summonCount: baseSummonCount,
     summonKindSpawn: acc.summonKind ?? def.stats.summonKind,
@@ -659,6 +694,7 @@ function spawnHeroUnit(
     rallyMode: null,
     rallyTargetId: null,
     rallyTargetKind: null,
+    armorPen: isMage ? syn.mageArmorPen : 0,
     targetId: null,
     frameArmorBonus: 0,
     frameDmgMult: 1,
@@ -888,9 +924,11 @@ export function castGuildSpell(
 
   const syn = computePlayerSynergies(player);
   const ownsMageTower = battle.mapObjects.some((o) => o.kind === 'mage_tower' && o.ownerPlayerId === player.id);
+  const citadelSpellMult = 1 + (CITADEL_MAP[ctrl.spellFaction]?.globalSpellPowerBonus ?? 0);
   const power =
     (BALANCE.guild.spellPowerMult[player.guildLevel] ?? 1) *
     syn.spellPowerMult *
+    citadelSpellMult *
     (ownsMageTower ? 1 + BALANCE.mageTowerGlobalSpellMult : 1);
   const clamped = clampToArena(targetX, targetZ, BALANCE.arenaRadius - 2);
 
@@ -920,26 +958,31 @@ export function castGuildSpell(
       }
     } else {
       if (spell.damageBase > 0) {
-        applyDamageToUnit(battle, u, spell.damageBase * power, null, false, false, [], new Map(), null);
+        applyDamageToUnit(battle, u, spell.damageBase * power, null, false, false, [], new Map(), null, false, 0);
       }
       if (spell.stunDuration > 0) u.stunTimer = Math.max(u.stunTimer, spell.stunDuration);
       if (spell.slowFactor > 0) {
-        u.slowAmount = Math.max(u.slowAmount, spell.slowFactor);
+        u.slowAmount = u.slowTimer > 0 ? Math.max(u.slowAmount, spell.slowFactor) : spell.slowFactor;
         u.slowTimer = Math.max(u.slowTimer, spell.dotDuration);
       }
       if (spell.antiHeal > 0) {
         u.antiHealAmount = Math.max(u.antiHealAmount, spell.antiHeal);
         u.antiHealTimer = Math.max(u.antiHealTimer, spell.dotDuration);
       }
+      if (spell.armorDebuff && spell.armorDebuff > 0) {
+        const shred = spell.armorDebuff * power;
+        u.armorDebuffAmount = u.armorDebuffTimer > 0 ? Math.max(u.armorDebuffAmount, shred) : shred;
+        u.armorDebuffTimer = Math.max(u.armorDebuffTimer, spell.buffDuration || spell.dotDuration || 4.5);
+      }
     }
   }
 
-  if (spell.dotDps > 0 && spell.dotDuration > 0) {
+  if (spell.dotDuration > 0 && (spell.dotDps > 0 || spell.slowFactor > 0 || (spell.armorDebuff ?? 0) > 0)) {
     battle.zones.push({
       id: `zone_${battle.zones.length}_${Math.round(battle.elapsedSec * 20)}`,
       playerId: player.id,
       playerIndex: player.playerIndex,
-      kind: spell.faction === 'dark' ? 'meteor_burn' : 'plague',
+      kind: spell.faction === 'dark' ? 'meteor_burn' : spell.faction === 'arcane' ? 'frost' : 'plague',
       x: clamped.x,
       z: clamped.z,
       radius: spell.radius,
@@ -948,6 +991,7 @@ export function castGuildSpell(
       dps: spell.dotDps * power,
       slowFactor: spell.slowFactor,
       antiHeal: spell.antiHeal,
+      armorDebuff: (spell.armorDebuff ?? 0) * power,
       color: spell.color,
       tickTimer: 0.4,
     });
@@ -1073,6 +1117,26 @@ export function stepBattle(
       u.frameMoveSpeedMult += BALANCE.stablesGroundSpeedMult;
     }
 
+    // Dark Citadel passive ("Натиск Хаоса"): opening move speed, attack speed & armor rush
+    const ownerCitadel = CITADEL_MAP[battle.controls[u.playerId]?.spellFaction ?? 'light'];
+    if (ownerCitadel && ownerCitadel.openingRushSec > 0 && battle.elapsedSec <= ownerCitadel.openingRushSec) {
+      u.frameMoveSpeedMult += ownerCitadel.openingRushMoveSpeedMult;
+      u.frameAtkSpeedMult += ownerCitadel.openingRushAtkSpeedMult;
+      u.frameArmorBonus += ownerCitadel.openingRushArmorBonus;
+      const rushTick = Math.round(battle.elapsedSec / BATTLE_DT);
+      if (u.role === 'hero' && rushTick > 0 && rushTick % 40 === 0) {
+        battle.vfxQueue.push({
+          type: 'summon',
+          playerId: u.playerId,
+          playerIndex: u.playerIndex,
+          x: u.x,
+          z: u.z,
+          radius: 1.9,
+          color: '#ef5350',
+        });
+      }
+    }
+
     // Obelisk Army Blessing (rebalanced: +15% dmg, +15% move speed; +20% siege dmg on tower/castle hits)
     if (battle.obelisk.ownerPlayerId === u.playerId) {
       u.frameDmgMult += BALANCE.obeliskDmgBonus;
@@ -1084,7 +1148,10 @@ export function stepBattle(
     }
 
     if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - dt);
-    if (u.slowTimer > 0) u.slowTimer = Math.max(0, u.slowTimer - dt);
+    if (u.slowTimer > 0) {
+      u.slowTimer = Math.max(0, u.slowTimer - dt);
+      if (u.slowTimer === 0) u.slowAmount = 0;
+    }
     if (u.antiHealTimer > 0) u.antiHealTimer = Math.max(0, u.antiHealTimer - dt);
     if (u.armorBuffTimer > 0) u.armorBuffTimer = Math.max(0, u.armorBuffTimer - dt);
     if (u.rallyTimer > 0) {
@@ -1303,14 +1370,20 @@ export function stepBattle(
       for (const u of livingUnits) {
         if (!u.alive || u.playerId === z.playerId) continue;
         if (dist(u.x, u.z, z.x, z.z) <= z.radius) {
-          applyDamageToUnit(battle, u, z.dps * 0.5, null, true, false, players, playerMap, rng);
+          if (z.dps > 0) {
+            applyDamageToUnit(battle, u, z.dps * 0.5, null, true, false, players, playerMap, rng);
+          }
           if (z.slowFactor > 0) {
-            u.slowAmount = Math.max(u.slowAmount, z.slowFactor);
+            u.slowAmount = u.slowTimer > 0 ? Math.max(u.slowAmount, z.slowFactor) : z.slowFactor;
             u.slowTimer = Math.max(u.slowTimer, 0.8);
           }
           if (z.antiHeal > 0) {
             u.antiHealAmount = Math.max(u.antiHealAmount, z.antiHeal);
             u.antiHealTimer = Math.max(u.antiHealTimer, 0.8);
+          }
+          if (z.armorDebuff && z.armorDebuff > 0) {
+            u.armorDebuffAmount = u.armorDebuffTimer > 0 ? Math.max(u.armorDebuffAmount, z.armorDebuff) : z.armorDebuff;
+            u.armorDebuffTimer = Math.max(u.armorDebuffTimer, 0.8);
           }
         }
       }
@@ -2559,6 +2632,7 @@ function performUnitAttack(
       fireZoneDuration: u.fireZoneDuration,
       siegeBonus: u.siegeBonus + hornSiege,
       towerArmorIgnore: getTowerArmorIgnore(u),
+      armorPen: u.armorPen,
       heroBonus: u.heroBonus,
       lifesteal: ls,
       fromTower: false,
@@ -2680,7 +2754,7 @@ function resolveProjectileImpact(
             ? p.aoeSecondaryRatio
             : 1.0;
         const dmg = p.damage * splashMult * (u.role === 'hero' ? 1 + p.heroBonus : 1);
-        const dealt = applyDamageToUnit(battle, u, dmg, source, p.fromTower, p.fromTower, players, playerMap, rng, p.isCrit);
+        const dealt = applyDamageToUnit(battle, u, dmg, source, p.fromTower, p.fromTower, players, playerMap, rng, p.isCrit, p.armorPen);
         if (source && p.lifesteal > 0 && dealt > 0) healUnit(source, dealt * p.lifesteal);
         applyOnHitDebuffs(u, p);
       }
@@ -2710,7 +2784,7 @@ function resolveProjectileImpact(
   const target = p.targetId ? unitById.get(p.targetId) : undefined;
   if (target && target.alive) {
     const dmg = p.damage * (target.role === 'hero' ? 1 + p.heroBonus : 1);
-    const dealt = applyDamageToUnit(battle, target, dmg, source, p.fromTower, p.fromTower, players, playerMap, rng, p.isCrit);
+    const dealt = applyDamageToUnit(battle, target, dmg, source, p.fromTower, p.fromTower, players, playerMap, rng, p.isCrit, p.armorPen);
     if (source && p.lifesteal > 0 && dealt > 0) healUnit(source, dealt * p.lifesteal);
     applyOnHitDebuffs(target, p);
   }
@@ -2744,6 +2818,7 @@ function applyDamageToUnit(
   playerMap: Map<string, PlayerState>,
   rng: SeededRng | null,
   isCrit = false,
+  armorPenOverride?: number,
 ): number {
   if (!target.alive || rawDamage <= 0) return 0;
 
@@ -2751,7 +2826,9 @@ function applyDamageToUnit(
   if (isTowerHit && target.towerDmgTakenMult !== 1) dmg *= target.towerDmgTakenMult;
   if (isTowerHit && target.role === 'summon') dmg *= 2.5;
   const armorShred = target.armorDebuffTimer > 0 ? target.armorDebuffAmount : 0;
-  const effectiveArmor = Math.max(0, target.armor + target.frameArmorBonus - armorShred);
+  const rawEffArmor = Math.max(0, target.armor + target.frameArmorBonus - armorShred);
+  const pen = !isDotOrTower ? Math.min(0.9, Math.max(0, armorPenOverride ?? attacker?.armorPen ?? 0)) : 0;
+  const effectiveArmor = rawEffArmor * (1 - pen);
   dmg *= 100 / (100 + effectiveArmor);
   target.hp -= dmg;
 
@@ -2835,20 +2912,41 @@ function handleUnitDeath(
   }
 
   if (unit.role === 'hero') {
-    const p = playerMap.get(unit.playerId);
-    if (p) {
-      const syn = computePlayerSynergies(p);
-      let skelChance = syn.skeletonOnDeathChance;
-      for (const f of unit.effectiveFactions) {
-        skelChance = Math.max(skelChance, syn.factionBonuses[f].skeletonOnDeathChance);
+    const ctrl = battle.controls[unit.playerId];
+    if (ctrl && ctrl.fallenHeroSkeletonsRemaining > 0) {
+      ctrl.fallenHeroSkeletonsRemaining -= 1;
+      const wb = getWraithSkeletonBonus(battle, unit.playerId);
+      const sHp = Math.round(135 * wb.hpMult);
+      const sDmg = Math.round(20 * wb.dmgMult);
+      const totalCount = 1 + wb.extraCount;
+      for (let i = 0; i < totalCount; i++) {
+        spawnSummon(battle, unit, 'skeleton', sHp, sDmg, rng);
       }
-      if (skelChance > 0 && rng && rng.next() < skelChance) {
-        const wb = getWraithSkeletonBonus(battle, unit.playerId);
-        const sHp = Math.round(135 * wb.hpMult);
-        const sDmg = Math.round(20 * wb.dmgMult);
-        const totalCount = 1 + wb.extraCount;
-        for (let i = 0; i < totalCount; i++) {
-          spawnSummon(battle, unit, 'skeleton', sHp, sDmg, rng);
+      battle.vfxQueue.push({
+        type: 'summon',
+        playerId: unit.playerId,
+        playerIndex: unit.playerIndex,
+        x: unit.x,
+        z: unit.z,
+        radius: 2.2,
+        color: '#80cbc4',
+      });
+    } else {
+      const p = playerMap.get(unit.playerId);
+      if (p) {
+        const syn = computePlayerSynergies(p);
+        let skelChance = syn.skeletonOnDeathChance;
+        for (const f of unit.effectiveFactions) {
+          skelChance = Math.max(skelChance, syn.factionBonuses[f].skeletonOnDeathChance);
+        }
+        if (skelChance > 0 && rng && rng.next() < skelChance) {
+          const wb = getWraithSkeletonBonus(battle, unit.playerId);
+          const sHp = Math.round(135 * wb.hpMult);
+          const sDmg = Math.round(20 * wb.dmgMult);
+          const totalCount = 1 + wb.extraCount;
+          for (let i = 0; i < totalCount; i++) {
+            spawnSummon(battle, unit, 'skeleton', sHp, sDmg, rng);
+          }
         }
       }
     }
@@ -2941,8 +3039,10 @@ function spawnSummon(
   for (const u of battle.units) {
     if (u.alive && u.role === 'summon' && u.playerId === source.playerId) livingSummons++;
   }
+  const citadelSummonBonus =
+    CITADEL_MAP[battle.controls[source.playerId]?.spellFaction ?? 'light']?.maxSummonsBonus ?? 0;
   const extraCap = kind === 'skeleton' ? getWraithSkeletonBonus(battle, source.playerId).extraCount : 0;
-  if (livingSummons >= BALANCE.maxSummonsPerPlayer + extraCap) return;
+  if (livingSummons >= BALANCE.maxSummonsPerPlayer + citadelSummonBonus + extraCap) return;
 
   const ox = rng ? rng.range(-1.8, 1.8) : 0.9;
   const oz = rng ? rng.range(-1.8, 1.8) : -0.9;
@@ -3037,6 +3137,7 @@ function spawnSummon(
     rallyMode: null,
     rallyTargetId: null,
     rallyTargetKind: null,
+    armorPen: 0,
     radius: 0.55,
     critChance: 0,
     critMult: 1,

@@ -1,5 +1,5 @@
-import { ARTIFACT_MAP, HERO_MAP, SYNERGIES } from '@crown/data';
-import type { ClassId, FactionId } from '@crown/data';
+import { ARTIFACT_MAP, CITADEL_MAP, HERO_MAP, SYNERGIES } from '@crown/data';
+import type { CitadelFactionId, ClassId, FactionId } from '@crown/data';
 import type {
   ActiveSynergyInfo,
   ComputedPlayerSynergies,
@@ -77,12 +77,33 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
     for (const c of def.classes) classCounts[c] += 1;
   }
 
+  const citadelFaction: CitadelFactionId = player.citadelFaction ?? player.cosmeticFaction ?? 'light';
+  const citadel = CITADEL_MAP[citadelFaction];
+  let citadelEmblemActive = false;
+  if (citadel) {
+    if (citadel.emblemKind === 'faction') {
+      const tf = citadel.emblemTarget as FactionId;
+      if (factionCounts[tf] >= 1) {
+        factionCounts[tf] += 1;
+        citadelEmblemActive = true;
+      }
+    } else {
+      const tc = citadel.emblemTarget as ClassId;
+      if (classCounts[tc] >= 1) {
+        classCounts[tc] += 1;
+        citadelEmblemActive = true;
+      }
+    }
+  }
+
   const result: ComputedPlayerSynergies = {
     uniqueHeroCount: seenHeroIds.size,
     factionCounts,
     classCounts,
     activeList: [],
     dominantFaction: pickDominantFaction(factionCounts),
+    spellFaction: citadelFaction,
+    citadelEmblemActive,
     factionBonuses: {
       light: emptyFactionBonus(),
       dark: emptyFactionBonus(),
@@ -104,6 +125,8 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
     rangedCritChance: 0,
     rangedCritMult: 1,
     spellPowerMult: 1,
+    mageDamageMult: 1,
+    mageArmorPen: 0,
     cooldownReduction: 0,
     extraSpellCharges: 0,
     assassinMoveSpeedMult: 1,
@@ -184,6 +207,8 @@ export function computePlayerSynergies(player: PlayerState): ComputedPlayerSyner
       if (e.classCritMult) result.rangedCritMult = Math.max(result.rangedCritMult, e.classCritMult);
     } else if (syn.id === 'mage') {
       if (e.spellPowerMult) result.spellPowerMult += e.spellPowerMult;
+      if (e.mageDamageMult) result.mageDamageMult += e.mageDamageMult;
+      if (e.mageArmorPen) result.mageArmorPen = Math.max(result.mageArmorPen, e.mageArmorPen);
       if (e.cooldownReduction) result.cooldownReduction = Math.max(result.cooldownReduction, e.cooldownReduction);
       if (e.extraSpellCharges) result.extraSpellCharges += e.extraSpellCharges;
     } else if (syn.id === 'assassin') {
