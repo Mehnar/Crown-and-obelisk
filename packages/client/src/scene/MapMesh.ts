@@ -6,6 +6,7 @@ type ArenaHexTile = ArenaMap['hexTiles'][number];
 import { clearAndDisposeGroup } from './dispose.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
+import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
 
 const envLoader = new THREE.TextureLoader();
 const envCache = new Map<string, THREE.Texture>();
@@ -1065,8 +1066,9 @@ export class MapMesh {
   private rebuildObstacles(map: ArenaMap): void {
     clearAndDisposeGroup(this.obstaclesGroup);
     this.obstacleBillboards = [];
-    const ROCK_VARIANTS = ['obs_rock', 'obs_rock_2', 'obs_rock_3'] as const;
-    const TREE_VARIANTS = ['obs_tree', 'obs_tree_2', 'obs_tree_3'] as const;
+    const obsSuffix = NEW_YEAR_EVENT_ENABLED ? '_winter' : '';
+    const ROCK_VARIANTS = [`obs_rock${obsSuffix}`, `obs_rock_2${obsSuffix}`, `obs_rock_3${obsSuffix}`] as const;
+    const TREE_VARIANTS = [`obs_tree${obsSuffix}`, `obs_tree_2${obsSuffix}`, `obs_tree_3${obsSuffix}`] as const;
 
     const addBillboard = (
       parent: THREE.Group,

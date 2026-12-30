@@ -3,8 +3,9 @@ import type { ArenaMap, BattleFrame, ClientSnapshot } from '../../clientTypes.js
 import { clearAndDisposeGroup, disposeObject3D } from '../dispose.js';
 import { setNewYearInMatch } from './hudDecor.js';
 
+type ArenaHexTile = ArenaMap['hexTiles'][number];
+
 const BULB_PALETTE = [0xffd166, 0xff4d5a, 0x4cc9f0, 0x4ade80];
-const GIFT_PALETTE = [0xdc2626, 0x2563eb, 0xf59e0b, 0x16a34a];
 
 interface AnimatedBulb {
   sprite: THREE.Sprite;
@@ -18,7 +19,7 @@ interface CastleHolidayRig {
   castleBill: THREE.Group;
   towerBills: THREE.Group[];
   treeRoot: THREE.Group;
-  starMesh: THREE.Mesh;
+  starHalo: THREE.Sprite;
 }
 
 interface SnowLayer {
@@ -32,6 +33,18 @@ interface SnowLayer {
   maxY: number;
 }
 
+function drawHexPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  for (let k = 0; k < 6; k++) {
+    const ang = Math.PI / 6 + (Math.PI / 3) * k;
+    const hx = cx + Math.cos(ang) * r;
+    const hy = cy + Math.sin(ang) * r;
+    if (k === 0) ctx.moveTo(hx, hy);
+    else ctx.lineTo(hx, hy);
+  }
+  ctx.closePath();
+}
+
 function createRadialGlowTex(innerRgba: string, midRgba: string): THREE.CanvasTexture {
   const S = 64;
   const c = document.createElement('canvas');
@@ -42,6 +55,23 @@ function createRadialGlowTex(innerRgba: string, midRgba: string): THREE.CanvasTe
   g.addColorStop(0.0, innerRgba);
   g.addColorStop(0.32, midRgba);
   g.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createContactShadowTex(): THREE.CanvasTexture {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(S / 2, S / 2, 6, S / 2, S / 2, S / 2);
+  g.addColorStop(0.0, 'rgba(20, 36, 58, 0.56)');
+  g.addColorStop(0.55, 'rgba(28, 48, 74, 0.24)');
+  g.addColorStop(1.0, 'rgba(28, 48, 74, 0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
   const tex = new THREE.CanvasTexture(c);
@@ -81,84 +111,9 @@ function createSnowflakeTex(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Painterly snow-cap sprite with soft blue underside and optional icicles. */
-function createSnowCapTex(style: 'tree' | 'roof' | 'rock'): THREE.CanvasTexture {
-  const W = 256;
-  const H = 128;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, W, H);
-
-  if (style === 'tree') {
-    // Tiered fluffy snow pillows draped across a pine canopy
-    const puffs: Array<[number, number, number, number]> = [
-      [128, 30, 32, 16],
-      [96, 52, 34, 15],
-      [160, 52, 34, 15],
-      [128, 56, 40, 17],
-      [70, 78, 36, 15],
-      [186, 78, 36, 15],
-      [108, 82, 42, 16],
-      [148, 82, 42, 16],
-    ];
-    for (const [x, y, rx, ry] of puffs) {
-      const g = ctx.createRadialGradient(x, y - ry * 0.25, 2, x, y, Math.max(rx, ry));
-      g.addColorStop(0.0, 'rgba(250, 253, 255, 0.96)');
-      g.addColorStop(0.62, 'rgba(218, 236, 252, 0.88)');
-      g.addColorStop(1.0, 'rgba(148, 186, 224, 0.0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else {
-    // Thick roof/rock snowbank cap with delicate hanging icicles
-    ctx.beginPath();
-    ctx.moveTo(22, 66);
-    if (style === 'roof') {
-      ctx.quadraticCurveTo(68, 22, 128, 20);
-      ctx.quadraticCurveTo(188, 22, 234, 66);
-    } else {
-      ctx.bezierCurveTo(54, 18, 110, 16, 128, 26);
-      ctx.bezierCurveTo(156, 14, 208, 22, 234, 66);
-    }
-    ctx.quadraticCurveTo(212, 86, 182, 76);
-    ctx.quadraticCurveTo(152, 92, 128, 78);
-    ctx.quadraticCurveTo(104, 92, 74, 76);
-    ctx.quadraticCurveTo(44, 86, 22, 66);
-    ctx.closePath();
-
-    const grad = ctx.createLinearGradient(0, 18, 0, 90);
-    grad.addColorStop(0.0, 'rgba(252, 254, 255, 0.97)');
-    grad.addColorStop(0.68, 'rgba(222, 238, 252, 0.94)');
-    grad.addColorStop(1.0, 'rgba(155, 192, 228, 0.84)');
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Subtle crisp icicles along lower lip
-    ctx.fillStyle = 'rgba(206, 238, 255, 0.84)';
-    const icicleXs = style === 'roof' ? [52, 78, 108, 146, 178, 204] : [62, 102, 152, 194];
-    icicleXs.forEach((ix, idx) => {
-      const len = 14 + (idx % 3) * 9;
-      ctx.beginPath();
-      ctx.moveTo(ix - 5, 76);
-      ctx.lineTo(ix + 5, 76);
-      ctx.lineTo(ix, 76 + len);
-      ctx.closePath();
-      ctx.fill();
-    });
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
- * Full-arena painterly snow blanket aligned to MapMesh.ts (R = map.arenaRadius + 1.4).
- * Thins snow over roads and castle courtyards and turns rivers into frosted ice so readability stays crisp.
+ * 100% hex-native winter snow blanket aligned 1-to-1 with MapMesh.ts (R = map.arenaRadius + 1.4).
+ * Preserves full-hex courtyards, obstacle rubble/woodland beds, and crisp frozen hex rivers.
  */
 function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
   const S = 2048;
@@ -171,112 +126,201 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
   const toV = (wz: number) => ((wz + R) / (R * 2)) * S;
   const pxHexR = (map.hexRadius / (R * 2)) * S;
 
-  // Base winter snow cover (semi-opaque so underlying terrain grain & shadows still breathe)
+  // Match MapMesh.ts watchtower bastion hex selection so stone plazas stay fused and unburied
+  const watchtowerHexKeys = new Set<string>();
+  for (const corner of map.corners) {
+    for (const tp of corner.towerPositions) {
+      let bestTile: ArenaHexTile | null = null;
+      let bestDist = map.hexRadius * 1.15;
+      for (const t of map.hexTiles) {
+        if (t.kind !== 'arena') continue;
+        const d = Math.hypot(t.x - tp.x, t.z - tp.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTile = t;
+        }
+      }
+      if (bestTile) {
+        watchtowerHexKeys.add(`${bestTile.q},${bestTile.r}`);
+      }
+    }
+  }
+
+  // Base winter meadow snow cover (semi-opaque so underlying terrain grain & shadows still breathe)
   const baseGrad = ctx.createRadialGradient(S / 2, S / 2, 90, S / 2, S / 2, S * 0.52);
-  baseGrad.addColorStop(0.0, 'rgba(226, 239, 252, 0.80)');
-  baseGrad.addColorStop(0.62, 'rgba(208, 226, 244, 0.78)');
-  baseGrad.addColorStop(0.92, 'rgba(182, 206, 232, 0.72)');
-  baseGrad.addColorStop(1.0, 'rgba(154, 182, 214, 0.0)');
+  baseGrad.addColorStop(0.0, 'rgba(222, 236, 250, 0.72)');
+  baseGrad.addColorStop(0.62, 'rgba(204, 224, 242, 0.70)');
+  baseGrad.addColorStop(0.92, 'rgba(186, 208, 234, 0.66)');
+  baseGrad.addColorStop(1.0, 'rgba(164, 190, 222, 0.0)');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, S, S);
 
-  // Soft wind-swept snowdrifts and icy-blue hollows
-  for (let i = 0; i < 480; i++) {
+  // Subtle wind-swept snowdrifts and icy-blue hollows across the arena
+  for (let i = 0; i < 420; i++) {
     const a = (i * 2.39996) % (Math.PI * 2);
-    const rad = Math.sqrt((i % 401) / 401) * (S * 0.48);
+    const rad = Math.sqrt((i % 389) / 389) * (S * 0.48);
     const px = S / 2 + Math.cos(a) * rad;
     const py = S / 2 + Math.sin(a) * rad;
-    const rw = 42 + (i % 78);
-    const rh = 18 + (i % 40);
+    const rw = 44 + (i % 76);
+    const rh = 18 + (i % 36);
     ctx.fillStyle =
       i % 3 === 0
-        ? 'rgba(248, 252, 255, 0.24)'
+        ? 'rgba(246, 251, 255, 0.22)'
         : i % 3 === 1
-          ? 'rgba(148, 180, 216, 0.16)'
-          : 'rgba(218, 236, 252, 0.18)';
+          ? 'rgba(148, 178, 214, 0.14)'
+          : 'rgba(216, 234, 252, 0.16)';
     ctx.beginPath();
     ctx.ellipse(px, py, rw, rh, (i % 9) * 0.34, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Thin snow slightly along trodden dirt trails & castle courtyards so tactical routes read clearly
+  // Delicate frost glints on open snowfields
+  for (let i = 0; i < 580; i++) {
+    const a = (i * 2.39996 + 0.7) % (Math.PI * 2);
+    const rad = Math.sqrt((i % 547) / 547) * (S * 0.47);
+    const px = S / 2 + Math.cos(a) * rad;
+    const py = S / 2 + Math.sin(a) * rad;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.58)' : 'rgba(186,230,255,0.44)';
+    ctx.fillRect(px, py, 2.4, 2.4);
+  }
+
+  // Carve out roads softly & clear exact non-meadow hexes completely
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
   ctx.lineCap = 'round';
-  const clearRoad = (x0: number, z0: number, x1: number, z1: number, w: number) => {
-    ctx.strokeStyle = 'rgba(0,0,0,0.44)';
+  const thinRoad = (x0: number, z0: number, x1: number, z1: number, w: number) => {
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
     ctx.lineWidth = w;
     ctx.beginPath();
     ctx.moveTo(toU(x0), toV(z0));
     ctx.lineTo(toU(x1), toV(z1));
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = w * 1.45;
+    ctx.strokeStyle = 'rgba(0,0,0,0.24)';
+    ctx.lineWidth = w * 1.4;
     ctx.beginPath();
     ctx.moveTo(toU(x0), toV(z0));
     ctx.lineTo(toU(x1), toV(z1));
     ctx.stroke();
   };
   for (const corner of map.corners) {
-    clearRoad(corner.castlePos.x, corner.castlePos.z, 0, 0, 48);
-    const cx = toU(corner.castlePos.x);
-    const cy = toV(corner.castlePos.z);
-    const padR = (10.5 / (R * 2)) * S;
-    const cg = ctx.createRadialGradient(cx, cy, padR * 0.2, cx, cy, padR);
-    cg.addColorStop(0.0, 'rgba(0,0,0,0.52)');
-    cg.addColorStop(1.0, 'rgba(0,0,0,0.0)');
-    ctx.fillStyle = cg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, padR, 0, Math.PI * 2);
-    ctx.fill();
+    thinRoad(corner.castlePos.x, corner.castlePos.z, 0, 0, 48);
   }
   for (const obj of map.mapObjects ?? []) {
-    clearRoad(obj.x, obj.z, 0, 0, 30);
+    thinRoad(obj.x, obj.z, 0, 0, 30);
   }
-  // Keep Obelisk center ring crisp
-  const og = ctx.createRadialGradient(S / 2, S / 2, pxHexR * 1.1, S / 2, S / 2, pxHexR * 3.8);
-  og.addColorStop(0.0, 'rgba(0,0,0,0.48)');
-  og.addColorStop(1.0, 'rgba(0,0,0,0.0)');
-  ctx.fillStyle = og;
-  ctx.beginPath();
-  ctx.arc(S / 2, S / 2, pxHexR * 3.8, 0, Math.PI * 2);
-  ctx.fill();
 
-  // Clear snow over river tiles completely before painting frosted ice
+  // Exact full-hex clearings (zero white circles or washed-out courtyards!)
   ctx.fillStyle = 'rgba(0,0,0,1.0)';
   for (const tile of map.hexTiles) {
-    if (tile.kind !== 'river') continue;
-    ctx.beginPath();
-    ctx.arc(toU(tile.x), toV(tile.z), pxHexR * 1.08, 0, Math.PI * 2);
-    ctx.fill();
+    const key = `${tile.q},${tile.r}`;
+    if (tile.kind === 'river' || tile.kind === 'bridge') {
+      drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR * 1.24);
+      ctx.fill();
+    } else if (tile.kind === 'rock' || tile.kind === 'tree') {
+      drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR * 1.05);
+      ctx.fill();
+    } else if (
+      tile.kind === 'castle' ||
+      tile.kind === 'object_pad' ||
+      tile.kind === 'obelisk' ||
+      watchtowerHexKeys.has(key)
+    ) {
+      drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR * 1.04);
+      ctx.fill();
+    }
   }
   ctx.restore();
 
-  // Repaint rivers as gleaming winter ice with subtle snowy banks
-  for (const tile of map.hexTiles) {
-    if (tile.kind !== 'river') continue;
-    const ux = toU(tile.x);
-    const uz = toV(tile.z);
-    ctx.fillStyle = 'rgba(130, 194, 232, 0.56)';
-    ctx.beginPath();
-    ctx.arc(ux, uz, pxHexR * 0.94, 0, Math.PI * 2);
+  // Repaint river & bridge hexes as crisp frozen glacier ice with snowy banks
+  const riverAndBridgeTiles = map.hexTiles.filter((t) => t.kind === 'river' || t.kind === 'bridge');
+  ctx.fillStyle = '#cfe4f6';
+  for (const t of riverAndBridgeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.22);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(232, 246, 255, 0.28)';
-    ctx.lineWidth = 2;
+  }
+  ctx.fillStyle = '#7cb8de';
+  for (const t of riverAndBridgeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.10);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#4682ad';
+  for (const t of riverAndBridgeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.97);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(232, 248, 255, 0.44)';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  for (const t of riverAndBridgeTiles) {
+    const cx = toU(t.x);
+    const cy = toV(t.z);
+    const phase = (t.q * 13 + t.r * 7) % 5;
     ctx.beginPath();
-    ctx.moveTo(ux - pxHexR * 0.45, uz - pxHexR * 0.12);
-    ctx.lineTo(ux + pxHexR * 0.35, uz + pxHexR * 0.22);
+    ctx.moveTo(cx - pxHexR * 0.46 + phase * 3, cy - pxHexR * 0.14);
+    ctx.lineTo(cx + pxHexR * 0.24 + phase * 2, cy + pxHexR * 0.22);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - pxHexR * 0.20, cy - pxHexR * 0.34);
+    ctx.lineTo(cx + pxHexR * 0.34, cy - pxHexR * 0.08);
     ctx.stroke();
   }
 
-  // Sparkling frost glints across snowfield
-  for (let i = 0; i < 650; i++) {
-    const a = (i * 2.39996 + 0.7) % (Math.PI * 2);
-    const rad = Math.sqrt((i % 577) / 577) * (S * 0.47);
-    const px = S / 2 + Math.cos(a) * rad;
-    const py = S / 2 + Math.sin(a) * rad;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.62)' : 'rgba(186,230,255,0.48)';
-    ctx.fillRect(px, py, 2.5, 2.5);
+  // Light frost glaze on full-hex rock rubble beds (keeps underlying MapMesh rocks/beds crisp)
+  const rockTiles = map.hexTiles.filter((t) => t.kind === 'rock');
+  ctx.fillStyle = 'rgba(202, 224, 246, 0.24)';
+  ctx.strokeStyle = 'rgba(44, 62, 82, 0.62)';
+  ctx.lineWidth = 3.0;
+  for (const t of rockTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.0);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Light frost glaze on full-hex woodland floor beds (keeps underlying dark forest contrast crisp)
+  const treeTiles = map.hexTiles.filter((t) => t.kind === 'tree');
+  ctx.fillStyle = 'rgba(190, 222, 246, 0.18)';
+  ctx.strokeStyle = 'rgba(28, 48, 54, 0.60)';
+  ctx.lineWidth = 2.8;
+  for (const t of treeTiles) {
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.0);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Subtle frost sheen over carved flagstone plazas (castles, bastions, object islands, Obelisk)
+  ctx.fillStyle = 'rgba(222, 238, 255, 0.20)';
+  for (const t of map.hexTiles) {
+    const key = `${t.q},${t.r}`;
+    if (
+      t.kind === 'castle' ||
+      t.kind === 'object_pad' ||
+      t.kind === 'obelisk' ||
+      watchtowerHexKeys.has(key)
+    ) {
+      drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.99);
+      ctx.fill();
+    }
+  }
+
+  // Crisp wintry-slate hex grid etched across walkable arena & slot tiles
+  ctx.strokeStyle = 'rgba(92, 128, 166, 0.34)';
+  ctx.lineWidth = 1.6;
+  for (const tile of map.hexTiles) {
+    const key = `${tile.q},${tile.r}`;
+    if (
+      tile.kind === 'river' ||
+      tile.kind === 'bridge' ||
+      tile.kind === 'rock' ||
+      tile.kind === 'tree' ||
+      tile.kind === 'castle' ||
+      tile.kind === 'object_pad' ||
+      tile.kind === 'obelisk' ||
+      watchtowerHexKeys.has(key)
+    ) {
+      continue;
+    }
+    drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -309,8 +353,9 @@ function createStarGeometry(outerR: number, innerR: number, depth: number): THRE
 
 /**
  * Self-contained New Year holiday overlay for the HD-2D scene.
- * Adds snow blanket, frozen rivers, snow-capped objects/obstacles, animated castle garlands,
- * decorated mini Christmas trees with gifts, a glowing Obelisk star, and 3D falling snowflakes.
+ * Adds hex-native snow blanket, frozen hex rivers, painted HD-2D Christmas trees beside castles,
+ * animated garlands on castles/towers/objects, Obelisk golden star & plinth lights, and 3D falling snow.
+ * Zero white pancake snowdrifts and zero floating umbrella snow caps.
  */
 export class NewYearOverlay {
   public readonly group = new THREE.Group();
@@ -321,23 +366,37 @@ export class NewYearOverlay {
   private glowTex: THREE.CanvasTexture;
   private starGlowTex: THREE.CanvasTexture;
   private flakeTex: THREE.CanvasTexture;
-  private snowCapTreeTex: THREE.CanvasTexture;
-  private snowCapRoofTex: THREE.CanvasTexture;
-  private snowCapRockTex: THREE.CanvasTexture;
+  private contactShadowTex: THREE.CanvasTexture;
+  private xmasTreeTex: THREE.Texture;
+  private xmasTreeDepthMat: THREE.MeshDepthMaterial;
 
   private bulbs: AnimatedBulb[] = [];
   private billboards: THREE.Group[] = [];
   private castleRigs: CastleHolidayRig[] = [];
   private obeliskStar: THREE.Mesh | null = null;
+  private obeliskHalo: THREE.Sprite | null = null;
   private snowLayers: SnowLayer[] = [];
 
   constructor() {
     this.glowTex = createRadialGlowTex('rgba(255,255,255,1.0)', 'rgba(255,255,255,0.58)');
     this.starGlowTex = createRadialGlowTex('rgba(255,244,184,0.95)', 'rgba(251,191,36,0.42)');
     this.flakeTex = createSnowflakeTex();
-    this.snowCapTreeTex = createSnowCapTex('tree');
-    this.snowCapRoofTex = createSnowCapTex('roof');
-    this.snowCapRockTex = createSnowCapTex('rock');
+    this.contactShadowTex = createContactShadowTex();
+
+    const loader = new THREE.TextureLoader();
+    this.xmasTreeTex = loader.load('/sprites/hd2d/ny_christmas_tree.png');
+    this.xmasTreeTex.colorSpace = THREE.SRGBColorSpace;
+    this.xmasTreeTex.minFilter = THREE.LinearMipmapLinearFilter;
+    this.xmasTreeTex.magFilter = THREE.LinearFilter;
+    this.xmasTreeTex.generateMipmaps = true;
+    this.xmasTreeTex.anisotropy = 4;
+
+    this.xmasTreeDepthMat = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: this.xmasTreeTex,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    });
 
     this.group.add(this.mapDecoGroup);
     this.buildSnowfall();
@@ -411,15 +470,23 @@ export class NewYearOverlay {
       const wave = 0.5 + 0.5 * Math.sin(timeSec * b.speed + b.phase);
       const s = b.baseScale * (0.82 + wave * 0.36);
       b.sprite.scale.set(s, s, 1);
-      (b.sprite.material as THREE.SpriteMaterial).opacity = 0.55 + wave * 0.45;
+      (b.sprite.material as THREE.SpriteMaterial).opacity = 0.52 + wave * 0.48;
     }
 
     if (this.obeliskStar) {
+      const bobY = 10.95 + Math.sin(timeSec * 1.8) * 0.14;
       this.obeliskStar.rotation.y = timeSec * 1.1;
-      this.obeliskStar.position.y = 11.55 + Math.sin(timeSec * 1.8) * 0.16;
+      this.obeliskStar.position.y = bobY;
+      if (this.obeliskHalo) {
+        this.obeliskHalo.position.y = bobY;
+        const hs = 4.6 + Math.sin(timeSec * 2.2) * 0.32;
+        this.obeliskHalo.scale.set(hs, hs, 1);
+      }
     }
+
     for (const rig of this.castleRigs) {
-      rig.starMesh.rotation.y = -timeSec * 1.25 + rig.playerIndex;
+      const pulse = 2.4 + Math.sin(timeSec * 2.4 + rig.playerIndex * 1.3) * 0.28;
+      rig.starHalo.scale.set(pulse, pulse, 1);
     }
 
     // Animate 3D falling snow particles
@@ -494,21 +561,6 @@ export class NewYearOverlay {
     }
   }
 
-  private addSnowDrift(parent: THREE.Group, x: number, z: number, radius: number, height = 0.36): void {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({
-        color: 0xe6f2ff,
-        roughness: 0.92,
-        metalness: 0.0,
-      }),
-    );
-    mesh.position.set(x, 0.02, z);
-    mesh.scale.set(radius, height, radius * 0.88);
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-  }
-
   private addBulbSprite(
     parent: THREE.Object3D,
     x: number,
@@ -523,7 +575,7 @@ export class NewYearOverlay {
       map: this.glowTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -555,160 +607,101 @@ export class NewYearOverlay {
     }
     const line = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(curvePts),
-      new THREE.LineBasicMaterial({ color: 0x162230, transparent: true, opacity: 0.88 }),
+      new THREE.LineBasicMaterial({ color: 0x162230, transparent: true, opacity: 0.85 }),
     );
     parent.add(line);
 
     for (let i = 0; i < bulbCount; i++) {
       const t = (i + 0.5) / bulbCount;
       const x = x0 + (x1 - x0) * t;
-      const y = yTop - Math.sin(t * Math.PI) * sag - 0.14;
+      const y = yTop - Math.sin(t * Math.PI) * sag - 0.12;
       const color = BULB_PALETTE[(i + phaseOffset) % BULB_PALETTE.length];
-      this.addBulbSprite(parent, x, y, z + 0.08, color, bulbScale, phaseOffset * 0.9 + i * 0.72, 2.3 + (i % 3) * 0.55);
+      this.addBulbSprite(parent, x, y, z + 0.06, color, bulbScale, phaseOffset * 0.9 + i * 0.72, 2.3 + (i % 3) * 0.55);
     }
   }
 
-  private addSnowCapBillboard(
-    parent: THREE.Group,
-    tex: THREE.CanvasTexture,
-    width: number,
-    height: number,
-    y: number,
-    z = 0.18,
-  ): void {
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      transparent: true,
-      alphaTest: 0.12,
-      roughness: 0.88,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
-    mesh.position.set(0, y, z);
-    mesh.renderOrder = 3;
-    parent.add(mesh);
-  }
-
-  private buildMiniChristmasTree(
+  private buildPaintedChristmasTree(
     parent: THREE.Group,
     x: number,
     z: number,
     seedIdx: number,
-  ): { root: THREE.Group; star: THREE.Mesh } {
+  ): { root: THREE.Group; starHalo: THREE.Sprite } {
     const root = new THREE.Group();
     root.position.set(x, 0, z);
 
-    this.addSnowDrift(root, 0, 0, 3.1, 0.44);
-
-    // Trunk
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.42, 1.3, 7),
-      new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.95 }),
-    );
-    trunk.position.y = 0.65;
-    trunk.castShadow = true;
-    root.add(trunk);
-
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x165336, roughness: 0.88, flatShading: true });
-    const snowMat = new THREE.MeshStandardMaterial({ color: 0xf1f8ff, roughness: 0.85, flatShading: true });
-
-    const tiers = [
-      { y: 2.1, r: 2.15, h: 2.25 },
-      { y: 3.45, r: 1.62, h: 2.0 },
-      { y: 4.65, r: 1.08, h: 1.65 },
-    ];
-    tiers.forEach((tier, idx) => {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(tier.r, tier.h, 8), pineMat);
-      cone.position.y = tier.y;
-      cone.castShadow = true;
-      root.add(cone);
-
-      // Snow collar sitting neatly on each bough tier
-      const collar = new THREE.Mesh(
-        new THREE.TorusGeometry(tier.r * 0.72, 0.16, 5, 10),
-        snowMat,
-      );
-      collar.rotation.x = Math.PI / 2;
-      collar.position.y = tier.y - tier.h * 0.34;
-      root.add(collar);
-
-      // Twinkling ornament bulbs around each tier
-      const bulbsOnTier = 4 - idx;
-      for (let b = 0; b < bulbsOnTier; b++) {
-        const a = (b / bulbsOnTier) * Math.PI * 2 + idx * 0.8 + seedIdx * 0.5;
-        const br = tier.r * 0.76;
-        this.addBulbSprite(
-          root,
-          Math.cos(a) * br,
-          tier.y - tier.h * 0.18 + (b % 2) * 0.25,
-          Math.sin(a) * br,
-          BULB_PALETTE[(b + idx + seedIdx) % BULB_PALETTE.length],
-          0.95,
-          seedIdx * 1.1 + idx + b * 1.3,
-          2.8,
-        );
-      }
-    });
-
-    // Golden 3D star topper
-    const star = new THREE.Mesh(
-      createStarGeometry(0.66, 0.28, 0.18),
-      new THREE.MeshStandardMaterial({
-        color: 0xfde047,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.9,
-        roughness: 0.35,
+    // Soft cool-blue radial contact shadow on snow (no white pancake!)
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(2.4, 18),
+      new THREE.MeshBasicMaterial({
+        map: this.contactShadowTex,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
       }),
     );
-    star.position.y = 5.75;
-    root.add(star);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.045;
+    root.add(shadow);
 
+    const bill = new THREE.Group();
+    const treePlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.8, 6.8),
+      new THREE.MeshStandardMaterial({
+        map: this.xmasTreeTex,
+        color: 0xf4f8fc,
+        alphaTest: 0.42,
+        roughness: 0.85,
+        side: THREE.DoubleSide,
+      }),
+    );
+    treePlane.position.y = 3.16;
+    treePlane.castShadow = true;
+    treePlane.customDepthMaterial = this.xmasTreeDepthMat;
+    if (seedIdx % 2 === 1) treePlane.scale.x = -1;
+    bill.add(treePlane);
+
+    // 6 subtle twinkling bulbs nestled across the painted boughs
+    const bulbPts: Array<[number, number, number]> = [
+      [-1.05, 1.85, 0],
+      [0.98, 2.15, 1],
+      [-0.68, 3.15, 2],
+      [0.72, 3.45, 3],
+      [-0.36, 4.35, 1],
+      [0.32, 4.72, 0],
+    ];
+    for (let i = 0; i < bulbPts.length; i++) {
+      const [bx, by, cIdx] = bulbPts[i];
+      const flip = seedIdx % 2 === 1 ? -1 : 1;
+      this.addBulbSprite(
+        bill,
+        bx * flip,
+        by,
+        0.18,
+        BULB_PALETTE[(cIdx + seedIdx) % BULB_PALETTE.length],
+        0.72,
+        seedIdx * 1.1 + i * 0.85,
+        2.6 + (i % 2) * 0.5,
+      );
+    }
+
+    // Gentle radiant golden halo around the painted star topper
     const starHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.starGlowTex,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.86,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    starHalo.position.y = 5.75;
-    starHalo.scale.set(2.8, 2.8, 1);
-    root.add(starHalo);
+    starHalo.position.set(0, 5.82, 0.16);
+    starHalo.scale.set(2.4, 2.4, 1);
+    bill.add(starHalo);
 
-    // 3 wrapped gift boxes at tree base
-    const giftOffsets = [
-      { ox: 1.55, oz: 0.95, s: 0.82, rot: 0.4 },
-      { ox: -1.4, oz: 1.1, s: 0.72, rot: -0.5 },
-      { ox: 0.25, oz: 1.72, s: 0.65, rot: 0.18 },
-    ];
-    giftOffsets.forEach((go, gi) => {
-      const boxColor = GIFT_PALETTE[(gi + seedIdx) % GIFT_PALETTE.length];
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(go.s, go.s * 0.78, go.s),
-        new THREE.MeshStandardMaterial({ color: boxColor, roughness: 0.55 }),
-      );
-      box.position.set(go.ox, go.s * 0.42, go.oz);
-      box.rotation.y = go.rot;
-      box.castShadow = true;
-      root.add(box);
-
-      const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.35, metalness: 0.4 });
-      const rib1 = new THREE.Mesh(new THREE.BoxGeometry(go.s * 1.04, go.s * 0.82, go.s * 0.18), ribbonMat);
-      rib1.position.copy(box.position);
-      rib1.rotation.y = go.rot;
-      root.add(rib1);
-
-      const rib2 = new THREE.Mesh(new THREE.BoxGeometry(go.s * 0.18, go.s * 0.82, go.s * 1.04), ribbonMat);
-      rib2.position.copy(box.position);
-      rib2.rotation.y = go.rot;
-      root.add(rib2);
-    });
-
+    root.add(bill);
+    this.billboards.push(bill);
     parent.add(root);
-    return { root, star };
+    return { root, starHalo };
   }
 
   private ensureBuilt(map: ArenaMap): void {
@@ -721,8 +714,9 @@ export class NewYearOverlay {
     this.billboards = [];
     this.castleRigs = [];
     this.obeliskStar = null;
+    this.obeliskHalo = null;
 
-    // 1. Full-map painterly snow blanket with frozen ice rivers & cleared roads
+    // 1. Hex-native snow blanket with crisp frozen hex rivers & cleared courtyards/beds
     const blanketTex = buildSnowBlanketTexture(map);
     const blanketMat = new THREE.MeshStandardMaterial({
       map: blanketTex,
@@ -739,187 +733,167 @@ export class NewYearOverlay {
     blanket.renderOrder = 1;
     this.mapDecoGroup.add(blanket);
 
-    // 2. Subtle snowdrifts flanking bridge ends
-    for (const br of map.bridges ?? []) {
-      const sideX = -Math.sin(br.angle) * 2.5;
-      const sideZ = Math.cos(br.angle) * 2.5;
-      this.addSnowDrift(this.mapDecoGroup, br.x + sideX, br.z + sideZ, 1.35, 0.34);
-      this.addSnowDrift(this.mapDecoGroup, br.x - sideX, br.z - sideZ, 1.25, 0.32);
-    }
-
-    // 3. Snowdrifts, snow caps & occasional fairy lights on multi-sprite obstacles (trees, rocks, pillars)
+    // 2. Subtle festive fairy lights on selected pine groves (snow is baked directly into *_winter sprites!)
     for (let i = 0; i < map.obstacles.length; i++) {
       const obs = map.obstacles[i];
+      if (obs.kind !== 'tree' || i % 3 !== 0) continue;
       const hash = Math.abs((obs.q ?? i) * 73 + (obs.r ?? i * 3) * 137 + i * 19);
       const baseAng = ((hash % 360) * Math.PI) / 180;
       const jitter = 0.92 + ((i * 37) % 10) * 0.025;
-      const jitterA = 0.92 + (((hash + 11) * 29) % 10) * 0.022;
+      const mainSize = obs.radius * 3.85 * jitter;
 
-      if (obs.kind === 'tree' || obs.kind === 'rock') {
-        this.addSnowDrift(this.mapDecoGroup, obs.x, obs.z, map.hexRadius * 1.02, obs.kind === 'tree' ? 0.34 : 0.44);
-      } else {
-        this.addSnowDrift(this.mapDecoGroup, obs.x, obs.z, obs.radius * 1.18, 0.42);
-      }
-
-      if (obs.kind === 'tree') {
-        const mainSize = obs.radius * 3.85 * jitter;
-        const mainBill = new THREE.Group();
-        mainBill.position.set(obs.x + Math.cos(baseAng) * 0.22, 0, obs.z + Math.sin(baseAng) * 0.22);
-        this.addSnowCapBillboard(mainBill, this.snowCapTreeTex, mainSize * 0.88, mainSize * 0.48, mainSize * 0.72, 0.22);
-        if (i % 4 === 0) {
-          this.addBulbSprite(mainBill, -mainSize * 0.16, mainSize * 0.46, 0.28, BULB_PALETTE[0], 0.78, i * 0.7, 2.2);
-          this.addBulbSprite(mainBill, mainSize * 0.14, mainSize * 0.56, 0.28, BULB_PALETTE[2], 0.72, i * 1.1, 2.5);
-          this.addBulbSprite(mainBill, 0.02, mainSize * 0.34, 0.28, BULB_PALETTE[1], 0.72, i * 1.5, 2.1);
-        }
-        this.billboards.push(mainBill);
-        this.mapDecoGroup.add(mainBill);
-
-        const secSize = obs.radius * 3.15 * jitterA;
-        const secBill = new THREE.Group();
-        secBill.position.set(
-          obs.x + Math.cos(baseAng + 0.35) * 0.92,
-          0,
-          obs.z + Math.sin(baseAng + 0.35) * 0.92,
-        );
-        this.addSnowCapBillboard(secBill, this.snowCapTreeTex, secSize * 0.88, secSize * 0.48, secSize * 0.72, 0.22);
-        this.billboards.push(secBill);
-        this.mapDecoGroup.add(secBill);
-      } else if (obs.kind === 'rock') {
-        const size = obs.radius * 3.15 * jitter;
-        const bill = new THREE.Group();
-        bill.position.set(obs.x + Math.cos(baseAng) * 0.20, 0, obs.z + Math.sin(baseAng) * 0.20);
-        this.addSnowCapBillboard(bill, this.snowCapRockTex, size * 0.78, size * 0.38, size * 0.76, 0.22);
-        this.billboards.push(bill);
-        this.mapDecoGroup.add(bill);
-      } else {
-        const size = obs.radius * 3.1 * jitter;
-        const bill = new THREE.Group();
-        bill.position.set(obs.x, 0, obs.z);
-        this.addSnowCapBillboard(bill, this.snowCapRockTex, size * 0.78, size * 0.38, size * 0.76, 0.22);
-        this.billboards.push(bill);
-        this.mapDecoGroup.add(bill);
-      }
+      const treeLights = new THREE.Group();
+      treeLights.position.set(obs.x + Math.cos(baseAng) * 0.22, 0, obs.z + Math.sin(baseAng) * 0.22);
+      this.addBulbSprite(treeLights, -mainSize * 0.14, mainSize * 0.44, 0.24, BULB_PALETTE[0], 0.68, i * 0.7, 2.1);
+      this.addBulbSprite(treeLights, mainSize * 0.13, mainSize * 0.54, 0.24, BULB_PALETTE[2], 0.64, i * 1.1, 2.5);
+      this.addBulbSprite(treeLights, 0.02, mainSize * 0.34, 0.24, BULB_PALETTE[1], 0.64, i * 1.5, 2.0);
+      this.billboards.push(treeLights);
+      this.mapDecoGroup.add(treeLights);
     }
 
-    // 4. Snow caps, drifts & festive sparkles on upgraded neutral Map Objects
+    // 3. Festive facade garlands on neutral Map Objects (zero floating caps, zero drifts)
     for (let i = 0; i < (map.mapObjects?.length ?? 0); i++) {
       const obj = map.mapObjects[i];
       const spriteSize = obj.kind === 'mage_tower' ? 9.4 : obj.kind === 'obelisk_shard' ? 8.8 : 8.4;
 
-      this.addSnowDrift(this.mapDecoGroup, obj.x, obj.z, 3.5, 0.45);
-
       const bill = new THREE.Group();
       bill.position.set(obj.x, 0, obj.z);
-      this.addSnowCapBillboard(bill, this.snowCapRoofTex, spriteSize * 0.76, spriteSize * 0.36, spriteSize * 0.83, 0.26);
       this.addGarlandSpan(
         bill,
-        -spriteSize * 0.28,
-        spriteSize * 0.28,
-        spriteSize * 0.54,
-        0.62,
-        0.28,
+        -spriteSize * 0.26,
+        spriteSize * 0.26,
+        spriteSize * 0.48,
+        0.55,
+        0.24,
         5,
-        0.78,
+        0.74,
         i * 2,
       );
       this.billboards.push(bill);
       this.mapDecoGroup.add(bill);
     }
 
-    // 5. Central Obelisk Holiday Dress-Up (9.2×11.0, snowdrifts, fairy ring & golden star)
+    // 4. Central Obelisk Holiday Dress-Up (golden star + plinth fairy light ring)
     const ox = map.obeliskPos.x;
     const oz = map.obeliskPos.z;
-    this.addSnowDrift(this.mapDecoGroup, ox + 1.8, oz + 0.6, 2.8, 0.5);
-    this.addSnowDrift(this.mapDecoGroup, ox - 1.7, oz - 0.8, 2.6, 0.46);
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const r = 3.85;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const r = 2.45;
       this.addBulbSprite(
         this.mapDecoGroup,
         ox + Math.cos(a) * r,
-        0.85 + (i % 2) * 0.35,
+        0.55 + (i % 2) * 0.16,
         oz + Math.sin(a) * r,
         BULB_PALETTE[i % BULB_PALETTE.length],
-        1.1,
+        0.88,
         i * 0.65,
         2.5,
       );
     }
 
-    const obBill = new THREE.Group();
-    obBill.position.set(ox, 0, oz);
-    this.addSnowCapBillboard(obBill, this.snowCapRockTex, 6.0, 2.6, 10.1, 0.26);
-    this.billboards.push(obBill);
-    this.mapDecoGroup.add(obBill);
-
     this.obeliskStar = new THREE.Mesh(
-      createStarGeometry(1.22, 0.5, 0.3),
+      createStarGeometry(1.12, 0.46, 0.26),
       new THREE.MeshStandardMaterial({
         color: 0xfef08a,
         emissive: 0xf59e0b,
-        emissiveIntensity: 1.05,
+        emissiveIntensity: 1.0,
         roughness: 0.3,
         metalness: 0.25,
       }),
     );
-    this.obeliskStar.position.set(ox, 11.55, oz);
+    this.obeliskStar.position.set(ox, 10.95, oz);
     this.mapDecoGroup.add(this.obeliskStar);
 
-    const obHalo = new THREE.Sprite(
+    this.obeliskHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.starGlowTex,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.88,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    obHalo.position.set(ox, 11.55, oz);
-    obHalo.scale.set(5.6, 5.6, 1);
-    this.mapDecoGroup.add(obHalo);
+    this.obeliskHalo.position.set(ox, 10.95, oz);
+    this.obeliskHalo.scale.set(4.6, 4.6, 1);
+    this.mapDecoGroup.add(this.obeliskHalo);
 
-    // 6. Enlarged Castles (15.4×15.4), Watchtowers (6.8×6.8) & Decorated Mini Christmas Trees
+    // 5. Castles, Watchtowers & Painted HD-2D Christmas Trees (zero white pancakes, zero empty Lv2 circle)
     for (const corner of map.corners) {
       const cx = corner.castlePos.x;
       const cz = corner.castlePos.z;
-      this.addSnowDrift(this.mapDecoGroup, cx, cz, 7.4, 0.56);
 
       const castleBill = new THREE.Group();
       castleBill.position.set(cx, 0, cz);
-      // Two festive sagging garlands across the enlarged castle facade
-      this.addGarlandSpan(castleBill, -5.0, 5.0, 9.8, 1.35, 0.34, 11, 1.12, corner.playerIndex);
-      this.addGarlandSpan(castleBill, -5.6, 5.6, 5.9, 1.1, 0.34, 13, 1.04, corner.playerIndex + 2);
-      // Crisp snow cap draped over the castle battlements
-      this.addSnowCapBillboard(castleBill, this.snowCapRoofTex, 10.6, 4.5, 12.2, 0.28);
+      this.addGarlandSpan(castleBill, -4.4, 4.4, 8.4, 1.15, 0.34, 9, 1.0, corner.playerIndex);
+      this.addGarlandSpan(castleBill, -5.0, 5.0, 4.9, 0.95, 0.34, 11, 0.92, corner.playerIndex + 2);
       this.billboards.push(castleBill);
       this.mapDecoGroup.add(castleBill);
 
       const towerBills: THREE.Group[] = [];
       for (let ti = 0; ti < corner.towerPositions.length; ti++) {
         const tp = corner.towerPositions[ti];
-        this.addSnowDrift(this.mapDecoGroup, tp.x, tp.z, 2.9, 0.42);
-
         const tBill = new THREE.Group();
         tBill.position.set(tp.x, 0, tp.z);
-        this.addGarlandSpan(tBill, -1.95, 1.95, 4.2, 0.6, 0.28, 5, 0.78, corner.playerIndex + ti);
-        this.addSnowCapBillboard(tBill, this.snowCapRoofTex, 4.4, 2.1, 5.9, 0.24);
+        this.addGarlandSpan(tBill, -1.8, 1.8, 3.95, 0.50, 0.28, 5, 0.72, corner.playerIndex + ti);
         this.billboards.push(tBill);
         this.mapDecoGroup.add(tBill);
         towerBills.push(tBill);
       }
 
-      // Place mini Christmas tree cleanly to the side behind each castle (clear of 5x3 slots & towers)
+      // Place painted HD-2D Christmas tree in the clearest spot flanking the castle
+      // (avoiding random rock/tree obstacles, watchtowers, rivers, and unit spawn slots)
       const len = Math.hypot(cx, cz) || 1;
       const outX = cx / len;
       const outZ = cz / len;
       const sideX = -outZ;
       const sideZ = outX;
-      const treeX = cx + sideX * 9.0 + outX * 1.6;
-      const treeZ = cz + sideZ * 9.0 + outZ * 1.6;
-      const { root: treeRoot, star: starMesh } = this.buildMiniChristmasTree(
+
+      const candidates: Array<{ x: number; z: number; pref: number }> = [
+        { x: cx + sideX * 6.8 + outX * 0.4, z: cz + sideZ * 6.8 + outZ * 0.4, pref: 0.0 },
+        { x: cx - sideX * 6.8 + outX * 0.4, z: cz - sideZ * 6.8 + outZ * 0.4, pref: 0.2 },
+        { x: cx + sideX * 6.2 - outX * 1.4, z: cz + sideZ * 6.2 - outZ * 1.4, pref: 0.4 },
+        { x: cx - sideX * 6.2 - outX * 1.4, z: cz - sideZ * 6.2 - outZ * 1.4, pref: 0.5 },
+        { x: cx + sideX * 8.4 + outX * 1.4, z: cz + sideZ * 8.4 + outZ * 1.4, pref: 0.7 },
+        { x: cx - sideX * 8.4 + outX * 1.4, z: cz - sideZ * 8.4 + outZ * 1.4, pref: 0.8 },
+        { x: cx + sideX * 5.6 + outX * 3.8, z: cz + sideZ * 5.6 + outZ * 3.8, pref: 1.1 },
+        { x: cx - sideX * 5.6 + outX * 3.8, z: cz - sideZ * 5.6 + outZ * 3.8, pref: 1.2 },
+      ];
+
+      let bestPos = candidates[0];
+      let bestScore = -Infinity;
+      for (const cand of candidates) {
+        const distFromOrigin = Math.hypot(cand.x, cand.z);
+        if (distFromOrigin > map.arenaRadius - 2.0) continue;
+
+        let minTowerDist = Infinity;
+        for (const tp of corner.towerPositions) {
+          minTowerDist = Math.min(minTowerDist, Math.hypot(cand.x - tp.x, cand.z - tp.z));
+        }
+        let minSlotDist = Infinity;
+        for (const sp of corner.slots) {
+          minSlotDist = Math.min(minSlotDist, Math.hypot(cand.x - sp.x, cand.z - sp.z));
+        }
+        let minObsDist = Infinity;
+        for (const obs of map.obstacles) {
+          minObsDist = Math.min(minObsDist, Math.hypot(cand.x - obs.x, cand.z - obs.z));
+        }
+
+        const clearance = Math.min(minTowerDist * 1.0, minSlotDist * 1.1, minObsDist * 1.0);
+        const hardPenalty =
+          (minTowerDist < 4.2 ? -20 : 0) +
+          (minSlotDist < 3.4 ? -20 : 0) +
+          (minObsDist < 4.8 ? -20 : 0);
+        const score = clearance + hardPenalty - cand.pref;
+        if (score > bestScore) {
+          bestScore = score;
+          bestPos = cand;
+        }
+      }
+
+      const { root: treeRoot, starHalo } = this.buildPaintedChristmasTree(
         this.mapDecoGroup,
-        treeX,
-        treeZ,
+        bestPos.x,
+        bestPos.z,
         corner.playerIndex,
       );
 
@@ -928,7 +902,7 @@ export class NewYearOverlay {
         castleBill,
         towerBills,
         treeRoot,
-        starMesh,
+        starHalo,
       });
     }
   }
@@ -939,8 +913,8 @@ export class NewYearOverlay {
     this.glowTex.dispose();
     this.starGlowTex.dispose();
     this.flakeTex.dispose();
-    this.snowCapTreeTex.dispose();
-    this.snowCapRoofTex.dispose();
-    this.snowCapRockTex.dispose();
+    this.contactShadowTex.dispose();
+    this.xmasTreeTex.dispose();
+    this.xmasTreeDepthMat.dispose();
   }
 }
