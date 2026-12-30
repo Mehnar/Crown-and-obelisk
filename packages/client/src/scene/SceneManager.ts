@@ -6,6 +6,8 @@ import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
 import { FloatingTextManager } from './FloatingTextManager.js';
 import { MapMesh } from './MapMesh.js';
+import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
+import { NewYearOverlay } from './newYear/NewYearOverlay.js';
 import { UnitManager } from './UnitMesh.js';
 
 export interface SceneCallbacks {
@@ -38,6 +40,7 @@ export class SceneManager {
   private castles: CastleManager;
   private units: UnitManager;
   private effects: EffectsManager;
+  private newYear: NewYearOverlay | null = null;
   public readonly floatingText: FloatingTextManager;
   private callbacks: SceneCallbacks;
 
@@ -149,6 +152,12 @@ export class SceneManager {
     this.scene.add(this.castles.group);
     this.scene.add(this.units.group);
     this.scene.add(this.effects.group);
+
+    if (NEW_YEAR_EVENT_ENABLED) {
+      this.newYear = new NewYearOverlay();
+      this.newYear.applyWinterAtmosphere(this.scene);
+      this.scene.add(this.newYear.group);
+    }
 
     this.boxSelectEl = document.createElement('div');
     this.boxSelectEl.className = 'rts-selection-box';
@@ -356,6 +365,7 @@ export class SceneManager {
 
     this.mapMesh.syncMap(snapshot.map, snapshot.self.playerIndex);
     this.castles.syncFromSnapshot(snapshot);
+    this.newYear?.syncFromSnapshot(snapshot);
 
     if (snapshot.phase === 'PLANNING') {
       if (prevPhase !== 'PLANNING') {
@@ -406,6 +416,7 @@ export class SceneManager {
   public applyBattleFrame(frame: BattleFrame): void {
     this.lastBattleFrame = frame;
     this.castles.syncFromBattleFrame(frame);
+    this.newYear?.syncFromBattleFrame(frame);
     this.units.syncBattleFrame(frame);
     this.effects.syncBattleFrame(frame);
     this.mapMesh.updateSuddenDeath(frame.suddenDeathActive, frame.suddenDeathRadius);
@@ -1247,6 +1258,7 @@ export class SceneManager {
     );
     this.units.interpolate(dt, this.timeSec, this.camera.quaternion, this.currentYaw);
     this.castles.update(dt, this.timeSec, this.camera.quaternion, this.currentYaw);
+    this.newYear?.update(dt, this.timeSec, this.currentYaw);
     this.effects.update(dt);
     this.floatingText.update(dt, this.camera);
 
@@ -1255,6 +1267,7 @@ export class SceneManager {
 
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.newYear?.dispose();
     this.renderer.dispose();
   }
 }
