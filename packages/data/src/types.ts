@@ -366,6 +366,7 @@ export interface BalanceConfig {
     towerSlowDuration: number;
     towerSplashRadius: Record<number, number>;
     towerSplashRatio: number;
+    siegeTowerArmorIgnore: number;
   };
   guild: {
     maxLevel: number;
