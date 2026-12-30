@@ -96,6 +96,11 @@ export class NetClient {
     };
   }
 
+  public saveRoom(roomCode: string): void {
+    this.roomCode = roomCode;
+    localStorage.setItem('co_room_code', roomCode);
+  }
+
   public clearSavedRoom(): void {
     this.roomCode = null;
     localStorage.removeItem('co_room_code');
@@ -125,6 +130,10 @@ export class NetClient {
     this.send({ type: 'set_faction', faction });
   }
 
+  public setLobbyReady(ready: boolean): void {
+    this.send({ type: 'set_lobby_ready', ready });
+  }
+
   public setPlayerCount(playerCount: 2 | 3 | 4): void {
     this.send({ type: 'set_player_count', playerCount });
   }
@@ -145,8 +154,12 @@ export class NetClient {
     this.send({ type: 'start_match' });
   }
 
+  public returnToLobby(): void {
+    this.send({ type: 'return_to_lobby' });
+  }
+
   public restartMatch(): void {
-    this.send({ type: 'restart_match' });
+    this.returnToLobby();
   }
 
   public sendPlanning(cmd: PlanningCommand): void {

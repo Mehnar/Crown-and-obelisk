@@ -8,6 +8,7 @@ export interface LobbyCallbacks {
   onQuickPlay: (name: string, playerCount: 2 | 3 | 4, faction: CitadelFactionId) => void;
   onJoinRoom: (code: string, name: string, faction: CitadelFactionId) => void;
   onSelectFaction?: (faction: CitadelFactionId) => void;
+  onToggleReady?: (ready: boolean) => void;
   onSetPlayerCount?: (playerCount: 2 | 3 | 4) => void;
   onAddBot?: () => void;
   onSetSlotFaction?: (slotIndex: number, faction: CitadelFactionId) => void;
@@ -174,7 +175,15 @@ export class LobbyUI {
     const mySlot = lobby.slots.find((s) => s.playerId === myPlayerId);
     const activeFaction: CitadelFactionId = mySlot?.faction ?? this.selectedFaction;
 
-    const humanCount = lobby.slots.filter((s) => s.playerId !== null && !s.isBot).length;
+    const humanSlots = lobby.slots.filter((s) => s.playerId !== null && !s.isBot);
+    const humanCount = humanSlots.length;
+    const otherHumans = humanSlots.filter((s) => s.playerId !== lobby.hostPlayerId);
+    const readyOtherHumans = otherHumans.filter((s) => s.connected && s.inLobby && s.ready);
+    const offlineOtherHumans = otherHumans.filter((s) => !s.connected);
+    const notInLobbyHumans = otherHumans.filter((s) => s.connected && !s.inLobby);
+    const allOtherHumansReady = otherHumans.length === 0 || readyOtherHumans.length === otherHumans.length;
+    const myReady = Boolean(mySlot?.ready);
+
     const botCount = lobby.slots.filter((s) => s.isBot).length;
     const emptyCount = lobby.slots.filter((s) => !s.playerId && !s.isBot).length;
     const canAddBot = emptyCount > 0 || lobby.playerCount < 4;
@@ -183,6 +192,18 @@ export class LobbyUI {
       totalBotsAtStart > 0
         ? `Начать матч (${humanCount} ${pluralRu(humanCount, 'игрок', 'игрока', 'игроков')} + ${totalBotsAtStart} ИИ)`
         : `Начать матч (${humanCount} ${pluralRu(humanCount, 'игрок', 'игрока', 'игроков')})`;
+
+    let hostWaitNote = '';
+    if (isHost && !allOtherHumansReady) {
+      if (offlineOtherHumans.length > 0) {
+        hostWaitNote = `Не в сети: ${offlineOtherHumans.map((s) => s.name).join(', ')} — дождитесь переподключения или уберите слот.`;
+      } else if (notInLobbyHumans.length > 0) {
+        hostWaitNote = `Ещё смотрят итоги матча: ${notInLobbyHumans.map((s) => s.name).join(', ')}.`;
+      } else {
+        const waitingNames = otherHumans.filter((s) => !s.ready).map((s) => s.name).join(', ');
+        hostWaitNote = `Ждём готовности: ${waitingNames}.`;
+      }
+    }
 
     this.el.innerHTML = `
       <div class="panel lobby-card">
@@ -220,18 +241,34 @@ export class LobbyUI {
           ${lobby.slots
             .map((s) => {
               const color = PLAYER_COLORS[s.slotIndex] ?? '#3b82f6';
-              const status = s.isBot
-                ? 'БОТ'
-                : s.playerId
-                  ? s.connected
-                    ? s.isHost
-                      ? 'ХОСТ'
-                      : 'В СЕТИ'
-                    : 'ОФЛАЙН'
-                  : 'Свободно';
               const slotFaction: CitadelFactionId = s.faction ?? 'light';
+              const isSlotReadyHuman = !s.isBot && !s.isHost && Boolean(s.playerId) && s.connected && s.inLobby && s.ready;
 
-              let rightHtml = `<span style="color:var(--text-muted);font-size:11px">${status}</span>`;
+              let statusText = 'Свободно';
+              let statusClass = 'is-empty';
+              if (s.isBot) {
+                statusText = 'БОТ';
+                statusClass = 'is-bot';
+              } else if (s.playerId) {
+                if (!s.connected) {
+                  statusText = 'ОФЛАЙН';
+                  statusClass = 'is-offline';
+                } else if (s.isHost) {
+                  statusText = !s.inLobby ? 'ХОСТ • ИТОГИ' : 'ХОСТ';
+                  statusClass = !s.inLobby ? 'is-postgame' : 'is-host';
+                } else if (!s.inLobby) {
+                  statusText = 'В ИТОГАХ';
+                  statusClass = 'is-postgame';
+                } else if (s.ready) {
+                  statusText = '✓ ГОТОВ';
+                  statusClass = 'is-ready';
+                } else {
+                  statusText = 'НЕ ГОТОВ';
+                  statusClass = 'is-not-ready';
+                }
+              }
+
+              let rightHtml = `<span class="slot-status-badge ${statusClass}">${statusText}</span>`;
               if (isHost && !s.isHost) {
                 if (s.isBot) {
                   rightHtml = `
@@ -246,11 +283,18 @@ export class LobbyUI {
                   `;
                 } else if (!s.playerId) {
                   rightHtml = `<button type="button" class="btn btn-sm" data-toggle-bot="${s.slotIndex}">+ ИИ-бот</button>`;
+                } else if (!s.connected) {
+                  rightHtml = `
+                    <div class="slot-actions">
+                      <span class="slot-status-badge ${statusClass}">${statusText}</span>
+                      <button type="button" class="btn btn-sm" data-toggle-bot="${s.slotIndex}">Убрать</button>
+                    </div>
+                  `;
                 }
               }
 
               return `
-                <div class="slot-item">
+                <div class="slot-item ${isSlotReadyHuman ? 'is-slot-ready' : ''}">
                   <div class="slot-identity">
                     ${citadelAvatarHtml(slotFaction, 'slot-faction-portrait', undefined, escapeAttr(CITADEL_FACTION_NAMES[slotFaction]))}
                     <span class="color-dot" style="background:${color};margin-right:0"></span>
@@ -274,8 +318,24 @@ export class LobbyUI {
 
         ${
           isHost
-            ? `<button id="co-start" class="btn btn-gold" style="padding:11px;font-size:15px;">${escapeHtml(startLabel)}</button>`
-            : `<div style="text-align:center;color:var(--text-muted);font-size:13px;">Ожидаем, пока хост начнёт матч...</div>`
+            ? `
+          <button id="co-start" class="btn btn-gold" style="padding:11px;font-size:15px;" ${allOtherHumansReady ? '' : 'disabled'}>${escapeHtml(
+            allOtherHumansReady
+              ? startLabel
+              : `Ждём готовности игроков (${readyOtherHumans.length}/${otherHumans.length})`,
+          )}</button>
+          ${hostWaitNote ? `<div class="lobby-wait-note">${escapeHtml(hostWaitNote)}</div>` : ''}
+        `
+            : `
+          <button type="button" id="co-lobby-ready" class="btn btn-ready lobby-ready-btn ${myReady ? 'is-ready' : ''}">
+            ${myReady ? '✓ Готов (отменить)' : '✓ Готов'}
+          </button>
+          <div class="lobby-wait-note">${
+            myReady
+              ? 'Вы готовы! Ожидаем, пока хост начнёт матч...'
+              : 'Выберите Цитадель и нажмите «Готов», чтобы хост мог начать матч.'
+          }</div>
+        `
         }
         <button id="co-leave-room" class="btn" style="padding:9px;font-size:13px;">← Выйти в главное меню</button>
       </div>
@@ -322,6 +382,10 @@ export class LobbyUI {
 
     this.el.querySelector('#co-start')?.addEventListener('click', () => {
       this.cb.onStartMatch();
+    });
+
+    this.el.querySelector('#co-lobby-ready')?.addEventListener('click', () => {
+      this.cb.onToggleReady?.(!myReady);
     });
 
     this.el.querySelector('#co-leave-room')?.addEventListener('click', () => {

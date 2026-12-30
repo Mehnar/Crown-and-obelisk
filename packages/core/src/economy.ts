@@ -93,6 +93,9 @@ export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex:
   }
   hero.slotIndex = slotIndex;
   hero.benchIndex = null;
+  if (prevSlot === null) {
+    hero.purchasedThisRound = true;
+  }
   return { ok: true };
 }
 

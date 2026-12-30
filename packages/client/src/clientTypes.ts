@@ -449,6 +449,8 @@ export interface LobbyPlayerSlot {
   isBot: boolean;
   connected: boolean;
   isHost: boolean;
+  ready: boolean;
+  inLobby: boolean;
 }
 
 export interface LobbyState {

@@ -182,4 +182,43 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
     expect(p1.heroes[0].tier2Branch).toBe('branchB');
     expect(p1.heroes[0].tier3Branch).toBeNull();
   });
+
+  it('tracks purchasedThisRound for new buys, bench deployments, battle reset, and veteran field merges', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+      ],
+      456,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    p1.gold = 20;
+    p1.shop = ['light_paladin', 'light_paladin', 'light_archer', null, null];
+
+    // Newly bought hero starts flagged as purchasedThisRound = true
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 }).ok).toBe(true);
+    const vet = p1.heroes[0];
+    expect(vet.purchasedThisRound).toBe(true);
+
+    // Entering battle clears purchasedThisRound for all heroes
+    engine.enterBattle();
+    expect(vet.purchasedThisRound).toBe(false);
+
+    // Return to planning simulation: move vet to bench, then redeploy -> flags as newly deployed
+    engine.state.phase = 'PLANNING';
+    expect(engine.applyPlanningCommand('p1', { type: 'move_to_bench', heroUid: vet.uid }).ok).toBe(true);
+    vet.purchasedThisRound = false;
+    expect(engine.applyPlanningCommand('p1', { type: 'place_hero', heroUid: vet.uid, slotIndex: 0 }).ok).toBe(true);
+    expect(vet.purchasedThisRound).toBe(true);
+
+    // Clear flag and merge veteran on field with 2 newly bought copies -> stays false
+    vet.purchasedThisRound = false;
+    p1.shop = ['light_paladin', 'light_paladin', null, null, null];
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 }).ok).toBe(true);
+    expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 1 }).ok).toBe(true);
+    expect(p1.heroes.length).toBe(1);
+    expect(p1.heroes[0].uid).toBe(vet.uid);
+    expect(p1.heroes[0].star).toBe(2);
+    expect(p1.heroes[0].purchasedThisRound).toBe(false);
+  });
 });
