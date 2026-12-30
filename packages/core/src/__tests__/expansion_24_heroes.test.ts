@@ -492,4 +492,31 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     // Equal faction counts (1 light, 1 dark, 1 undead) keep Light -> Dark -> Undead priority
     expect(computePlayerSynergies(p1).dominantFaction).toBe('light');
   });
+
+  it('tags Warlock and Lich as summoners and applies rebalanced Bomber/Summoner evolution modifiers', () => {
+    expect(HERO_MAP.dark_warlock.classes).toContain('summoner');
+    expect(HERO_MAP.undead_lich.classes).toContain('summoner');
+
+    // Deploying Warlock + Lich activates Summoner (2)
+    const p1 = makePlayer('p1', 0, [
+      makeHero('w1', 'dark_warlock', { slotIndex: 0 }),
+      makeHero('l1', 'undead_lich', { slotIndex: 1 }),
+    ]);
+    const syn = computePlayerSynergies(p1);
+    expect(syn.classCounts.summoner).toBe(2);
+    expect(syn.summonerHpMult).toBeCloseTo(1.25, 3);
+    expect(syn.summonerDmgMult).toBeCloseTo(1.2, 3);
+
+    // Check rebalanced evolution branches
+    expect(HERO_MAP.dark_bomber.tier2A.modifiers).toMatchObject({ aoeRadiusMult: 1.2, fireZoneDps: 12, fireZoneDuration: 3.0 });
+    expect(HERO_MAP.dark_bomber.tier2B.modifiers).toMatchObject({ rangeBonus: 2.0, damageMult: 1.2, siegeBonusAdd: 0.7 });
+    expect(HERO_MAP.dark_bomber.tier3A.modifiers).toMatchObject({ doubleStrikeChance: 0.35, damageMult: 1.2 });
+    expect(HERO_MAP.dark_bomber.tier3B.modifiers).toMatchObject({ damageMult: 1.45, stunDuration: 0.65, hpMult: 1.3 });
+
+    expect(HERO_MAP.dark_imp_master.tier2B.modifiers).toMatchObject({ summonStatMult: 1.35, hpMult: 1.15 });
+    expect(HERO_MAP.dark_imp_master.tier3B.modifiers).toMatchObject({ summonStatMult: 1.45, auraEnemyBurnAdd: 14 });
+    expect(HERO_MAP.undead_necro.tier2B.modifiers).toMatchObject({ summonStatMult: 1.35, damageMult: 1.2 });
+    expect(HERO_MAP.undead_necro.tier3B.modifiers).toMatchObject({ summonStatMult: 1.45, antiHealAdd: 0.45 });
+    expect(HERO_MAP.undead_dragon.tier3B.modifiers).toMatchObject({ summonStatMult: 1.55, hpMult: 1.4 });
+  });
 });

@@ -580,6 +580,8 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     imp!.atkTimer = 0;
     master.alive = false; // isolate imp vs tower
     p2Tower.atkTimer = 0;
+    imp!.hp = 500;
+    imp!.maxHp = 500;
     const impHpBefore = imp!.hp;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     // Imp deals 0.35x damage to tower, mitigated by Lv.1 tower armor (20)
@@ -692,6 +694,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(p1t1.maxHp).toBe(950);
     expect(p1t1.damage).toBe(70);
     expect(p1t1.armor).toBe(20);
+    expect(p1t1.range).toBe(BALANCE.fortifications.towerRange);
     expect(p1t1.range).toBe(14.0);
     expect(p1t2.maxHp).toBe(950);
     expect(p1t2.damage).toBe(70);
@@ -768,7 +771,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(rangedHpBefore - tRanged.hp).toBeCloseTo(rangedExpected, 1);
   });
 
-  it('prioritizes nearest enemy hero over closer summon in tower range 14.0', () => {
+  it('prioritizes nearest enemy hero over closer summon in tower range 14.0 and fires back on long-range shooters', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Invader', isBot: false },
@@ -804,14 +807,55 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const heroShot = battle.projectiles.find((p) => p.fromTower);
     expect(heroShot?.targetId).toBe(master.id);
 
-    // Move hero outside tower range 14.0 -> tower falls back to summon
+    // Move hero outside tower range 14.0 (and clear targetId so it is not shooting own defense) -> tower falls back to summon
     battle.projectiles.length = 0;
-    master.x = tower.x + 18.0;
+    master.x = tower.x + BALANCE.fortifications.towerRange + 4.0;
     master.z = tower.z;
+    master.targetId = null;
     tower.atkTimer = 0;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     const summonShot = battle.projectiles.find((p) => p.fromTower);
     expect(summonShot?.targetId).toBe(imp.id);
+  });
+
+  it('tower retaliates against long-range archers (Sniper + Archer 4) and Catapult shooting the tower beyond base range', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Sniper', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1009,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p1.heroes = [
+      { uid: 'sn', defId: 'light_archer', star: 2, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: 'branchB', tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 'cat', defId: 'light_catapult', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 'cb', defId: 'undead_crossbow', star: 1, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
+      { uid: 'ti', defId: 'light_titan', star: 1, slotIndex: 3, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 5, purchasedThisRound: false },
+    ];
+    p2.heroes = [];
+    const rng = new SeededRng(1009);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const tower = battle.towers.find((t) => t.playerId === 'p2')!;
+    const sniper = battle.units.find((u) => u.heroUid === 'sn')!;
+    // Hide other heroes far away so tower picks sniper unambiguously
+    for (const u of battle.units) {
+      if (u.heroUid !== 'sn') { u.x = -50; u.z = -50; }
+    }
+    // Sniper has base 11 + 2.5 (branchB) + 3.0 (Archer 4 synergy) = 16.5 range; attacks tower from 18.8 > 14.0
+    expect(sniper.range).toBeCloseTo(16.5, 2);
+    const dirX = -tower.x / Math.hypot(tower.x, tower.z);
+    const dirZ = -tower.z / Math.hypot(tower.x, tower.z);
+    sniper.x = tower.x + dirX * (sniper.range + 2.3);
+    sniper.z = tower.z + dirZ * (sniper.range + 2.3);
+    sniper.targetId = tower.id;
+    sniper.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    tower.atkTimer = 0;
+
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const shot = battle.projectiles.find((p) => p.fromTower);
+    expect(shot?.targetId).toBe(sniper.id);
   });
 
   it('applies Lv.2 slow and Lv.3 splash (100% primary, 50% secondary, x2.5 on summons)', () => {

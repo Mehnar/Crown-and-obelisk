@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, HERO_MAP } from '@crown/data';
 import { MatchEngine } from '../match.js';
+import { resolveAutoMerges } from '../shop.js';
 
 describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
   it('auto-merges 3 identical 1★ heroes into 2★, preserves item, and returns 3 copies on sell', () => {
@@ -129,5 +130,56 @@ describe('Economy, Shop, 3-in-1 Auto-Merge & 4x3 Grid', () => {
     expect(engine.applyPlanningCommand('p1', { type: 'set_route', heroUid: h.uid, route: 'right' }).ok).toBe(true);
     expect(engine.applyPlanningCommand('p1', { type: 'set_waypoints', heroUids: [h.uid], waypoints: [{ kind: 'obelisk' }, { kind: 'guard' }] }).ok).toBe(true);
     expect(p1.gold).toBe(g1);
+  });
+
+  it('resets tier2Branch when merging 3x 2★ heroes with conflicting 2★ branches, preserves when identical', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'One', isBot: false },
+        { id: 'p2', name: 'Two', isBot: false },
+      ],
+      321,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const make2Star = (uid: string, slot: number | null, bench: number | null, b2: 'branchA' | 'branchB') => ({
+      uid,
+      defId: 'light_paladin',
+      star: 2 as const,
+      slotIndex: slot,
+      benchIndex: bench,
+      route: 'center' as const,
+      waypoints: [{ kind: 'obelisk' as const }],
+      tier2Branch: b2,
+      tier3Branch: null,
+      artifactId: null,
+      investedGold: 3,
+      purchasedThisRound: false,
+    });
+
+    // Conflicting branches: A, B, A -> must reset tier2Branch to null so player can re-choose 2★ and 3★!
+    p1.heroes = [
+      make2Star('h1', 0, null, 'branchA'),
+      make2Star('h2', null, 0, 'branchB'),
+      make2Star('h3', null, 1, 'branchA'),
+    ];
+    resolveAutoMerges(p1);
+    expect(p1.heroes.length).toBe(1);
+    expect(p1.heroes[0].star).toBe(3);
+    expect(p1.heroes[0].tier2Branch).toBeNull();
+    expect(p1.heroes[0].tier3Branch).toBeNull();
+    expect(engine.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: 'h1', star: 2, branch: 'branchB' }).ok).toBe(true);
+    expect(engine.applyPlanningCommand('p1', { type: 'choose_evolution', heroUid: 'h1', star: 3, branch: 'branchA' }).ok).toBe(true);
+
+    // Identical branches: B, B, B -> must preserve branchB!
+    p1.heroes = [
+      make2Star('k1', 0, null, 'branchB'),
+      make2Star('k2', null, 0, 'branchB'),
+      make2Star('k3', null, 1, 'branchB'),
+    ];
+    resolveAutoMerges(p1);
+    expect(p1.heroes.length).toBe(1);
+    expect(p1.heroes[0].star).toBe(3);
+    expect(p1.heroes[0].tier2Branch).toBe('branchB');
+    expect(p1.heroes[0].tier3Branch).toBeNull();
   });
 });

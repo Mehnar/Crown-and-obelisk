@@ -1773,20 +1773,25 @@ export function stepBattle(
     tower.atkTimer = Math.max(0, tower.atkTimer - dt);
     if (tower.atkTimer > 0) continue;
 
+    const ownCastleId = `castle_${tower.playerIndex}`;
     let nearestHero: UnitEntity | null = null;
-    let bestHeroD = tower.range;
+    let bestHeroD = Infinity;
     let nearestSummon: UnitEntity | null = null;
-    let bestSummonD = tower.range;
+    let bestSummonD = Infinity;
     for (const u of livingUnits) {
       if (!u.alive || u.playerId === tower.playerId) continue;
       const d = dist(tower.x, tower.z, u.x, u.z);
-      if (d > tower.range) continue;
+      const inNormalRange = d <= tower.range + u.radius;
+      const shootingOwnDefense =
+        (u.targetId === tower.id && d <= u.range + 2.55 + 0.5) ||
+        (u.targetId === ownCastleId && d <= Math.max(tower.range + 4.5, u.range + 3.5));
+      if (!inNormalRange && !shootingOwnDefense) continue;
       if (u.role === 'hero') {
-        if (d <= bestHeroD) {
+        if (d < bestHeroD) {
           bestHeroD = d;
           nearestHero = u;
         }
-      } else if (d <= bestSummonD) {
+      } else if (d < bestSummonD) {
         bestSummonD = d;
         nearestSummon = u;
       }
