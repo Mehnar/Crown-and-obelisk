@@ -242,6 +242,7 @@ function applyBranchMods(
     atkSpeedMult: number;
     aoeMult: number;
     aoeMin: number;
+    aoeSecondaryRatio?: number;
     lifestealAdd: number;
     reflectAdd: number;
     siegeAdd: number;
@@ -311,6 +312,7 @@ function applyBranchMods(
   if (m.atkSpeedMult) acc.atkSpeedMult *= m.atkSpeedMult;
   if (m.aoeRadiusMult) acc.aoeMult *= m.aoeRadiusMult;
   if (m.aoeRadiusMin) acc.aoeMin = Math.max(acc.aoeMin, m.aoeRadiusMin);
+  if (m.aoeSecondaryRatio !== undefined) acc.aoeSecondaryRatio = m.aoeSecondaryRatio;
   if (m.lifestealBonus) acc.lifestealAdd += m.lifestealBonus;
   if (m.reflectBonus) acc.reflectAdd += m.reflectBonus;
   if (m.siegeBonusAdd) acc.siegeAdd += m.siegeBonusAdd;
@@ -397,6 +399,7 @@ function spawnHeroUnit(
     atkSpeedMult: 1,
     aoeMult: 1,
     aoeMin: 0,
+    aoeSecondaryRatio: undefined as number | undefined,
     lifestealAdd: 0,
     reflectAdd: 0,
     siegeAdd: 0,
@@ -565,6 +568,7 @@ function spawnHeroUnit(
     atkCooldown: Math.max(0.28, def.stats.atkCooldown / atkSpeed),
     atkTimer: 0.12 + (rng ? rng.next() : 0.5) * 0.22,
     aoeRadius,
+    aoeSecondaryRatio: acc.aoeSecondaryRatio,
     cleaveRatio: Math.max(def.stats.cleaveRatio ?? 0, acc.cleaveRatio),
     cleaveRadius: acc.cleaveRadiusSet ?? def.stats.cleaveRadius ?? 2.6,
     cleaveBurnDps: acc.cleaveBurnDps > 0 ? acc.cleaveBurnDps : (def.stats.cleaveBurnDps ?? 0),
@@ -2542,13 +2546,14 @@ function performUnitAttack(
       speed: pSpeed,
       damage: dmg,
       aoeRadius: aoe,
+      aoeSecondaryRatio: u.aoeSecondaryRatio,
       isCrit,
       color,
       poisonDps: u.poisonDps,
       poisonDuration: u.poisonDuration,
       slowFactor: u.slowFactor,
       antiHeal: u.antiHeal,
-      stunDuration: u.stunDurationOnHit,
+      stunDuration: u.stunDurationOnHit > 0 && rng.next() < BALANCE.onHitStunChance ? u.stunDurationOnHit : 0,
       fireZoneDps: u.fireZoneDps,
       fireZoneRadius: u.fireZoneRadius,
       fireZoneDuration: u.fireZoneDuration,
@@ -2567,7 +2572,9 @@ function performUnitAttack(
     const totalDmg = dmg * (tu.role === 'hero' ? 1 + u.heroBonus : 1);
     const dealt = applyDamageToUnit(battle, tu, totalDmg, u, false, false, players, playerMap, rng, isCrit);
     if (ls > 0 && dealt > 0) healUnit(u, dealt * ls);
-    if (u.stunDurationOnHit > 0 && tu.alive) tu.stunTimer = Math.max(tu.stunTimer, u.stunDurationOnHit);
+    if (u.stunDurationOnHit > 0 && tu.alive && rng.next() < BALANCE.onHitStunChance) {
+      tu.stunTimer = Math.max(tu.stunTimer, u.stunDurationOnHit);
+    }
     if (u.knockbackOnHit > 0 && tu.alive) {
       const dx = tu.x - u.x;
       const dz = tu.z - u.z;
@@ -2583,6 +2590,10 @@ function performUnitAttack(
     if (u.armorShred > 0 && tu.alive) {
       tu.armorDebuffAmount = tu.armorDebuffTimer > 0 ? Math.max(tu.armorDebuffAmount, u.armorShred) : u.armorShred;
       tu.armorDebuffTimer = Math.max(tu.armorDebuffTimer, u.armorShredDuration || 3.0);
+    }
+    if (u.cleaveBurnDps > 0 && tu.alive) {
+      tu.burnDotDps = tu.burnTimer > 0 ? Math.max(tu.burnDotDps, u.cleaveBurnDps) : u.cleaveBurnDps;
+      tu.burnTimer = Math.max(tu.burnTimer, u.cleaveBurnDuration || 3.0);
     }
     const splashR = Math.max(aoe, u.cleaveRatio > 0 ? (u.cleaveRadius || 2.6) : 0);
     const splashRatio = u.cleaveRatio > 0 ? u.cleaveRatio : 0.55;
@@ -2962,6 +2973,7 @@ function spawnSummon(
     atkCooldown: 0.92,
     atkTimer: 0.25,
     aoeRadius: 0,
+    aoeSecondaryRatio: undefined,
     cleaveRatio: 0,
     cleaveRadius: 0,
     cleaveBurnDps: 0,
