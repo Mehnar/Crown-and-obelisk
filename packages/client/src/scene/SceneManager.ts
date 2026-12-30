@@ -823,16 +823,18 @@ export class SceneManager {
       this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.downMouse = { x: e.clientX, y: e.clientY };
       this.lastMouse = { x: e.clientX, y: e.clientY };
-      this.downButton = e.button;
+      const isMacCtrlPrimary = e.button === 2 && e.ctrlKey && !e.shiftKey;
+      const isPrimaryClick = e.button === 0 || isMacCtrlPrimary;
+      this.downButton = isMacCtrlPrimary ? 0 : e.button;
       this.dragMoved = false;
       this.updateMouseNdc(e.clientX, e.clientY);
 
-      if (e.button === 2 || e.button === 1) {
+      if (!isPrimaryClick && (e.button === 2 || e.button === 1)) {
         this.isPanDragging = true;
         return;
       }
 
-      if (e.button === 0) {
+      if (isPrimaryClick) {
         if (this.targetingMode) {
           if (this.targetingMode.kind === 'horn') {
             const res = this.resolveHornHover(e.clientX, e.clientY);
@@ -865,6 +867,17 @@ export class SceneManager {
             const data = heroHits[0].object.userData as { heroUid: string };
             this.callbacks.onSelectHeroes([data.heroUid], true);
             return;
+          }
+          if (isMultiMod && this.lastSnapshot) {
+            const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+            if (slotHits.length > 0) {
+              const slotIdx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
+              const slotHero = this.lastSnapshot.self.heroes.find((h) => h.slotIndex === slotIdx);
+              if (slotHero) {
+                this.callbacks.onSelectHeroes([slotHero.uid], true);
+                return;
+              }
+            }
           }
           // RTS drag-box selection on empty terrain in Planning!
           this.isBoxSelecting = true;
@@ -901,7 +914,7 @@ export class SceneManager {
           }
           const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
           this.callbacks.onSelectHeroes(hits, isMultiMod);
-        } else if (e.button === 0) {
+        } else if (e.button === 0 || (e.button === 2 && this.downButton === 0)) {
           const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
           // Plain click on empty ground: inspect enemy ghost, click hex slot, or clear selection
           this.raycaster.setFromCamera(this.mouseNdc, this.camera);
@@ -915,7 +928,7 @@ export class SceneManager {
             }
           }
           const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-          if (slotHits.length > 0) {
+          if (slotHits.length > 0 && !isMultiMod) {
             this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
           } else if (!isMultiMod) {
             this.callbacks.onSelectHero(null);
