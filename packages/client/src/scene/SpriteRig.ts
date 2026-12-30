@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { HERO_MAP } from '@crown/data';
 import type { BranchKey, ClassId, FactionId, StarLevel } from '@crown/data';
 
+export const LAYER_WORLD = 0;
+export const LAYER_UNITS = 1;
+export const LAYER_OVERLAY = 2;
+
 export type SpritePose = 'idle' | 'attack' | 'hit';
 
 export interface SpriteRig {
@@ -486,6 +490,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   spriteMesh.position.y = baseHeight * 0.48;
   spriteMesh.castShadow = !isGhost;
   spriteMesh.customDepthMaterial = poseDepthMaterials.idle;
+  spriteMesh.layers.set(LAYER_UNITS);
   tiltGroup.add(spriteMesh);
 
   // Stun stars above head
@@ -499,6 +504,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
       new THREE.MeshBasicMaterial({ color: 0xe8c468 }),
     );
     starMesh.position.set(Math.cos(a) * 0.55, 0, Math.sin(a) * 0.55);
+    starMesh.layers.set(LAYER_UNITS);
     stunStars.add(starMesh);
   }
   billboard.add(stunStars);

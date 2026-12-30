@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import type { FactionId } from '@crown/data';
 import type { BattleFrame, VfxEvent } from '../clientTypes.js';
 import { disposeObject3D } from './dispose.js';
+import { LAYER_OVERLAY } from './SpriteRig.js';
+
+function setLayerRecursive(obj: THREE.Object3D, layer: number): void {
+  obj.traverse((child) => {
+    child.layers.set(layer);
+  });
+}
 
 interface TransientFx {
   obj: THREE.Object3D;
@@ -180,6 +187,7 @@ export class EffectsManager {
       m.position.set(x, y, z);
       const a = Math.random() * Math.PI * 2;
       const spd = speed * (0.4 + Math.random() * 0.7);
+      setLayerRecursive(m, LAYER_OVERLAY);
       this.group.add(m);
       this.particles.push({
         mesh: m,
@@ -263,6 +271,7 @@ export class EffectsManager {
           const s = p.kind === 'boulder' ? 1.4 : p.kind === 'bomb' || p.kind === 'fireball' ? 1.15 : p.kind === 'tower' ? 0.95 : 0.65;
           mesh.scale.setScalar(s);
         }
+        setLayerRecursive(mesh, LAYER_OVERLAY);
         this.group.add(mesh);
         this.projMeshes.set(p.id, mesh);
       }
@@ -296,6 +305,7 @@ export class EffectsManager {
           new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.3, side: THREE.DoubleSide }),
         );
         mesh.position.set(z.x, 0.14, z.z);
+        setLayerRecursive(mesh, LAYER_OVERLAY);
         this.group.add(mesh);
         this.zoneMeshes.set(z.id, mesh);
       }
@@ -335,6 +345,7 @@ export class EffectsManager {
         new THREE.TubeGeometry(curve, 18, 0.28, 6, false),
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }),
       );
+      setLayerRecursive(beam, LAYER_OVERLAY);
       this.group.add(beam);
       this.transients.push({
         obj: beam,
@@ -354,6 +365,7 @@ export class EffectsManager {
           new THREE.MeshBasicMaterial({ color: 0xff5722 }),
         );
         meteor.position.set(ev.x, 24, ev.z);
+        setLayerRecursive(meteor, LAYER_OVERLAY);
         this.group.add(meteor);
         this.transients.push({
           obj: meteor,
@@ -376,6 +388,7 @@ export class EffectsManager {
           new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
         );
         cyl.position.set(ev.x, 7.5, ev.z);
+        setLayerRecursive(cyl, LAYER_OVERLAY);
         this.group.add(cyl);
         this.transients.push({
           obj: cyl,
@@ -406,6 +419,7 @@ export class EffectsManager {
       );
       flag.position.set(0.75, 3.0, 0);
       banner.add(flag);
+      setLayerRecursive(banner, LAYER_OVERLAY);
       this.group.add(banner);
       this.transients.push({
         obj: banner,
@@ -442,6 +456,7 @@ export class EffectsManager {
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.86, side: THREE.DoubleSide }),
     );
     ring.position.set(x, 0.25, z);
+    setLayerRecursive(ring, LAYER_OVERLAY);
     this.group.add(ring);
     this.transients.push({
       obj: ring,

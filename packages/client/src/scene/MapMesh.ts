@@ -4,6 +4,7 @@ import type { WaypointTarget } from '@crown/data';
 import type { ArenaMap, ClientSnapshot, MapObjectRuntimeState, Vec2 } from '../clientTypes.js';
 type ArenaHexTile = ArenaMap['hexTiles'][number];
 import { clearAndDisposeGroup } from './dispose.js';
+import { LAYER_OVERLAY } from './SpriteRig.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
@@ -1272,6 +1273,7 @@ export class MapMesh {
       const labelText = `${def.icon} ${def.shortName}`;
       const labelSprite = createObjectLabelSprite(labelText, def.color);
       labelSprite.position.set(0, OBJ_LABEL_Y_BY_KIND[obj.kind] ?? 8.5, OBJ_Z_OFF);
+      labelSprite.layers.set(LAYER_OVERLAY);
       billboard.add(labelSprite);
 
       root.add(billboard);
@@ -1736,6 +1738,7 @@ export class MapMesh {
             );
             badge.scale.set(2.2, 2.2, 1);
             badge.position.set(target.x + (wi % 2 === 1 ? 1.6 : wi >= 2 ? -1.6 : 0), 3.4 + (wi >= 2 ? 0.5 : 0), target.z);
+            badge.layers.set(LAYER_OVERLAY);
             this.arrowsGroup.add(badge);
           }
         }
@@ -1764,20 +1767,32 @@ export class MapMesh {
     this.cloudsGroup.rotation.y = timeSec * 0.014;
     this.dustPoints.rotation.y = timeSec * 0.025;
 
-    let colorHex = 0x38bdf8;
+    const isRecapturing =
+      ownerPlayerIndex !== null &&
+      capturingPlayerIndex !== null &&
+      capturingPlayerIndex !== ownerPlayerIndex;
+
+    let ringColorHex = 0x38bdf8;
+    let progressColorHex = 0x38bdf8;
     if (contested) {
-      colorHex = 0xf59e0b;
+      ringColorHex = 0xf59e0b;
+      progressColorHex = 0xf59e0b;
+    } else if (isRecapturing) {
+      ringColorHex = new THREE.Color(PLAYER_COLORS[ownerPlayerIndex] ?? '#38bdf8').getHex();
+      progressColorHex = new THREE.Color(PLAYER_COLORS[capturingPlayerIndex] ?? '#38bdf8').getHex();
     } else if (ownerPlayerIndex !== null) {
-      colorHex = new THREE.Color(PLAYER_COLORS[ownerPlayerIndex] ?? '#38bdf8').getHex();
+      ringColorHex = new THREE.Color(PLAYER_COLORS[ownerPlayerIndex] ?? '#38bdf8').getHex();
+      progressColorHex = ringColorHex;
     } else if (capturingPlayerIndex !== null) {
-      colorHex = new THREE.Color(PLAYER_COLORS[capturingPlayerIndex] ?? '#38bdf8').getHex();
+      ringColorHex = new THREE.Color(PLAYER_COLORS[capturingPlayerIndex] ?? '#38bdf8').getHex();
+      progressColorHex = ringColorHex;
     }
 
-    (this.obeliskRing.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
-    (this.obeliskInnerOutline.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
-    (this.obeliskProgressMesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+    (this.obeliskRing.material as THREE.MeshBasicMaterial).color.setHex(ringColorHex);
+    (this.obeliskInnerOutline.material as THREE.MeshBasicMaterial).color.setHex(ringColorHex);
+    (this.obeliskProgressMesh.material as THREE.MeshBasicMaterial).color.setHex(progressColorHex);
 
-    const s = Math.max(0.01, ownerPlayerIndex !== null ? 1 : progress);
+    const s = Math.max(0.01, ownerPlayerIndex !== null && !isRecapturing ? 1 : progress);
     this.obeliskProgressMesh.scale.set(s, 1, s);
 
     if (this.newUnitArrowMats.length > 0) {

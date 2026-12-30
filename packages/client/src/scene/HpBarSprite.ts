@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { StarLevel } from '@crown/data';
+import { LAYER_OVERLAY } from './SpriteRig.js';
 
 /**
  * Forged dark-iron / bronze Battle Brothers style segmented HP bar sprite
@@ -32,6 +33,7 @@ export class HpBarSprite {
     this.sprite.center.set(0.5, 0.0);
     this.sprite.renderOrder = 20;
     this.sprite.scale.set(isSummon ? 1.40 : 2.55, isSummon ? 0.32 : 0.57, 1);
+    this.sprite.layers.set(LAYER_OVERLAY);
   }
 
   public update(

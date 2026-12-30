@@ -8,6 +8,7 @@ import { FloatingTextManager } from './FloatingTextManager.js';
 import { MapMesh } from './MapMesh.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
 import { NewYearOverlay } from './newYear/NewYearOverlay.js';
+import { LAYER_OVERLAY, LAYER_UNITS, LAYER_WORLD } from './SpriteRig.js';
 import { UnitManager } from './UnitMesh.js';
 import {
   CURSOR_ENEMY_INSPECT,
@@ -44,6 +45,7 @@ export class SceneManager {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private sunLight: THREE.DirectionalLight;
   private mapMesh: MapMesh;
   private castles: CastleManager;
   private units: UnitManager;
@@ -107,6 +109,8 @@ export class SceneManager {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.autoClear = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     container.appendChild(this.renderer.domElement);
@@ -118,6 +122,8 @@ export class SceneManager {
     this.camera = new THREE.PerspectiveCamera(25, window.innerWidth / window.innerHeight, 2.0, 680);
 
     const hemi = new THREE.HemisphereLight(0xdcebff, 0x4b5740, 1.18);
+    hemi.layers.enable(LAYER_UNITS);
+    hemi.layers.enable(LAYER_OVERLAY);
     this.scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.55);
     sun.position.set(50, 52, 34);
@@ -132,9 +138,14 @@ export class SceneManager {
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
+    sun.layers.enable(LAYER_UNITS);
+    sun.layers.enable(LAYER_OVERLAY);
+    this.sunLight = sun;
     this.scene.add(sun);
     const rim = new THREE.DirectionalLight(0xa3c8eb, 0.95);
     rim.position.set(-44, 26, -38);
+    rim.layers.enable(LAYER_UNITS);
+    rim.layers.enable(LAYER_OVERLAY);
     this.scene.add(rim);
 
     this.mapMesh = new MapMesh();
@@ -568,6 +579,15 @@ export class SceneManager {
         if (this.obeliskState.contested) {
           ownerName = '⚔ Спорный';
           ownerColor = '#f59e0b';
+        } else if (
+          this.obeliskState.ownerPlayerIndex !== null &&
+          this.obeliskState.capturingPlayerIndex !== null &&
+          this.obeliskState.capturingPlayerIndex !== this.obeliskState.ownerPlayerIndex
+        ) {
+          const owner = this.lastSnapshot.players.find((pl) => pl.playerIndex === this.obeliskState.ownerPlayerIndex);
+          const cap = this.lastSnapshot.players.find((pl) => pl.playerIndex === this.obeliskState.capturingPlayerIndex);
+          ownerName = `Перезахват: ${cap?.name ?? ''} ${Math.round(this.obeliskState.progress * 100)}% (влад. ${owner?.name ?? ''})`;
+          ownerColor = cap?.color ?? '#38bdf8';
         } else if (this.obeliskState.ownerPlayerIndex !== null) {
           const owner = this.lastSnapshot.players.find((pl) => pl.playerIndex === this.obeliskState.ownerPlayerIndex);
           ownerName = owner?.name ?? null;
@@ -1366,7 +1386,34 @@ export class SceneManager {
     this.effects.update(dt);
     this.floatingText.update(dt, this.camera);
 
+    this.scene.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+
+    // Shadow pass includes both world objects and unit sprites
+    this.camera.layers.set(LAYER_WORLD);
+    this.camera.layers.enable(LAYER_UNITS);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.render([this.sunLight], this.scene, this.camera);
+    this.renderer.shadowMap.needsUpdate = false;
+
+    // Pass 1: Terrain, bridges, shadows, ground rings, map objects, obelisk, castles, towers, obstacles
+    this.camera.layers.set(LAYER_WORLD);
+    this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
+
+    // Pass 2: Unit sprites always above environment/object sprites, depth-sorted against each other
+    const savedBg = this.scene.background;
+    this.scene.background = null;
+    this.renderer.clearDepth();
+    this.camera.layers.set(LAYER_UNITS);
+    this.renderer.render(this.scene, this.camera);
+
+    // Pass 3: World-space HUD overlays (HP bars, nameplates, object labels, waypoint badges) & air VFX
+    this.camera.layers.set(LAYER_OVERLAY);
+    this.renderer.render(this.scene, this.camera);
+
+    this.scene.background = savedBg;
+    this.camera.layers.set(LAYER_WORLD);
   };
 
   public destroy(): void {

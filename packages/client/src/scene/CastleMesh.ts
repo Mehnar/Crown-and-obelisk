@@ -3,6 +3,7 @@ import { PLAYER_COLORS } from '@crown/data';
 import type { FactionId } from '@crown/data';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../clientTypes.js';
 import { HpBarSprite } from './HpBarSprite.js';
+import { LAYER_OVERLAY } from './SpriteRig.js';
 import {
   createPerimeterOutlineGeometry,
   getSevenHexPerimeter,
@@ -343,6 +344,7 @@ export class CastleManager {
 
       const nameSprite = createCastleNameSprite();
       nameSprite.position.set(0, defaultHeights.nameY, CASTLE_Z_OFF);
+      nameSprite.layers.set(LAYER_OVERLAY);
       billboard.add(nameSprite);
 
       root.add(keepGroup);
