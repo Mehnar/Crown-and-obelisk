@@ -2150,6 +2150,7 @@ html, body {
 .squad-chip:hover {
   border-color: var(--sq-color, #94a3b8);
   background: rgba(30, 41, 59, 0.96);
+  box-shadow: 0 0 0 1px var(--sq-color, #94a3b8), 0 0 10px color-mix(in srgb, var(--sq-color, #94a3b8) 38%, transparent);
   transform: translateY(-1px);
 }
 .squad-chip.occupied {
@@ -2319,6 +2320,7 @@ html, body {
   font-size: 10.5px;
   font-weight: 900;
   line-height: 1;
+  cursor: pointer;
   transition: transform 0.1s ease, background 0.1s ease;
 }
 .squad-chip-add:hover {
@@ -2510,6 +2512,7 @@ html, body {
   color: var(--sq-color, #38bdf8);
   padding: 3px 7px !important;
   font-size: 10px !important;
+  cursor: pointer;
 }
 .squad-add-list {
   display: grid;
