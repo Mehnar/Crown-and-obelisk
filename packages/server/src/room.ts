@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { FactionId } from '@crown/data';
+import type { CitadelFactionId } from '@crown/data';
 import { BATTLE_DT, MatchEngine } from '@crown/core';
 import type { BattleCommand, PlanningCommand } from '@crown/core';
 import type { LobbyPlayerSlot, LobbyState, S2CMessage } from './protocol.js';
@@ -17,16 +17,16 @@ interface RoomSlot {
   playerId: string | null;
   sessionToken: string | null;
   name: string;
-  faction: FactionId;
+  faction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
 }
 
-const VALID_FACTIONS: ReadonlySet<FactionId> = new Set(['light', 'dark', 'undead']);
-const DEFAULT_SLOT_FACTIONS: FactionId[] = ['light', 'dark', 'undead', 'light'];
+const VALID_FACTIONS: ReadonlySet<CitadelFactionId> = new Set(['light', 'dark', 'undead', 'arcane']);
+const DEFAULT_SLOT_FACTIONS: CitadelFactionId[] = ['light', 'dark', 'undead', 'arcane'];
 
-function sanitizeFaction(raw: unknown, fallback: FactionId): FactionId {
-  return typeof raw === 'string' && VALID_FACTIONS.has(raw as FactionId) ? (raw as FactionId) : fallback;
+function sanitizeFaction(raw: unknown, fallback: CitadelFactionId): CitadelFactionId {
+  return typeof raw === 'string' && VALID_FACTIONS.has(raw as CitadelFactionId) ? (raw as CitadelFactionId) : fallback;
 }
 
 const BOT_NAMES = ['Барон Железный', 'Магистр Рок', 'Граф Пепел', 'Владыка Буря'];
@@ -43,7 +43,7 @@ export class GameRoom {
   private timer: NodeJS.Timeout | null = null;
   private snapshotAccum = 0;
 
-  constructor(roomCode: string, playerCount: number, hostId: string, hostName: string, hostToken: string, hostFaction?: FactionId) {
+  constructor(roomCode: string, playerCount: number, hostId: string, hostName: string, hostToken: string, hostFaction?: CitadelFactionId) {
     this.roomCode = roomCode;
     this.playerCount = playerCount;
     this.hostPlayerId = hostId;
@@ -171,7 +171,7 @@ export class GameRoom {
     return { shouldDestroy: false };
   }
 
-  public addHuman(name: string, token: string, faction?: FactionId): { playerId: string; slotIndex: number } | null {
+  public addHuman(name: string, token: string, faction?: CitadelFactionId): { playerId: string; slotIndex: number } | null {
     if (this.engine !== null) return null;
     const slot = this.slots.find((s) => !s.playerId && !s.isBot);
     if (!slot) return null;
@@ -186,7 +186,7 @@ export class GameRoom {
     return { playerId, slotIndex: slot.slotIndex };
   }
 
-  public setFaction(playerId: string, faction: FactionId): string | null {
+  public setFaction(playerId: string, faction: CitadelFactionId): string | null {
     if (this.engine !== null) return 'Нельзя сменить сторону после старта матча.';
     if (!VALID_FACTIONS.has(faction)) return 'Неизвестная фракция.';
     const slot = this.slots.find((s) => s.playerId === playerId);
@@ -210,13 +210,13 @@ export class GameRoom {
     return `ИИ-бот ${idx}`;
   }
 
-  private pickBotFaction(slotIndex: number): FactionId {
-    const counts: Record<FactionId, number> = { light: 0, dark: 0, undead: 0 };
+  private pickBotFaction(slotIndex: number): CitadelFactionId {
+    const counts: Record<CitadelFactionId, number> = { light: 0, dark: 0, undead: 0, arcane: 0 };
     for (const s of this.slots) {
       if (s.playerId) counts[s.faction] = (counts[s.faction] ?? 0) + 1;
     }
-    const order: FactionId[] = ['light', 'dark', 'undead'];
-    let best: FactionId = DEFAULT_SLOT_FACTIONS[slotIndex % DEFAULT_SLOT_FACTIONS.length];
+    const order: CitadelFactionId[] = ['light', 'dark', 'undead', 'arcane'];
+    let best: CitadelFactionId = DEFAULT_SLOT_FACTIONS[slotIndex % DEFAULT_SLOT_FACTIONS.length];
     let bestCount = Infinity;
     for (const f of order) {
       if (counts[f] < bestCount) {
@@ -319,7 +319,7 @@ export class GameRoom {
     return null;
   }
 
-  public setSlotFaction(requesterId: string, slotIndex: number, faction: FactionId): string | null {
+  public setSlotFaction(requesterId: string, slotIndex: number, faction: CitadelFactionId): string | null {
     if (requesterId !== this.hostPlayerId) return 'Только хост может менять фракцию ботов.';
     if (this.engine !== null) return 'Матч уже начался.';
     if (!VALID_FACTIONS.has(faction)) return 'Неизвестная фракция.';
@@ -537,7 +537,7 @@ export class RoomManager {
     name: string,
     playerCount: number,
     existingToken?: string,
-    faction?: FactionId,
+    faction?: CitadelFactionId,
   ): void {
     const code = this.generateCode();
     const playerId = `p_${crypto.randomBytes(4).toString('hex')}`;
@@ -563,7 +563,7 @@ export class RoomManager {
     name: string,
     existingToken?: string,
     isAutoReconnect = false,
-    faction?: FactionId,
+    faction?: CitadelFactionId,
   ): void {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);

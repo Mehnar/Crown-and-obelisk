@@ -1,5 +1,5 @@
-import { ARTIFACT_MAP, BALANCE, HERO_MAP } from '@crown/data';
-import type { BranchKey, RouteId, WaypointTarget } from '@crown/data';
+import { ARTIFACT_MAP, BALANCE, CITADEL_MAP, HERO_MAP } from '@crown/data';
+import type { BranchKey, CitadelFactionId, RouteId, WaypointTarget } from '@crown/data';
 import { getNeighborIndices } from './map.js';
 import type { CommandResult, MatchState, PlayerState } from './types.js';
 
@@ -226,15 +226,35 @@ export function upgradeTownHall(player: PlayerState): CommandResult {
   return { ok: true };
 }
 
+export function getCitadelStartingHp(citadelFaction: CitadelFactionId): number {
+  return BALANCE.startingHp + (CITADEL_MAP[citadelFaction]?.startingHpBonus ?? 0);
+}
+
+export function getFortificationsUpgradeCost(
+  player: Pick<PlayerState, 'fortificationsLevel' | 'citadelFaction'>,
+): number | undefined {
+  const base = BALANCE.fortifications.upgradeCosts[player.fortificationsLevel + 1];
+  if (base === undefined) return undefined;
+  return Math.max(1, base - (CITADEL_MAP[player.citadelFaction]?.fortificationsDiscount ?? 0));
+}
+
+export function getGuildUpgradeCost(
+  player: Pick<PlayerState, 'guildLevel' | 'citadelFaction'>,
+): number | undefined {
+  const base = BALANCE.guild.upgradeCosts[player.guildLevel + 1];
+  if (base === undefined) return undefined;
+  return Math.max(1, base - (CITADEL_MAP[player.citadelFaction]?.guildDiscount ?? 0));
+}
+
 export function upgradeFortifications(player: PlayerState): CommandResult {
   if (player.fortificationsLevel >= BALANCE.fortifications.maxLevel) {
     return { ok: false, error: 'Укрепления уже максимального уровня.' };
   }
-  const next = player.fortificationsLevel + 1;
-  const cost = BALANCE.fortifications.upgradeCosts[next];
+  const cost = getFortificationsUpgradeCost(player);
+  if (cost === undefined) return { ok: false, error: 'Укрепления уже максимального уровня.' };
   if (player.gold < cost) return { ok: false, error: `Нужно ${cost} золота.` };
   player.gold -= cost;
-  player.fortificationsLevel = next;
+  player.fortificationsLevel += 1;
   return { ok: true };
 }
 
@@ -242,10 +262,10 @@ export function upgradeGuild(player: PlayerState): CommandResult {
   if (player.guildLevel >= BALANCE.guild.maxLevel) {
     return { ok: false, error: 'Гильдия уже максимального уровня.' };
   }
-  const next = player.guildLevel + 1;
-  const cost = BALANCE.guild.upgradeCosts[next];
+  const cost = getGuildUpgradeCost(player);
+  if (cost === undefined) return { ok: false, error: 'Гильдия уже максимального уровня.' };
   if (player.gold < cost) return { ok: false, error: `Нужно ${cost} золота.` };
   player.gold -= cost;
-  player.guildLevel = next;
+  player.guildLevel += 1;
   return { ok: true };
 }

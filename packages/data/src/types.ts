@@ -1,4 +1,29 @@
 export type FactionId = 'light' | 'dark' | 'undead';
+export type CitadelFactionId = FactionId | 'arcane';
+
+export interface CitadelPassiveDef {
+  id: CitadelFactionId;
+  name: string;
+  shortName: string;
+  color: string;
+  subtitle: string;
+  emblemKind: 'faction' | 'class';
+  emblemTarget: FactionId | ClassId;
+  emblemSummary: string;
+  passiveSummary: string;
+  spellId: string;
+  startingHpBonus: number;
+  fortificationsDiscount: number;
+  guildDiscount: number;
+  draftOptionsCount: number;
+  globalSpellPowerBonus: number;
+  openingRushSec: number;
+  openingRushMoveSpeedMult: number;
+  openingRushAtkSpeedMult: number;
+  openingRushArmorBonus: number;
+  maxSummonsBonus: number;
+  fallenHeroSkeletonCount: number;
+}
 export type ClassId = 'tank' | 'ranged' | 'mage' | 'assassin' | 'summoner' | 'siege';
 export type RouteId = 'center' | 'left' | 'right' | 'guard';
 export type MovementType = 'ground' | 'flying';
@@ -212,6 +237,8 @@ export interface SynergyTierDef {
     classCritChance?: number;
     classCritMult?: number;
     spellPowerMult?: number;
+    mageDamageMult?: number;
+    mageArmorPen?: number;
     cooldownReduction?: number;
     extraSpellCharges?: number;
     classMoveSpeedMult?: number;
@@ -274,7 +301,7 @@ export interface ArtifactDef {
 
 export interface SpellDef {
   id: string;
-  faction: FactionId;
+  faction: CitadelFactionId;
   name: string;
   color: string;
   radius: number;
@@ -287,6 +314,7 @@ export interface SpellDef {
   slowFactor: number;
   antiHeal: number;
   armorBuff: number;
+  armorDebuff?: number;
   buffDuration: number;
 }
 

@@ -1,34 +1,25 @@
-import { BALANCE, FACTION_NAMES, PLAYER_COLORS } from '@crown/data';
-import type { FactionId } from '@crown/data';
+import { BALANCE, CITADELS, CITADEL_FACTION_NAMES, PLAYER_COLORS, SPELL_BY_FACTION } from '@crown/data';
+import type { CitadelFactionId } from '@crown/data';
 import type { LobbyState } from '../clientTypes.js';
+import { citadelAvatarHtml } from './icons.js';
 
 export interface LobbyCallbacks {
-  onCreateRoom: (name: string, playerCount: 2 | 3 | 4, faction: FactionId) => void;
-  onQuickPlay: (name: string, playerCount: 2 | 3 | 4, faction: FactionId) => void;
-  onJoinRoom: (code: string, name: string, faction: FactionId) => void;
-  onSelectFaction?: (faction: FactionId) => void;
+  onCreateRoom: (name: string, playerCount: 2 | 3 | 4, faction: CitadelFactionId) => void;
+  onQuickPlay: (name: string, playerCount: 2 | 3 | 4, faction: CitadelFactionId) => void;
+  onJoinRoom: (code: string, name: string, faction: CitadelFactionId) => void;
+  onSelectFaction?: (faction: CitadelFactionId) => void;
   onSetPlayerCount?: (playerCount: 2 | 3 | 4) => void;
   onAddBot?: () => void;
-  onSetSlotFaction?: (slotIndex: number, faction: FactionId) => void;
+  onSetSlotFaction?: (slotIndex: number, faction: CitadelFactionId) => void;
   onToggleBot: (slotIndex: number) => void;
   onStartMatch: () => void;
   onLeaveRoom?: () => void;
   onOpenRules?: () => void;
 }
 
-const FACTION_OPTIONS: Array<{ id: FactionId; desc: string }> = [
-  { id: 'light', desc: 'Цитадель Света' },
-  { id: 'dark', desc: 'Цитадель Падших' },
-  { id: 'undead', desc: 'Цитадель Нежити' },
-];
-
-function getFactionPortraitUrl(faction: FactionId): string {
-  return `/portraits/faction_${faction}.png`;
-}
-
-function readSavedFaction(): FactionId {
+function readSavedFaction(): CitadelFactionId {
   const raw = localStorage.getItem('co_player_faction');
-  if (raw === 'light' || raw === 'dark' || raw === 'undead') return raw;
+  if (raw === 'light' || raw === 'dark' || raw === 'undead' || raw === 'arcane') return raw;
   return 'light';
 }
 
@@ -36,7 +27,7 @@ export class LobbyUI {
   private el: HTMLElement;
   private cb: LobbyCallbacks;
   private savedName: string;
-  private selectedFaction: FactionId;
+  private selectedFaction: CitadelFactionId;
   private initialCode: string;
 
   constructor(cb: LobbyCallbacks) {
@@ -61,23 +52,26 @@ export class LobbyUI {
     this.el.style.display = 'none';
   }
 
-  private renderFactionPickerHtml(activeFaction: FactionId): string {
+  private renderFactionPickerHtml(activeFaction: CitadelFactionId): string {
     return `
       <div class="faction-picker-wrap">
         <div class="faction-picker-label">
-          <span>Выберите сторону</span>
-          <span class="faction-picker-note">косметически: портрет и замок, магазин общий для всех</span>
+          <span>Выберите Цитадель</span>
+          <span class="faction-picker-note">пассивка Цитадели + эмблема +1 + магия [2] • магазин общий</span>
         </div>
         <div class="faction-picker">
-          ${FACTION_OPTIONS.map((opt) => {
-            const selected = opt.id === activeFaction;
+          ${CITADELS.map((c) => {
+            const selected = c.id === activeFaction;
+            const spell = SPELL_BY_FACTION[c.id];
             return `
-              <button type="button" class="faction-card faction-${opt.id} ${selected ? 'is-selected' : ''}" data-faction-pick="${opt.id}">
+              <button type="button" class="faction-card faction-${c.id} ${selected ? 'is-selected' : ''}" data-faction-pick="${c.id}">
                 <div class="faction-portrait-box">
-                  <img src="${getFactionPortraitUrl(opt.id)}" alt="${escapeAttr(FACTION_NAMES[opt.id])}" draggable="false" />
+                  <img src="/portraits/faction_${c.id}.png" alt="${escapeAttr(c.name)}" draggable="false" />
                 </div>
-                <div class="faction-card-name">${escapeHtml(FACTION_NAMES[opt.id])}</div>
-                <div class="faction-card-sub">${opt.desc}</div>
+                <div class="faction-card-name" style="color:${c.color}">${escapeHtml(c.name)}</div>
+                <div class="faction-card-bonus">${escapeHtml(c.emblemSummary)}</div>
+                <div class="faction-card-sub">${escapeHtml(c.passiveSummary)}</div>
+                <div class="faction-card-spell" style="color:${spell.color}">✨ ${escapeHtml(spell.name)}</div>
               </button>
             `;
           }).join('')}
@@ -91,7 +85,7 @@ export class LobbyUI {
       <div class="panel lobby-card">
         <div class="lobby-title">
           <h1>CROWN &amp; OBELISK</h1>
-          <p>Тактический автобаттлер • ${FACTION_NAMES.light} • ${FACTION_NAMES.dark} • ${FACTION_NAMES.undead}</p>
+          <p>Тактический автобаттлер • ${CITADELS.map((c) => c.shortName).join(' • ')}</p>
         </div>
 
         ${this.renderFactionPickerHtml(this.selectedFaction)}
@@ -134,7 +128,7 @@ export class LobbyUI {
 
     this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const faction = btn.dataset.factionPick as FactionId;
+        const faction = btn.dataset.factionPick as CitadelFactionId;
         this.selectedFaction = faction;
         localStorage.setItem('co_player_faction', faction);
         this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((other) => {
@@ -178,7 +172,7 @@ export class LobbyUI {
     const isHost = lobby.hostPlayerId === myPlayerId;
     const inviteUrl = `${window.location.origin}/?room=${lobby.roomCode}`;
     const mySlot = lobby.slots.find((s) => s.playerId === myPlayerId);
-    const activeFaction: FactionId = mySlot?.faction ?? this.selectedFaction;
+    const activeFaction: CitadelFactionId = mySlot?.faction ?? this.selectedFaction;
 
     const humanCount = lobby.slots.filter((s) => s.playerId !== null && !s.isBot).length;
     const botCount = lobby.slots.filter((s) => s.isBot).length;
@@ -235,17 +229,17 @@ export class LobbyUI {
                       : 'В СЕТИ'
                     : 'ОФЛАЙН'
                   : 'Свободно';
-              const slotFaction: FactionId = s.faction ?? 'light';
+              const slotFaction: CitadelFactionId = s.faction ?? 'light';
 
               let rightHtml = `<span style="color:var(--text-muted);font-size:11px">${status}</span>`;
               if (isHost && !s.isHost) {
                 if (s.isBot) {
                   rightHtml = `
                     <div class="slot-actions">
-                      <select class="bot-faction-select" data-bot-faction="${s.slotIndex}" title="Фракция бота">
-                        <option value="light" ${slotFaction === 'light' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.light)}</option>
-                        <option value="dark" ${slotFaction === 'dark' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.dark)}</option>
-                        <option value="undead" ${slotFaction === 'undead' ? 'selected' : ''}>${escapeHtml(FACTION_NAMES.undead)}</option>
+                      <select class="bot-faction-select" data-bot-faction="${s.slotIndex}" title="Цитадель бота">
+                        ${CITADELS.map(
+                          (c) => `<option value="${c.id}" ${slotFaction === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`,
+                        ).join('')}
                       </select>
                       <button type="button" class="btn btn-sm" data-toggle-bot="${s.slotIndex}">Убрать</button>
                     </div>
@@ -258,11 +252,11 @@ export class LobbyUI {
               return `
                 <div class="slot-item">
                   <div class="slot-identity">
-                    <img class="slot-faction-portrait" src="${getFactionPortraitUrl(slotFaction)}" alt="${escapeAttr(FACTION_NAMES[slotFaction])}" draggable="false" />
+                    ${citadelAvatarHtml(slotFaction, 'slot-faction-portrait', undefined, escapeAttr(CITADEL_FACTION_NAMES[slotFaction]))}
                     <span class="color-dot" style="background:${color};margin-right:0"></span>
                     <div class="slot-meta">
                       <strong>${escapeHtml(s.name)}${s.playerId && s.isBot ? ` <span style="font-size:11px;color:var(--gold)">(ИИ)</span>` : ''}</strong>
-                      <span class="slot-faction-name">${escapeHtml(FACTION_NAMES[slotFaction])}</span>
+                      <span class="slot-faction-name">${escapeHtml(CITADEL_FACTION_NAMES[slotFaction])}</span>
                     </div>
                   </div>
                   ${rightHtml}
@@ -289,7 +283,7 @@ export class LobbyUI {
 
     this.el.querySelectorAll<HTMLButtonElement>('[data-faction-pick]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const faction = btn.dataset.factionPick as FactionId;
+        const faction = btn.dataset.factionPick as CitadelFactionId;
         this.selectedFaction = faction;
         localStorage.setItem('co_player_faction', faction);
         this.cb.onSelectFaction?.(faction);
@@ -310,7 +304,7 @@ export class LobbyUI {
     this.el.querySelectorAll<HTMLSelectElement>('[data-bot-faction]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const slotIndex = Number(sel.dataset.botFaction);
-        const faction = sel.value as FactionId;
+        const faction = sel.value as CitadelFactionId;
         this.cb.onSetSlotFaction?.(slotIndex, faction);
       });
     });

@@ -9,7 +9,7 @@ export const SYNERGIES: SynergyDef[] = [
     color: '#f5d061',
     tiers: [
       { count: 3, description: '+20 брони и +20% лечения героям Света', effects: { allArmor: 20, allHealMult: 0.2, factionOnly: true } },
-      { count: 5, description: '+35 брони, +35% лечения и регенерация 3% макс. HP/с всей армии', effects: { allArmor: 35, allHealMult: 0.35, allRegenPct: 0.03 } },
+      { count: 5, description: '+25 брони, +25% лечения и регенерация 2% макс. HP/с всей армии', effects: { allArmor: 25, allHealMult: 0.25, allRegenPct: 0.02 } },
     ],
   },
   {
@@ -60,8 +60,8 @@ export const SYNERGIES: SynergyDef[] = [
     name: 'Маг',
     color: '#ba68c8',
     tiers: [
-      { count: 3, description: '+30% силы заклинаний/лечения и -15% перезарядки лечения', effects: { spellPowerMult: 0.3, cooldownReduction: 0.15 } },
-      { count: 4, description: '+60% силы магии/лечения, -25% перезарядки и +1 заряд Глобальной магии [2]', effects: { spellPowerMult: 0.6, cooldownReduction: 0.25, extraSpellCharges: 1 } },
+      { count: 3, description: '+30% силы магии/лечения/поджогов, +15% урона и 25% пробития брони Магам, -15% кд лечения и призыва Магов', effects: { spellPowerMult: 0.3, mageDamageMult: 0.15, mageArmorPen: 0.25, cooldownReduction: 0.15 } },
+      { count: 5, description: '+60% силы магии/лечения/поджогов, +30% урона и 45% пробития брони Магам, -25% кд умений и +1 заряд Глобальной магии [2]', effects: { spellPowerMult: 0.6, mageDamageMult: 0.3, mageArmorPen: 0.45, cooldownReduction: 0.25, extraSpellCharges: 1 } },
     ],
   },
   {

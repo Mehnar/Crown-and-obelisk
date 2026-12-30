@@ -1,6 +1,7 @@
 import {
   ARTIFACT_MAP,
   BALANCE,
+  CITADEL_MAP,
   CLASS_NAMES,
   FACTION_NAMES,
   HEROES,
@@ -11,7 +12,7 @@ import {
   SYNERGY_MAP,
   TIER_COLORS,
 } from '@crown/data';
-import type { BranchKey, BranchModifiers, ClassId, FactionId, HeroDef, StarLevel, WaypointTarget } from '@crown/data';
+import type { BranchKey, BranchModifiers, CitadelFactionId, ClassId, FactionId, HeroDef, StarLevel, WaypointTarget } from '@crown/data';
 import type {
   ActiveSynergyInfo,
   BattleFrame,
@@ -21,7 +22,7 @@ import type {
   PlanningCommand,
   PublicEnemyView,
 } from '../clientTypes.js';
-import { classIcon, factionIcon, mergeStars } from './icons.js';
+import { citadelAvatarHtml, classIcon, factionIcon, mergeStars } from './icons.js';
 import type { HoverPopover } from './Popover.js';
 
 export interface PlanningCallbacks {
@@ -221,12 +222,13 @@ function computeHeroLiveStats(
     const syn = snapshot.self.synergies;
     const isTank = def.classes.includes('tank');
     const isRanged = def.classes.includes('ranged');
+    const isMage = def.classes.includes('mage');
     const isAssassin = def.classes.includes('assassin');
     const isSiege = def.classes.includes('siege');
 
     hpBonus += (syn.allHpMult ?? 0) + (isTank ? (syn.tankHpMult ?? 0) : 0);
     acc.armorAdd += (syn.allArmor ?? 0) + (isTank ? (syn.tankArmor ?? 0) : 0);
-    dmgMult *= 1 + (syn.allDamageMult ?? 0);
+    dmgMult *= (1 + (syn.allDamageMult ?? 0)) * (isMage ? (syn.mageDamageMult ?? 1) : 1);
     atkSpeedMult *= (syn.allAtkSpeedMult ?? 1) * (isRanged ? (syn.rangedAtkSpeedMult ?? 1) : 1);
     acc.lifestealAdd += syn.allLifesteal ?? 0;
     if (isRanged) {
@@ -612,7 +614,9 @@ export class PlanningHUD {
     if (!p) return '';
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
     const syns = sortSynergies(p.synergies ?? []);
-    const dominantSpell = SPELL_BY_FACTION[p.dominantFaction ?? 'light'];
+    const citadelId: CitadelFactionId = p.citadelFaction ?? p.cosmeticFaction ?? 'light';
+    const citadel = CITADEL_MAP[citadelId];
+    const dominantSpell = SPELL_BY_FACTION[p.spellFaction ?? citadelId];
     const ownedObjs = (snapshot.mapObjectStates ?? []).filter((o) => o.ownerPlayerId === p.id);
 
     const synsHtml =
@@ -685,13 +689,23 @@ export class PlanningHUD {
     return `
       <div class="player-pop-head">
         <div class="player-pop-identity">
-          <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
+          ${citadelAvatarHtml(citadelId, 'pill-faction-portrait', p.color)}
           <div>
             <strong style="font-size:14px;color:${p.color}">${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}${!p.alive ? ' <span style="color:#f87171;font-size:11px;">(ВЫБЫЛ)</span>' : ''}</strong>
             <div class="player-pop-meta">❤ ${p.hp} • 🪙 ${p.gold} • ⚔ ${p.heroCountOnField}/${maxUnits} • Р${p.townHallLevel}/У${p.fortificationsLevel}/Г${p.guildLevel}</div>
           </div>
         </div>
       </div>
+      ${
+        citadel
+          ? `<div class="player-pop-syn is-active" style="border-left-color:${citadel.color};margin-top:2px;">
+              <div class="player-pop-syn-row">
+                <span class="syn-title-wrap">${factionIcon(citadel.id, 13)}<strong style="color:${citadel.color}">${citadel.name}</strong></span>
+              </div>
+              <div class="player-pop-syn-desc">${citadel.emblemSummary} • ${citadel.passiveSummary}</div>
+            </div>`
+          : ''
+      }
       <div class="side-title" style="margin-top:2px;">⚡ Синергии</div>
       ${synsHtml}
       <div class="spell-foot" style="margin-top:2px;">
@@ -770,7 +784,7 @@ export class PlanningHUD {
             const isSpec = isSpectator && p.id === watchedId;
             return `
           <div class="player-pill ${p.id === snapshot.self.id ? 'is-self' : ''} ${!p.alive ? 'is-dead' : ''} ${isSpec ? 'is-spectating' : ''}" data-player-id="${p.id}" data-player-index="${p.playerIndex}">
-            <img class="pill-faction-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
+            ${citadelAvatarHtml(p.citadelFaction ?? p.cosmeticFaction ?? 'light', 'pill-faction-portrait', p.color)}
             <div style="flex:1;min-width:0;">
               <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
                 <span class="pill-name">${isSpec ? '👁 ' : ''}${p.name}${p.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}</span>
@@ -836,7 +850,7 @@ export class PlanningHUD {
             .map((p) => {
               const active = p.id === watchedId;
               return `<button type="button" class="btn btn-sm spec-player-btn ${active ? 'btn-active' : ''}" data-spec-pid="${p.id}" data-spec-idx="${p.playerIndex}">
-                <img class="spec-portrait" src="/portraits/faction_${p.cosmeticFaction ?? 'light'}.png" alt="" draggable="false" style="border-color:${p.color}" />
+                ${citadelAvatarHtml(p.citadelFaction ?? p.cosmeticFaction ?? 'light', 'spec-portrait', p.color)}
                 <span class="color-dot" style="background:${p.color};margin-right:0;width:8px;height:8px;"></span>
                 <strong>${p.name}</strong>
                 <span class="spec-stats">❤ ${p.hp} • ⚔ ${p.heroCountOnField}</span>
@@ -868,7 +882,16 @@ export class PlanningHUD {
     const rawSynList = isSpectator ? (watched?.synergies ?? []) : p.synergies.activeList;
     const synList = sortSynergies(rawSynList);
     const activeSynCount = synList.filter((s) => s.activeTierCount !== null).length;
-    const dominantSpell = SPELL_BY_FACTION[isSpectator ? (watched?.dominantFaction ?? 'light') : p.synergies.dominantFaction];
+    const citadelId: CitadelFactionId = isSpectator
+      ? (watched?.citadelFaction ?? watched?.cosmeticFaction ?? 'light')
+      : (p.citadelFaction ?? p.cosmeticFaction ?? 'light');
+    const citadel = CITADEL_MAP[citadelId];
+    const dominantSpell = SPELL_BY_FACTION[
+      isSpectator
+        ? (watched?.spellFaction ?? citadelId)
+        : (p.synergies.spellFaction ?? citadelId)
+    ];
+    const emblemActive = !isSpectator && Boolean(p.synergies.citadelEmblemActive);
     const fieldCount = isSpectator
       ? (watched?.heroCountOnField ?? 0)
       : p.heroes.filter((h) => h.slotIndex !== null).length;
@@ -991,10 +1014,19 @@ export class PlanningHUD {
                         ? `<span class="syn-almost-pill">Ещё 1!</span>`
                         : '';
 
+                  const isBoostedByCitadel =
+                    emblemActive &&
+                    citadel !== undefined &&
+                    s.kind === citadel.emblemKind &&
+                    s.id === citadel.emblemTarget;
+                  const emblemChipHtml = isBoostedByCitadel
+                    ? `<span class="citadel-emblem-tag" title="+1 от Цитадели ${citadel.name}">🏰+1</span>`
+                    : '';
+
                   return `
                     <div class="syn-item ${active ? `active syn-tier-${tierIdx + 1}` : ''} ${isAlmost ? 'syn-almost' : ''}" data-syn-id="${s.id}" data-syn-count="${s.count}" style="--syn-color:${color};border-left-color:${color}">
                       <div class="syn-row-head">
-                        <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${badgeHtml}</span>
+                        <span class="syn-title-wrap">${icon}<strong>${def?.name ?? s.id}</strong>${emblemChipHtml}${badgeHtml}</span>
                         <span style="color:${active ? color : isAlmost ? '#fde047' : 'var(--text-muted)'};font-weight:800;font-size:11.5px;">${s.count}/${active ? s.activeTierCount : s.nextTierCount}</span>
                       </div>
                       <div class="syn-pips">${pipsHtml}</div>
@@ -1003,9 +1035,9 @@ export class PlanningHUD {
                 })
                 .join('')}</div>`
         }
-        <div class="spell-foot">
+        <div class="spell-foot citadel-spell-foot" data-citadel-pop="${citadelId}">
           ${factionIcon(dominantSpell.faction, 14)}
-          <span>Магия: <strong style="color:${dominantSpell.color}">${dominantSpell.name}</strong></span>
+          <span><strong>${citadel?.shortName ?? citadelId}</strong> • Магия: <strong style="color:${dominantSpell.color}">${dominantSpell.name}</strong></span>
         </div>
       </div>
 
@@ -1083,12 +1115,17 @@ export class PlanningHUD {
         if (!def) return;
         const roster = heroesForSynergy(synId, def.kind);
         const count = Number(el.dataset.synCount ?? '0');
+        const hasEmblem =
+          emblemActive &&
+          citadel !== undefined &&
+          def.kind === citadel.emblemKind &&
+          synId === citadel.emblemTarget;
         this.popover.show(
           el,
           `
             <div class="pop-head">
               <strong style="color:${def.color};font-size:15px;">${def.name}</strong>
-              <span class="pop-chip">${count} уник.</span>
+              <span class="pop-chip">${count} ${hasEmblem ? '(вкл. +1 от Цитадели)' : 'уник.'}</span>
             </div>
             <div class="pop-tiers">
               ${def.tiers
@@ -1104,6 +1141,27 @@ export class PlanningHUD {
       });
       el.addEventListener('mouseleave', () => this.popover.hide());
     });
+
+    const citadelFoot = this.leftEl.querySelector<HTMLElement>('[data-citadel-pop]');
+    if (citadelFoot && citadel) {
+      citadelFoot.addEventListener('mouseenter', () => {
+        this.popover.show(
+          citadelFoot,
+          `
+            <div class="pop-head">
+              <strong style="color:${citadel.color};font-size:14px;">${citadel.name}</strong>
+              <span class="pop-chip">Цитадель</span>
+            </div>
+            <div class="pop-body">
+              <div style="margin-bottom:4px;"><strong>Эмблема:</strong> ${citadel.emblemSummary}</div>
+              <div><strong>Пассивка:</strong> ${citadel.passiveSummary}</div>
+            </div>
+            <div class="pop-foot"><strong>Магия [2]:</strong> <span style="color:${dominantSpell.color}">${dominantSpell.name}</span> — ${dominantSpell.description}</div>
+          `,
+        );
+      });
+      citadelFoot.addEventListener('mouseleave', () => this.popover.hide());
+    }
 
     this.leftEl.querySelectorAll<HTMLElement>('[data-relic-id]').forEach((el) => {
       el.addEventListener('mouseenter', () => {
@@ -1738,8 +1796,17 @@ export class PlanningHUD {
     this.popover.hide();
 
     const thCost = BALANCE.townHall.upgradeCosts[p.townHallLevel + 1];
-    const fortCost = BALANCE.fortifications.upgradeCosts[p.fortificationsLevel + 1];
-    const guildCost = BALANCE.guild.upgradeCosts[p.guildLevel + 1];
+    const citadel = CITADEL_MAP[p.citadelFaction ?? p.cosmeticFaction ?? 'light'];
+    const baseFortCost = BALANCE.fortifications.upgradeCosts[p.fortificationsLevel + 1];
+    const fortCost =
+      baseFortCost !== undefined
+        ? Math.max(1, baseFortCost - (citadel?.fortificationsDiscount ?? 0))
+        : undefined;
+    const baseGuildCost = BALANCE.guild.upgradeCosts[p.guildLevel + 1];
+    const guildCost =
+      baseGuildCost !== undefined
+        ? Math.max(1, baseGuildCost - (citadel?.guildDiscount ?? 0))
+        : undefined;
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
     const hardCap = BALANCE.townHall.maxUnits[p.townHallLevel] ?? 3;
     const fieldCount = p.heroes.filter((h) => h.slotIndex !== null).length;
@@ -1894,11 +1961,19 @@ export class PlanningHUD {
                 if (!alreadyOnField) {
                   const fSyn = SYNERGY_MAP[def.faction];
                   const fc = p.synergies.factionCounts[def.faction];
-                  if (fSyn?.tiers.some((t) => t.count === fc + 1)) willActivateSyn = true;
+                  const fJump =
+                    fc === 0 && citadel?.emblemKind === 'faction' && citadel.emblemTarget === def.faction
+                      ? 2
+                      : 1;
+                  if (fSyn?.tiers.some((t) => fc < t.count && fc + fJump >= t.count)) willActivateSyn = true;
                   for (const cid of def.classes) {
                     const cSyn = SYNERGY_MAP[cid];
                     const cc = p.synergies.classCounts[cid];
-                    if (cSyn?.tiers.some((t) => t.count === cc + 1)) willActivateSyn = true;
+                    const cJump =
+                      cc === 0 && citadel?.emblemKind === 'class' && citadel.emblemTarget === cid
+                        ? 2
+                        : 1;
+                    if (cSyn?.tiers.some((t) => cc < t.count && cc + cJump >= t.count)) willActivateSyn = true;
                   }
                 }
                 const synBadge =
@@ -1954,18 +2029,28 @@ export class PlanningHUD {
         if (!alreadyOnField) {
           const fSyn = SYNERGY_MAP[def.faction];
           const fc = p.synergies.factionCounts[def.faction];
-          const fNext = fSyn?.tiers.find((t) => t.count > fc)?.count ?? fc + 1;
-          const fHits = fSyn?.tiers.some((t) => t.count === fc + 1);
+          const fJump =
+            fc === 0 && citadel?.emblemKind === 'faction' && citadel.emblemTarget === def.faction
+              ? 2
+              : 1;
+          const fNextVal = fc + fJump;
+          const fNext = fSyn?.tiers.find((t) => t.count > fc)?.count ?? fNextVal;
+          const fHits = fSyn?.tiers.some((t) => fc < t.count && fNextVal >= t.count);
           synDeltas.push(
-            `<span class="${fHits ? 'pop-hit' : ''}">${FACTION_NAMES[def.faction]}: ${fc}/${fNext} → ${fc + 1}/${fNext}${fHits ? ' ✓' : ''}</span>`,
+            `<span class="${fHits ? 'pop-hit' : ''}">${FACTION_NAMES[def.faction]}: ${fc}/${fNext} → ${fNextVal}/${fNext}${fJump === 2 ? ' (🏰+1)' : ''}${fHits ? ' ✓' : ''}</span>`,
           );
           for (const cid of def.classes) {
             const cSyn = SYNERGY_MAP[cid];
             const cc = p.synergies.classCounts[cid];
-            const cNext = cSyn?.tiers.find((t) => t.count > cc)?.count ?? cc + 1;
-            const cHits = cSyn?.tiers.some((t) => t.count === cc + 1);
+            const cJump =
+              cc === 0 && citadel?.emblemKind === 'class' && citadel.emblemTarget === cid
+                ? 2
+                : 1;
+            const cNextVal = cc + cJump;
+            const cNext = cSyn?.tiers.find((t) => t.count > cc)?.count ?? cNextVal;
+            const cHits = cSyn?.tiers.some((t) => cc < t.count && cNextVal >= t.count);
             synDeltas.push(
-              `<span class="${cHits ? 'pop-hit' : ''}">${CLASS_NAMES[cid]}: ${cc}/${cNext} → ${cc + 1}/${cNext}${cHits ? ' ✓' : ''}</span>`,
+              `<span class="${cHits ? 'pop-hit' : ''}">${CLASS_NAMES[cid]}: ${cc}/${cNext} → ${cNextVal}/${cNext}${cJump === 2 ? ' (🏰+1)' : ''}${cHits ? ' ✓' : ''}</span>`,
             );
           }
         } else {
@@ -2019,6 +2104,9 @@ export class PlanningHUD {
           extra = 'Горячая клавиша: <span class="kbd">F</span>';
         } else if (kind === 'fort') {
           const fc = BALANCE.fortifications;
+          const fortDisc = citadel?.fortificationsDiscount ?? 0;
+          const c2 = Math.max(1, fc.upgradeCosts[2] - fortDisc);
+          const c3 = Math.max(1, fc.upgradeCosts[3] - fortDisc);
           const rScale = Math.min(
             fc.towerRoundScaleMax,
             1 + Math.max(0, snapshot.round - (fc.towerRoundScaleStart - 1)) * fc.towerRoundScalePerRound,
@@ -2034,12 +2122,18 @@ export class PlanningHUD {
             `Защитные башни перед вашим Замком (R=${fc.towerRange} + ответный огонь по атакующим башню, кд ${fc.towerAtkCooldown}с; приоритет: герои → призывы, ×2.5 урона по призывам).` +
             scaleNote +
             `<br>• <strong>Lv1:</strong> ${fc.towerCount[1]} баш. (${fc.towerHp[1]} HP, ${fc.towerArmor[1]} бр., ${fc.towerDamage[1]} ур.)` +
-            `<br>• <strong>Lv2 (${fc.upgradeCosts[2]}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +
-            `<br>• <strong>Lv3 (${fc.upgradeCosts[3]}g):</strong> ${fc.towerCount[3]} крист. баш. (${fc.towerHp[3]} HP, ${fc.towerArmor[3]} бр., ${fc.towerDamage[3]} ур., замедление -${Math.round(fc.towerSlowFactor[3] * 100)}% + сплеш R=${fc.towerSplashRadius[3]} на ${Math.round(fc.towerSplashRatio * 100)}%).`;
-          extra = `Осадники и герои с осадным бонусом игнорируют <strong>${Math.round(fc.siegeTowerArmorIgnore * 100)}%</strong> брони башен.`;
+            `<br>• <strong>Lv2 (${c2}g):</strong> ${fc.towerCount[2]} баш. (${fc.towerHp[2]} HP, ${fc.towerArmor[2]} бр., ${fc.towerDamage[2]} ур., замедление -${Math.round(fc.towerSlowFactor[2] * 100)}%)` +
+            `<br>• <strong>Lv3 (${c3}g):</strong> ${fc.towerCount[3]} крист. баш. (${fc.towerHp[3]} HP, ${fc.towerArmor[3]} бр., ${fc.towerDamage[3]} ур., замедление -${Math.round(fc.towerSlowFactor[3] * 100)}% + сплеш R=${fc.towerSplashRadius[3]} на ${Math.round(fc.towerSplashRatio * 100)}%).`;
+          extra = `Осадники и герои с осадным бонусом игнорируют <strong>${Math.round(fc.siegeTowerArmorIgnore * 100)}%</strong> брони башен.${fortDisc > 0 ? ` Скидка Цитадели: <strong>-${fortDisc}g</strong>.` : ''}`;
         } else {
+          const guildDisc = citadel?.guildDiscount ?? 0;
+          const spellBonusPct = Math.round((citadel?.globalSpellPowerBonus ?? 0) * 100);
           title = `Гильдия (Lv${p.guildLevel})`;
-          body = 'Усиливает глобальную магию [2] в бою (урон, лечение и DoT): Lv1 ×1.0 → Lv2 ×1.45 → Lv3 ×1.95.';
+          body = `Усиливает глобальную магию [2] в бою (урон, лечение, DoT и срез брони): Lv1 ×1.0 → Lv2 (${Math.max(1, BALANCE.guild.upgradeCosts[2] - guildDisc)}g) ×1.45 → Lv3 (${Math.max(1, BALANCE.guild.upgradeCosts[3] - guildDisc)}g) ×1.95.`;
+          const extras: string[] = [];
+          if (guildDisc > 0) extras.push(`Скидка Цитадели: <strong>-${guildDisc}g</strong>.`);
+          if (spellBonusPct > 0) extras.push(`Бонус Цитадели: <strong>+${spellBonusPct}%</strong> к силе магии [2].`);
+          extra = extras.join(' ');
         }
         this.popover.show(
           btn,

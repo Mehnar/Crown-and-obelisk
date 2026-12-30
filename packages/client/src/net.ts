@@ -1,4 +1,4 @@
-import type { FactionId } from '@crown/data';
+import type { CitadelFactionId } from '@crown/data';
 import type { BattleCommand, PlanningCommand, S2CMessage } from './clientTypes.js';
 
 export type ServerListener = (msg: S2CMessage) => void;
@@ -113,15 +113,15 @@ export class NetClient {
     }
   }
 
-  public createRoom(name: string, playerCount: 2 | 3 | 4, faction?: FactionId): void {
+  public createRoom(name: string, playerCount: 2 | 3 | 4, faction?: CitadelFactionId): void {
     this.send({ type: 'create_room', name, playerCount, faction, sessionToken: this.sessionToken ?? undefined });
   }
 
-  public joinRoom(roomCode: string, name: string, faction?: FactionId): void {
+  public joinRoom(roomCode: string, name: string, faction?: CitadelFactionId): void {
     this.send({ type: 'join_room', roomCode, name, faction, sessionToken: this.sessionToken ?? undefined });
   }
 
-  public setFaction(faction: FactionId): void {
+  public setFaction(faction: CitadelFactionId): void {
     this.send({ type: 'set_faction', faction });
   }
 
@@ -133,7 +133,7 @@ export class NetClient {
     this.send({ type: 'add_bot' });
   }
 
-  public setSlotFaction(slotIndex: number, faction: FactionId): void {
+  public setSlotFaction(slotIndex: number, faction: CitadelFactionId): void {
     this.send({ type: 'set_slot_faction', slotIndex, faction });
   }
 

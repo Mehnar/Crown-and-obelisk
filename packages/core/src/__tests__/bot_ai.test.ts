@@ -219,6 +219,7 @@ describe('Smart Bot AI', () => {
       makeHero('b3', 'dark_warlock', { slotIndex: 2 }),
       makeHero('b4', 'undead_lich', { slotIndex: 3 }),
       makeHero('b5', 'light_archangel', { slotIndex: 4 }),
+      makeHero('b6', 'dark_dragon', { slotIndex: 5 }),
     ];
     foe.heroes = [
       makeHero('e1', 'dark_orc', { slotIndex: 0 }),

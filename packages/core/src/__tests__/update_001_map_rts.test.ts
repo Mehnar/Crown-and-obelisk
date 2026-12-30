@@ -32,6 +32,7 @@ function makePlayer(id: string, playerIndex: number, heroes: HeroInstance[]): Pl
     playerIndex,
     color: playerIndex === 0 ? '#3b82f6' : playerIndex === 1 ? '#ef4444' : '#10b981',
     cosmeticFaction: 'light',
+    citadelFaction: 'light',
     isBot: false,
     connected: true,
     alive: true,
@@ -186,16 +187,18 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(g1.isFlying).toBe(true);
     expect(g1.frameMoveSpeedMult).toBeCloseTo(1 + BALANCE.stablesGroundSpeedMult, 2);
 
-    // Mage Tower boosts Guild global spell damage by +30%
-    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
-    const hpBefore = e1.hp;
+    // Mage Tower boosts Guild global spell power by +30% (test via Light Dawn Beam healing)
     const baseNoObjBattle = createBattleState(2, [p1, p2, p3], map, new SeededRng(555), []);
-    const e1Base = baseNoObjBattle.units.find((u) => u.heroUid === 'e1')!;
-    expect(castGuildSpell(battle, p1, e1.x, e1.z).ok).toBe(true);
-    expect(castGuildSpell(baseNoObjBattle, p1, e1Base.x, e1Base.z).ok).toBe(true);
-    const dmgWithTower = hpBefore - e1.hp;
-    const dmgWithout = e1Base.maxHp - e1Base.hp;
-    expect(dmgWithTower).toBeGreaterThan(dmgWithout * 1.22);
+    const g1Base = baseNoObjBattle.units.find((u) => u.heroUid === 'g1')!;
+    g1.hp = Math.round(g1.maxHp * 0.25);
+    g1Base.hp = Math.round(g1Base.maxHp * 0.25);
+    const hpBeforeWith = g1.hp;
+    const hpBeforeBase = g1Base.hp;
+    expect(castGuildSpell(battle, p1, g1.x, g1.z).ok).toBe(true);
+    expect(castGuildSpell(baseNoObjBattle, p1, g1Base.x, g1Base.z).ok).toBe(true);
+    const healWithTower = g1.hp - hpBeforeWith;
+    const healWithout = g1Base.hp - hpBeforeBase;
+    expect(healWithTower).toBeGreaterThan(healWithout * 1.22);
 
     // Gold Mine (+2g next round) & Obelisk Shard (-3 HP bypassing shield, skipping capture round)
     const eng = new MatchEngine(
@@ -516,9 +519,9 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(golem.tier3B.modifiers.reflectBonus).toBe(0.22);
 
     const meteor = SPELLS.find((s) => s.id === 'dark_chaos_meteor')!;
-    expect(meteor.radius).toBe(5.5);
+    expect(meteor.radius).toBe(6.5);
     expect(meteor.damageBase).toBe(95);
-    expect(meteor.dotDps).toBe(14);
+    expect(meteor.dotDps).toBe(18);
     expect(meteor.stunDuration).toBe(1.0);
   });
 

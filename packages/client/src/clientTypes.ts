@@ -1,4 +1,4 @@
-import type { BranchKey, ClassId, FactionId, MapObjectKind, RouteId, StarLevel, WaypointTarget } from '@crown/data';
+import type { BranchKey, CitadelFactionId, ClassId, FactionId, MapObjectKind, RouteId, StarLevel, WaypointTarget } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
 
@@ -158,6 +158,8 @@ export interface ComputedPlayerSynergies {
   classCounts: Record<ClassId, number>;
   activeList: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  spellFaction: CitadelFactionId;
+  citadelEmblemActive?: boolean;
   factionBonuses?: Record<FactionId, FactionSynergyBonus>;
   allArmor?: number;
   allHealMult?: number;
@@ -176,6 +178,8 @@ export interface ComputedPlayerSynergies {
   assassinMoveSpeedMult?: number;
   siegeBonus?: number;
   siegeAoeBonus?: number;
+  mageDamageMult?: number;
+  mageArmorPen?: number;
   extraSpellCharges: number;
 }
 
@@ -185,6 +189,7 @@ export interface SelfPlayerState {
   playerIndex: number;
   color: string;
   cosmeticFaction: FactionId;
+  citadelFaction: CitadelFactionId;
   isBot: boolean;
   alive: boolean;
   hp: number;
@@ -216,6 +221,7 @@ export interface PublicEnemyView {
   playerIndex: number;
   color: string;
   cosmeticFaction: FactionId;
+  citadelFaction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
   alive: boolean;
@@ -229,6 +235,7 @@ export interface PublicEnemyView {
   doctrines: string[];
   synergies: ActiveSynergyInfo[];
   dominantFaction: FactionId;
+  spellFaction: CitadelFactionId;
   lastRoundDeployment: GhostHeroSnapshot[];
   eliminatedAtRound: number | null;
 }
@@ -254,7 +261,8 @@ export interface BattlePlayerControls {
   hornUsed: boolean;
   spellChargesLeft: number;
   spellId: string;
-  spellFaction: FactionId;
+  spellFaction: CitadelFactionId;
+  fallenHeroSkeletonsRemaining?: number;
 }
 
 export interface HeroDamageStat {
@@ -434,7 +442,7 @@ export interface LobbyPlayerSlot {
   slotIndex: number;
   playerId: string | null;
   name: string;
-  faction: FactionId;
+  faction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
   isHost: boolean;

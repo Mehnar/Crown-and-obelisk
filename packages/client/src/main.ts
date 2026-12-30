@@ -595,7 +595,7 @@ function setTargeting(mode: 'horn' | 'spell' | null): void {
   if (mode === 'horn') {
     scene.setTargetingMode({ kind: 'horn', radius: 6.0, color: 0xfbbf24 });
   } else {
-    const sp = SPELL_BY_FACTION[currentSnapshot.self.synergies.dominantFaction];
+    const sp = SPELL_BY_FACTION[currentSnapshot.self.citadelFaction ?? currentSnapshot.self.synergies.spellFaction ?? 'light'];
     scene.setTargetingMode({
       kind: 'spell',
       radius: sp.radius,
@@ -944,6 +944,14 @@ net.onMessage((msg) => {
           size: 'lg',
           duration: 1.9,
         });
+      } else if (ev.type === 'explosion' && ev.text) {
+        battleHud.pushLog(ev.text);
+        scene.floatingText.spawn(ev.text, ev.x, 4.8, ev.z, {
+          color: ev.color ?? '#ef5350',
+          size: 'lg',
+          duration: 2.0,
+        });
+        if (ev.playerId === currentSnapshot.self.id) sound.horn();
       } else if (ev.type === 'heal_pulse' && ev.playerId === currentSnapshot.self.id) {
         sound.heal();
       }
