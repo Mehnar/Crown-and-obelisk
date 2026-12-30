@@ -1,3 +1,5 @@
+@import './newYear/newYearHud.css';
+
 :root {
   --bg-panel: rgba(16, 20, 26, 0.92);
   --bg-panel-solid: #12161c;
