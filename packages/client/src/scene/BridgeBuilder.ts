@@ -69,48 +69,48 @@ interface MaterialPalette {
 }
 
 /**
- * Weathered dark highland stone & aged oak palette matching the grimdark overcast battlefield.
+ * Weathered daylight highland stone & aged oak palette matching the sunlit battlefield.
  */
 function createPalette(): MaterialPalette {
   return {
     stoneDeck: new THREE.MeshStandardMaterial({
-      color: 0x5c646d,
+      color: 0x8c949e,
       roughness: 0.72,
       metalness: 0.08,
       flatShading: true,
     }),
     stoneTrim: new THREE.MeshStandardMaterial({
-      color: 0x3d444d,
+      color: 0x67707a,
       roughness: 0.76,
       metalness: 0.1,
       flatShading: true,
     }),
     stonePier: new THREE.MeshStandardMaterial({
-      color: 0x2b3038,
+      color: 0x4e5660,
       roughness: 0.88,
       metalness: 0.08,
       flatShading: true,
     }),
     woodDeck: new THREE.MeshStandardMaterial({
-      color: 0x57412f,
+      color: 0x8c6443,
       roughness: 0.88,
       metalness: 0.03,
       flatShading: true,
     }),
     woodDeckAlt: new THREE.MeshStandardMaterial({
-      color: 0x423123,
+      color: 0x725035,
       roughness: 0.92,
       metalness: 0.03,
       flatShading: true,
     }),
     woodRail: new THREE.MeshStandardMaterial({
-      color: 0x2e2117,
+      color: 0x523925,
       roughness: 0.94,
       metalness: 0.05,
       flatShading: true,
     }),
     iron: new THREE.MeshStandardMaterial({
-      color: 0x252a31,
+      color: 0x3c434d,
       roughness: 0.44,
       metalness: 0.72,
       flatShading: true,

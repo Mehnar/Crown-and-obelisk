@@ -49,6 +49,7 @@ interface UnitVisual {
 
 interface PlanningRigMeta {
   rig: SpriteRig;
+  hpBar: HpBarSprite;
   playerIndex: number;
   heroUid: string;
   isFlying: boolean;
@@ -56,6 +57,10 @@ interface PlanningRigMeta {
   dirZ: number;
   danceTimer: number;
   dancePhase: number;
+}
+
+function computeHpBarY(baseHeight: number, elevationY = 0): number {
+  return (baseHeight * 0.87 + elevationY) * 1.12 + 0.18;
 }
 
 interface DyingUnit {
@@ -217,22 +222,25 @@ export class UnitManager {
         });
         hg.add(rig.root);
         const plen = Math.hypot(slot.x, slot.z) || 1;
+        const isFlying = def.movementType === 'flying' || selfHasCarpet;
+
+        const hpBar = new HpBarSprite(false);
+        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
+        hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, isFlying ? 0.78 : 0);
+        hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
+        hg.add(hpBar.sprite);
+
         this.planningRigs.push({
           rig,
+          hpBar,
           playerIndex: snapshot.self.playerIndex,
           heroUid: h.uid,
-          isFlying: def.movementType === 'flying' || selfHasCarpet,
+          isFlying,
           dirX: -slot.x / plen,
           dirZ: -slot.z / plen,
           danceTimer: 0,
           dancePhase: 0,
         });
-
-        const hpBar = new HpBarSprite(false);
-        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[h.star]);
-        hpBar.sprite.position.y = rig.baseHeight + 0.35;
-        hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
-        hg.add(hpBar.sprite);
 
         // Crisp 6-sided HEX selection ring
         if (isSelected) {
@@ -314,22 +322,25 @@ export class UnitManager {
         });
         ghost.add(rig.root);
         const glen = Math.hypot(slot.x, slot.z) || 1;
+        const isEnemyFlying = def.movementType === 'flying' || carpetOwners.has(enemy.id);
+
+        const hpBar = new HpBarSprite(false);
+        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[gh.star]);
+        hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, isEnemyFlying ? 0.78 : 0);
+        hpBar.update(estMaxHp, estMaxHp, enemy.color, gh.star, Boolean(gh.artifactId), false, false);
+        ghost.add(hpBar.sprite);
+
         this.planningRigs.push({
           rig,
+          hpBar,
           playerIndex: enemy.playerIndex,
           heroUid: gh.uid,
-          isFlying: def.movementType === 'flying' || carpetOwners.has(enemy.id),
+          isFlying: isEnemyFlying,
           dirX: -slot.x / glen,
           dirZ: -slot.z / glen,
           danceTimer: 0,
           dancePhase: 0,
         });
-
-        const hpBar = new HpBarSprite(false);
-        const estMaxHp = Math.round(def.stats.hp * BALANCE.starHpMult[gh.star]);
-        hpBar.sprite.position.y = rig.baseHeight + 0.35;
-        hpBar.update(estMaxHp, estMaxHp, enemy.color, gh.star, Boolean(gh.artifactId), false, false);
-        ghost.add(hpBar.sprite);
 
         const hit = new THREE.Mesh(
           new THREE.CylinderGeometry(1.5, 1.5, rig.baseHeight + 0.5, 8),
@@ -405,7 +416,7 @@ export class UnitManager {
 
         const hasItem = Boolean(u.artifactId);
         const hpBar = new HpBarSprite(isSum);
-        hpBar.sprite.position.y = rig.baseHeight + 0.35;
+        hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, u.isFlying ? 0.92 : 0);
         hpBar.update(u.hp, u.maxHp, colorHex, u.star, hasItem, isSum);
         rig.root.add(hpBar.sprite);
 
@@ -586,12 +597,14 @@ export class UnitManager {
           rig.spriteMesh.position.y = rig.baseHeight * 0.48 + hop;
           rig.spriteMesh.rotation.z = wiggle;
           rig.spriteMesh.scale.set(rig.baseHeight * (1 + hop * 0.1), rig.baseHeight * (1 - hop * 0.06), 1);
+          meta.hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, hop);
         } else {
           applyRawSpriteFacing(rig, meta.dirX, meta.dirZ, camRightX, camRightZ, 0.08);
           rig.spriteMesh.rotation.z = 0;
           const hoverY = meta.isFlying ? 0.78 + breath * 0.14 : 0;
           rig.spriteMesh.position.y = rig.baseHeight * 0.48 + hoverY;
           rig.spriteMesh.scale.set(rig.baseHeight, rig.baseHeight * (1 + breath * 0.012), 1);
+          meta.hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, hoverY);
           (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = rig.isGhost
             ? 0.22
             : meta.isFlying
@@ -643,7 +656,7 @@ export class UnitManager {
           ? vis.flightHeight + Math.sin(timeSec * 2.9 + vis.animSeed) * 0.14 + danceHop
           : vis.flightHeight + Math.abs(Math.sin(timeSec * 6.8 + vis.animSeed)) * 0.08 * vis.moveAmount + danceHop;
       (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = vis.isFlying ? 0.55 : 0.88;
-      vis.hpBar.sprite.position.y = rig.baseHeight + 0.35 + vis.flightHeight;
+      vis.hpBar.sprite.position.y = computeHpBarY(rig.baseHeight, vis.flightHeight);
 
       // Weighty Battle Brothers attack curve: windup -> hit-stop impact lunge -> settle
       let offsetX = 0;

@@ -324,11 +324,11 @@ function buildSpriteShaderMaterial(
       uMap: { value: tex },
       uAlphaTest: { value: isGhost ? 0.22 : 0.42 },
       uOpacity: { value: isGhost ? 0.46 : 1.0 },
-      uTint: { value: new THREE.Color(isLegacySprite ? 0xc2cad4 : 0xe0e6ed) },
-      uDesat: { value: isGhost ? 0.62 : isLegacySprite ? 0.30 : 0.08 },
+      uTint: { value: new THREE.Color(isLegacySprite ? 0xcad2dc : 0xf4f6f8) },
+      uDesat: { value: isGhost ? 0.62 : isLegacySprite ? 0.25 : 0.04 },
       uContrast: { value: isLegacySprite ? 1.06 : 1.04 },
-      uGroundAo: { value: isGhost ? 0.15 : 0.32 },
-      uRimColor: { value: new THREE.Color(0x9fb8d1) },
+      uGroundAo: { value: isGhost ? 0.15 : 0.24 },
+      uRimColor: { value: new THREE.Color(0xd8e4f0) },
       uRimStrength: { value: isGhost ? 0.35 : 0.16 },
       uEmissive: { value: new THREE.Color(0x000000) },
       uEmissiveIntensity: { value: 0.0 },
@@ -376,11 +376,18 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
 
   const root = new THREE.Group();
 
+  const TOWERING_HERO_SIZE: Partial<Record<string, number>> = {
+    light_titan: 5.40,
+    dark_devil: 5.15,
+    dark_orc: 4.90,
+  };
+  const toweringSize = !isSummon ? TOWERING_HERO_SIZE[heroDefId] : undefined;
+  const isTowering = toweringSize !== undefined;
   const isBig =
+    isTowering ||
     heroDefId.includes('dragon') ||
     heroDefId === 'light_catapult' ||
     heroDefId === 'light_archangel' ||
-    heroDefId === 'light_titan' ||
     heroDefId === 'undead_wraith';
   const isFloating = isSummon
     ? summonKind === 'imp'
@@ -397,7 +404,8 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   const starScale = star === 3 ? 1.26 : star === 2 ? 1.11 : 1.0;
   // Slightly larger canvas headroom on 3-pose battle sprites so weapon swings stay proportional
   const poseHeightBoost = isUpgradedArt ? 1.14 : 1.0;
-  const baseHeight = (isSummon ? 2.15 : isBig ? 4.35 : 3.25) * starScale * poseHeightBoost;
+  const unitSize = isSummon ? 2.15 : toweringSize ?? (isBig ? 4.35 : 3.25);
+  const baseHeight = unitSize * starScale * poseHeightBoost;
 
   // Soft radial contact AO shadow directly under boots
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -410,7 +418,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   const shadowDisc = new THREE.Mesh(sharedShadowGeo, shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.055;
-  shadowDisc.scale.setScalar((isBig ? 1.45 : isSummon ? 0.68 : 1.02) * starScale);
+  shadowDisc.scale.setScalar((isTowering ? 1.50 : isBig ? 1.45 : isSummon ? 0.68 : 1.02) * starScale);
   root.add(shadowDisc);
 
   // Forged dark-iron tactical medallion base with muted team band & star accent
@@ -424,7 +432,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
   const baseMedallion = new THREE.Mesh(sharedBaseDiscGeo, baseMedallionMat);
   baseMedallion.rotation.x = -Math.PI / 2;
   baseMedallion.position.y = 0.07;
-  baseMedallion.scale.setScalar((isBig ? 1.32 : isSummon ? 0.62 : 0.94) * starScale);
+  baseMedallion.scale.setScalar((isTowering ? 1.38 : isBig ? 1.32 : isSummon ? 0.62 : 0.94) * starScale);
   root.add(baseMedallion);
 
   // Upright camera-facing billboard
@@ -480,7 +488,7 @@ export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
 
   // Stun stars above head
   const stunStars = new THREE.Group();
-  stunStars.position.y = baseHeight + 0.12;
+  stunStars.position.y = baseHeight * 0.94;
   stunStars.visible = false;
   for (let i = 0; i < 3; i++) {
     const a = (i * Math.PI * 2) / 3;
