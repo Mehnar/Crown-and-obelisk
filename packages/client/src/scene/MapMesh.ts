@@ -752,6 +752,7 @@ export class MapMesh {
   private mapObjectsKey = '';
   private slotsKey = '';
   private routesKey = '';
+  private newUnitArrowMats: THREE.MeshBasicMaterial[] = [];
 
   private obeliskBillboard: THREE.Group;
   private obeliskRing: THREE.Mesh;
@@ -1453,6 +1454,54 @@ export class MapMesh {
     return { x: 0, z: 0, ringR: snapshot.map.obeliskCaptureRadius };
   }
 
+  private buildRouteRibbonGeo(pts: Vec2[], isFlying: boolean, baseY: number, halfWidth: number): THREE.BufferGeometry {
+    const sampled: Array<{ x: number; y: number; z: number }> = [];
+    if (isFlying && pts.length >= 2) {
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      const steps = 14;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        sampled.push({
+          x: a.x + (b.x - a.x) * t,
+          y: 0.72 + Math.sin(t * Math.PI) * 1.45,
+          z: a.z + (b.z - a.z) * t,
+        });
+      }
+    } else {
+      for (const p of pts) {
+        sampled.push({ x: p.x, y: baseY, z: p.z });
+      }
+    }
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i < sampled.length; i++) {
+      const prev = sampled[Math.max(0, i - 1)];
+      const next = sampled[Math.min(sampled.length - 1, i + 1)];
+      let dx = next.x - prev.x;
+      let dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      dx /= len;
+      dz /= len;
+      const nx = -dz * halfWidth;
+      const nz = dx * halfWidth;
+      const cur = sampled[i];
+      positions.push(cur.x + nx, cur.y, cur.z + nz);
+      positions.push(cur.x - nx, cur.y, cur.z - nz);
+      if (i > 0) {
+        const b = (i - 1) * 2;
+        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   public updateRouteArrows(
     snapshot: ClientSnapshot,
     selectedHeroUids: Set<string>,
@@ -1460,6 +1509,7 @@ export class MapMesh {
     if (snapshot.phase !== 'PLANNING') {
       if (this.routesKey !== '') {
         this.routesKey = '';
+        this.newUnitArrowMats = [];
         clearAndDisposeGroup(this.arrowsGroup);
       }
       return;
@@ -1473,17 +1523,19 @@ export class MapMesh {
       `${snapshot.map.seed}|${snapshot.round}|${snapshot.self.playerIndex}|${ownsCarpet ? 1 : 0}|${selKey}|` +
       snapshot.self.heroes
         .filter((s) => s.slotIndex !== null)
-        .map((s) => `${s.uid}:${s.slotIndex}:${JSON.stringify(s.waypoints ?? [])}`)
+        .map((s) => `${s.uid}:${s.slotIndex}:${s.purchasedThisRound ? 1 : 0}:${JSON.stringify(s.waypoints ?? [])}`)
         .join(',');
     if (newKey === this.routesKey) return;
     this.routesKey = newKey;
 
+    this.newUnitArrowMats = [];
     clearAndDisposeGroup(this.arrowsGroup);
 
     const corner = snapshot.map.corners[snapshot.self.playerIndex];
     if (!corner) return;
 
     const drawnBadges = new Set<string>();
+    const drawnNewRings = new Set<string>();
 
     for (const h of snapshot.self.heroes) {
       if (h.slotIndex === null) continue;
@@ -1492,6 +1544,7 @@ export class MapMesh {
       if (!slot || !def) continue;
 
       const isSelected = selectedHeroUids.has(h.uid);
+      const isNewUnit = Boolean(h.purchasedThisRound);
       const isFlying = def.movementType === 'flying' || ownsCarpet;
       const wps: WaypointTarget[] =
         h.waypoints && h.waypoints.length > 0 ? h.waypoints.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' }];
@@ -1505,21 +1558,50 @@ export class MapMesh {
       for (let wi = 0; wi < wps.length; wi++) {
         const wp = wps[wi];
         const target = this.resolveWpPos(snapshot, wp);
-        const color = wi === 0 ? (isFlying ? 0x38bdf8 : WP_COLORS[0]) : WP_COLORS[wi % WP_COLORS.length];
-        const opacity = isSelected ? 0.96 : 0.48;
+        const color = isNewUnit
+          ? wi === 0
+            ? 0xff5e1a
+            : 0xff9f1c
+          : wi === 0
+            ? isFlying
+              ? 0x38bdf8
+              : WP_COLORS[0]
+            : WP_COLORS[wi % WP_COLORS.length];
+        const opacity = isNewUnit ? 0.98 : isSelected ? 0.96 : 0.48;
 
         const pts: Vec2[] = isFlying
           ? [{ x: curX, z: curZ }, { x: target.x, z: target.z }]
           : computeClientPreviewPath(snapshot.map, curX, curZ, target.x, target.z);
 
         const segMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
+        if (isNewUnit) {
+          segMat.userData.baseOpacity = 0.98;
+          this.newUnitArrowMats.push(segMat);
+        }
         const segLenTotal = pts.reduce(
           (acc, p, idx) => (idx === 0 ? 0 : acc + Math.hypot(p.x - pts[idx - 1].x, p.z - pts[idx - 1].z)),
           0,
         );
 
+        if (isNewUnit && pts.length >= 2 && segLenTotal > 1.2) {
+          const ribbonMat = new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          ribbonMat.userData.baseOpacity = 0.62;
+          this.newUnitArrowMats.push(ribbonMat);
+          const ribbon = new THREE.Mesh(
+            this.buildRouteRibbonGeo(pts, isFlying, wi === 0 ? 0.2 : 0.24, 0.24),
+            ribbonMat,
+          );
+          this.arrowsGroup.add(ribbon);
+        }
+
         if (segLenTotal > 2.2) {
-          const stepDist = isSelected ? 2.7 : 4.2;
+          const stepDist = isNewUnit ? 2.2 : isSelected ? 2.7 : 4.2;
           let accum = stepDist * 0.6;
           for (let si = 1; si < pts.length; si++) {
             const a = pts[si - 1];
@@ -1536,7 +1618,11 @@ export class MapMesh {
                 ? 0.9 + Math.sin(Math.min(1, t) * Math.PI) * 1.45
                 : wi === 0 ? 0.28 : 0.34;
               const cone = new THREE.Mesh(
-                new THREE.ConeGeometry(isSelected ? 0.44 : 0.32, isSelected ? 1.0 : 0.72, 3),
+                new THREE.ConeGeometry(
+                  isNewUnit ? 0.54 : isSelected ? 0.44 : 0.32,
+                  isNewUnit ? 1.24 : isSelected ? 1.0 : 0.72,
+                  3,
+                ),
                 segMat,
               );
               cone.scale.set(1.0, 1.0, 0.32);
@@ -1550,14 +1636,48 @@ export class MapMesh {
           }
         }
 
+        // Bright glowing target ring for new units even when unselected
+        if (isNewUnit && !isSelected) {
+          const nk = `${wi}:${Math.round(target.x)}:${Math.round(target.z)}`;
+          if (!drawnNewRings.has(nk)) {
+            drawnNewRings.add(nk);
+            const newRingMat = new THREE.MeshBasicMaterial({
+              color: 0xff6b1a,
+              transparent: true,
+              opacity: 0.88,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            });
+            newRingMat.userData.baseOpacity = 0.88;
+            this.newUnitArrowMats.push(newRingMat);
+            const newRing = new THREE.Mesh(
+              new THREE.RingGeometry(Math.max(1.25, target.ringR - 0.45), Math.max(1.75, target.ringR + 0.22), 32),
+              newRingMat,
+            );
+            newRing.rotation.x = -Math.PI / 2;
+            newRing.position.set(target.x, 0.18 + wi * 0.04, target.z);
+            this.arrowsGroup.add(newRing);
+          }
+        }
+
         // Numbered ①..④ waypoint ring & sprite badge for selected heroes
         if (isSelected) {
           const bk = `${wi}:${Math.round(target.x)}:${Math.round(target.z)}`;
           if (!drawnBadges.has(bk)) {
             drawnBadges.add(bk);
+            const ringMat = new THREE.MeshBasicMaterial({
+              color,
+              transparent: true,
+              opacity: isNewUnit ? 0.92 : 0.78,
+              side: THREE.DoubleSide,
+            });
+            if (isNewUnit) {
+              ringMat.userData.baseOpacity = 0.92;
+              this.newUnitArrowMats.push(ringMat);
+            }
             const ring = new THREE.Mesh(
               new THREE.RingGeometry(Math.max(1.2, target.ringR - 0.5), Math.max(1.6, target.ringR + 0.1), 32),
-              new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+              ringMat,
             );
             ring.rotation.x = -Math.PI / 2;
             ring.position.set(target.x, 0.16 + wi * 0.04, target.z);
@@ -1565,7 +1685,7 @@ export class MapMesh {
 
             const badge = new THREE.Sprite(
               new THREE.SpriteMaterial({
-                map: getBadgeTexture(String(wi + 1), WP_HEX[wi % WP_HEX.length]),
+                map: getBadgeTexture(String(wi + 1), isNewUnit ? '#ff6b1a' : WP_HEX[wi % WP_HEX.length]),
                 transparent: true,
                 depthTest: false,
               }),
@@ -1614,6 +1734,14 @@ export class MapMesh {
 
     const s = Math.max(0.01, ownerPlayerIndex !== null ? 1 : progress);
     this.obeliskProgressMesh.scale.set(s, 1, s);
+
+    if (this.newUnitArrowMats.length > 0) {
+      const pulse = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(timeSec * 6.0));
+      for (const m of this.newUnitArrowMats) {
+        const base = (m.userData.baseOpacity as number | undefined) ?? 0.96;
+        m.opacity = base * pulse;
+      }
+    }
 
     // Rotate neutral object billboards & update capture rings
     const stateById = new Map((mapObjectStates ?? []).map((st) => [st.id, st]));

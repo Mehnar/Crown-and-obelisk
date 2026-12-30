@@ -57,6 +57,8 @@ interface PlanningRigMeta {
   dirZ: number;
   danceTimer: number;
   dancePhase: number;
+  newBaseDisc?: THREE.Mesh;
+  newBaseRing?: THREE.Mesh;
 }
 
 function computeHpBarY(baseHeight: number, elevationY = 0): number {
@@ -175,7 +177,7 @@ export class UnitManager {
     const selKey = [...selectedHeroUids].sort().join(',');
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
-      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
+      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.purchasedThisRound ? 1 : 0}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
       .join(',');
     const enemyPart = snapshot.players
       .filter((p) => p.id !== snapshot.self.id && p.alive)
@@ -230,6 +232,39 @@ export class UnitManager {
         hpBar.update(estMaxHp, estMaxHp, snapshot.self.color, h.star, Boolean(h.artifactId), false, isSelected);
         hg.add(hpBar.sprite);
 
+        let newBaseDisc: THREE.Mesh | undefined;
+        let newBaseRing: THREE.Mesh | undefined;
+        if (h.purchasedThisRound) {
+          newBaseDisc = new THREE.Mesh(
+            new THREE.CircleGeometry(1.38, 6),
+            new THREE.MeshBasicMaterial({
+              color: 0xff6b1a,
+              transparent: true,
+              opacity: 0.36,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            }),
+          );
+          newBaseDisc.rotation.x = -Math.PI / 2;
+          newBaseDisc.rotation.z = selfCorner.angle;
+          newBaseDisc.position.y = 0.08;
+          hg.add(newBaseDisc);
+
+          newBaseRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.30, 1.68, 6),
+            new THREE.MeshBasicMaterial({
+              color: 0xff7a18,
+              transparent: true,
+              opacity: 0.96,
+              side: THREE.DoubleSide,
+            }),
+          );
+          newBaseRing.rotation.x = -Math.PI / 2;
+          newBaseRing.rotation.z = selfCorner.angle;
+          newBaseRing.position.y = 0.11;
+          hg.add(newBaseRing);
+        }
+
         this.planningRigs.push({
           rig,
           hpBar,
@@ -240,6 +275,8 @@ export class UnitManager {
           dirZ: -slot.z / plen,
           danceTimer: 0,
           dancePhase: 0,
+          newBaseDisc,
+          newBaseRing,
         });
 
         // Crisp 6-sided HEX selection ring
@@ -587,6 +624,14 @@ export class UnitManager {
         const rig = meta.rig;
         rig.billboard.rotation.y = cameraYaw;
         const breath = Math.sin(timeSec * 2.1 + i * 0.8);
+
+        if (meta.newBaseRing && meta.newBaseDisc) {
+          const p = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + i * 0.9);
+          const sc = 1.0 + p * 0.08;
+          meta.newBaseRing.scale.set(sc, sc, 1);
+          (meta.newBaseRing.material as THREE.MeshBasicMaterial).opacity = 0.72 + p * 0.28;
+          (meta.newBaseDisc.material as THREE.MeshBasicMaterial).opacity = 0.22 + p * 0.22;
+        }
 
         if (meta.danceTimer > 0) {
           meta.danceTimer = Math.max(0, meta.danceTimer - dt);
