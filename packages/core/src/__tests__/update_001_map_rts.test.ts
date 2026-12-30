@@ -497,8 +497,8 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     const otherGroundTile = map.hexTiles.find(
       (t) =>
         nav.isNavPassable(t) &&
-        Math.hypot(t.x - g1.x, t.z - g1.z) > 4.0 &&
-        Math.hypot(t.x - g1.x, t.z - g1.z) < 6.8 &&
+        Math.hypot(t.x - g1.x, t.z - g1.z) > 3.5 &&
+        Math.hypot(t.x - g1.x, t.z - g1.z) <= 5.3 &&
         !nav.doesSegmentCrossRiver(g1.x, g1.z, t.x, t.z),
     )!;
     eGround.x = otherGroundTile.x;
