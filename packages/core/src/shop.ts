@@ -226,9 +226,9 @@ export function resolveAutoMerges(player: PlayerState): string[] {
       }
       if (survivor.slotIndex === null) {
         survivor.squadId = null;
+        survivor.purchasedThisRound = true;
       }
 
-      survivor.purchasedThisRound = true;
       player.lastMergedUid = survivor.uid;
       player.mergeSeq += 1;
       mergedUids.push(survivor.uid);

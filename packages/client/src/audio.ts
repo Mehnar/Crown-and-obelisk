@@ -86,6 +86,17 @@ export class SoundEngine {
     });
   }
 
+  public countdownTick(secondsLeft: number): void {
+    if (secondsLeft > 3) {
+      this.tone(660, 620, 0.08, 'triangle', 0.09);
+      setTimeout(() => this.tone(880, 840, 0.05, 'sine', 0.045), 18);
+    } else {
+      const pitch = secondsLeft === 1 ? 1046.5 : secondsLeft === 2 ? 932.33 : 830.61;
+      this.tone(150, 75, 0.14, 'triangle', 0.13);
+      this.tone(pitch, pitch * 1.02, 0.18, 'triangle', 0.12);
+    }
+  }
+
   private tone(
     fromFreq: number,
     toFreq: number,

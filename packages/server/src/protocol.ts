@@ -9,6 +9,8 @@ export interface LobbyPlayerSlot {
   isBot: boolean;
   connected: boolean;
   isHost: boolean;
+  ready: boolean;
+  inLobby: boolean;
 }
 
 export interface LobbyState {
@@ -24,11 +26,13 @@ export type C2SMessage =
   | { type: 'join_room'; roomCode: string; name: string; faction?: CitadelFactionId; sessionToken?: string }
   | { type: 'reconnect'; roomCode: string; sessionToken: string }
   | { type: 'set_faction'; faction: CitadelFactionId }
+  | { type: 'set_lobby_ready'; ready: boolean }
   | { type: 'set_player_count'; playerCount: 2 | 3 | 4 }
   | { type: 'add_bot' }
   | { type: 'set_slot_faction'; slotIndex: number; faction: CitadelFactionId }
   | { type: 'toggle_bot'; slotIndex: number }
   | { type: 'start_match' }
+  | { type: 'return_to_lobby' }
   | { type: 'restart_match' }
   | { type: 'planning_cmd'; cmd: PlanningCommand }
   | { type: 'battle_cmd'; cmd: BattleCommand }

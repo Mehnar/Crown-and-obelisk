@@ -134,6 +134,9 @@ wss.on('connection', (ws) => {
     if (msg.type === 'set_faction') {
       const err = room.setFaction(playerId, msg.faction);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
+    } else if (msg.type === 'set_lobby_ready') {
+      const err = room.setLobbyReady(playerId, msg.ready);
+      if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
     } else if (msg.type === 'set_player_count') {
       const err = room.setPlayerCount(playerId, msg.playerCount);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
@@ -149,8 +152,8 @@ wss.on('connection', (ws) => {
     } else if (msg.type === 'start_match') {
       const err = room.startMatch(playerId);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
-    } else if (msg.type === 'restart_match') {
-      const err = room.restartMatch(playerId);
+    } else if (msg.type === 'return_to_lobby' || msg.type === 'restart_match') {
+      const err = room.returnToLobby(playerId);
       if (err) room.sendTo(playerId, { type: 'toast', level: 'warn', text: err });
     } else if (msg.type === 'planning_cmd') {
       room.handlePlanningCmd(playerId, msg.cmd);

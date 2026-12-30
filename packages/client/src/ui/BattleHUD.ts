@@ -1,6 +1,6 @@
 import { BALANCE, CITADEL_MAP, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
 import type { CitadelFactionId, ClassId, FactionId } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, HeroDamageStat } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, HeroDamageStat, LobbyState } from '../clientTypes.js';
 import { classIcon, factionIcon, mergeStars } from './icons.js';
 
 export interface BattleHudCallbacks {
@@ -201,6 +201,7 @@ export class BattleHUD {
           </h1>
           <p style="font-size:16px;">Победитель матча: <strong style="color:${winner?.color ?? '#fff'}">${winner?.name ?? 'Ничья'}</strong></p>
           <p style="font-size:14px;color:var(--text-muted);">Сыграно раундов: ${snapshot.round}</p>
+          <div id="co-gameover-lobby-hint" class="gameover-lobby-hint" style="display:none;"></div>
           <div style="display:flex;gap:8px;justify-content:center;">
             <button id="co-restart" class="btn btn-gold" style="flex:1;padding:12px;font-size:15px;">Сыграть ещё раз</button>
             <button id="co-gameover-leave" class="btn" style="flex:1;padding:12px;font-size:15px;">В главное меню</button>
@@ -212,6 +213,24 @@ export class BattleHUD {
     } else {
       this.gameoverEl.style.display = 'none';
     }
+  }
+
+  public updateGameOverLobbyHint(lobby: LobbyState | null, myPlayerId: string | null): void {
+    const hintEl = this.gameoverEl.querySelector<HTMLElement>('#co-gameover-lobby-hint');
+    if (!hintEl) return;
+    if (!lobby || lobby.started) {
+      hintEl.style.display = 'none';
+      return;
+    }
+    const humans = lobby.slots.filter((s) => s.playerId !== null && !s.isBot && s.connected);
+    const waitingInLobby = humans.filter((s) => s.inLobby && s.playerId !== myPlayerId);
+    if (waitingInLobby.length === 0) {
+      hintEl.style.display = 'none';
+      return;
+    }
+    const names = waitingInLobby.map((s) => s.name).join(', ');
+    hintEl.textContent = `В лобби уже ждут (${waitingInLobby.length}/${humans.length}): ${names} — нажмите «Сыграть ещё раз»`;
+    hintEl.style.display = 'block';
   }
 
   public updateFromBattleFrame(snapshot: ClientSnapshot, frame: BattleFrame): void {

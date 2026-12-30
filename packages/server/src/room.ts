@@ -20,6 +20,8 @@ interface RoomSlot {
   faction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
+  ready: boolean;
+  inLobby: boolean;
 }
 
 const VALID_FACTIONS: ReadonlySet<CitadelFactionId> = new Set(['light', 'dark', 'undead', 'arcane']);
@@ -60,6 +62,8 @@ export class GameRoom {
           faction: sanitizeFaction(hostFaction, defFaction),
           isBot: false,
           connected: true,
+          ready: false,
+          inLobby: true,
         });
       } else {
         this.slots.push({
@@ -70,6 +74,8 @@ export class GameRoom {
           faction: defFaction,
           isBot: false,
           connected: false,
+          ready: false,
+          inLobby: false,
         });
       }
     }
@@ -89,6 +95,8 @@ export class GameRoom {
         isBot: s.isBot,
         connected: s.connected,
         isHost: s.playerId === this.hostPlayerId,
+        ready: s.isBot ? true : s.ready,
+        inLobby: s.isBot ? true : s.inLobby,
       })),
     };
   }
@@ -106,7 +114,10 @@ export class GameRoom {
       if (client.ws === ws) {
         this.clients.delete(pid);
         const slot = this.slots.find((s) => s.playerId === pid);
-        if (slot && !slot.isBot) slot.connected = false;
+        if (slot && !slot.isBot) {
+          slot.connected = false;
+          if (!this.engine) slot.ready = false;
+        }
         const p = this.engine?.getPlayer(pid);
         if (p) p.connected = false;
         this.broadcastLobby();
@@ -127,17 +138,22 @@ export class GameRoom {
     this.clients.delete(playerId);
     const slot = this.slots.find((s) => s.playerId === playerId);
 
-    if (!this.engine) {
+    if (!this.engine || this.engine.state.phase === 'GAME_OVER') {
       if (slot) {
         slot.playerId = null;
         slot.sessionToken = null;
         slot.isBot = false;
         slot.connected = false;
+        slot.ready = false;
+        slot.inLobby = false;
         slot.name = `Пустой слот ${slot.slotIndex + 1}`;
       }
       if (this.hostPlayerId === playerId) {
         const nextHuman = this.slots.find((s) => s.playerId && !s.isBot && s.connected);
-        if (nextHuman && nextHuman.playerId) this.hostPlayerId = nextHuman.playerId;
+        if (nextHuman && nextHuman.playerId) {
+          this.hostPlayerId = nextHuman.playerId;
+          nextHuman.ready = false;
+        }
       }
       if (this.clients.size === 0) return { shouldDestroy: true };
       this.broadcastLobby();
@@ -151,6 +167,12 @@ export class GameRoom {
       slot.isBot = true;
       slot.sessionToken = null;
       slot.connected = true;
+      slot.ready = true;
+      slot.inLobby = true;
+    }
+    if (this.hostPlayerId === playerId) {
+      const nextHuman = this.slots.find((s) => s.playerId && !s.isBot && s.connected);
+      if (nextHuman && nextHuman.playerId) this.hostPlayerId = nextHuman.playerId;
     }
     const p = this.engine.getPlayer(playerId);
     if (p) {
@@ -183,6 +205,8 @@ export class GameRoom {
     slot.faction = sanitizeFaction(faction, DEFAULT_SLOT_FACTIONS[slot.slotIndex % DEFAULT_SLOT_FACTIONS.length]);
     slot.isBot = false;
     slot.connected = true;
+    slot.ready = false;
+    slot.inLobby = true;
     return { playerId, slotIndex: slot.slotIndex };
   }
 
@@ -191,7 +215,22 @@ export class GameRoom {
     if (!VALID_FACTIONS.has(faction)) return 'Неизвестная фракция.';
     const slot = this.slots.find((s) => s.playerId === playerId);
     if (!slot) return 'Игрок не найден.';
-    slot.faction = faction;
+    if (slot.faction !== faction) {
+      slot.faction = faction;
+      slot.ready = false;
+    }
+    slot.inLobby = true;
+    this.broadcastLobby();
+    return null;
+  }
+
+  public setLobbyReady(playerId: string, ready: boolean): string | null {
+    if (this.engine !== null) return 'Матч уже начался.';
+    const slot = this.slots.find((s) => s.playerId === playerId && !s.isBot);
+    if (!slot) return 'Игрок не найден.';
+    if (playerId === this.hostPlayerId) return null;
+    slot.inLobby = true;
+    slot.ready = Boolean(ready);
     this.broadcastLobby();
     return null;
   }
@@ -246,6 +285,8 @@ export class GameRoom {
           faction: DEFAULT_SLOT_FACTIONS[i % DEFAULT_SLOT_FACTIONS.length],
           isBot: false,
           connected: false,
+          ready: false,
+          inLobby: false,
         });
       }
     } else {
@@ -276,6 +317,8 @@ export class GameRoom {
           faction: DEFAULT_SLOT_FACTIONS[idx % DEFAULT_SLOT_FACTIONS.length],
           isBot: false,
           connected: false,
+          ready: false,
+          inLobby: false,
         });
       }
       this.slots = nextSlots;
@@ -302,6 +345,8 @@ export class GameRoom {
         faction: DEFAULT_SLOT_FACTIONS[idx % DEFAULT_SLOT_FACTIONS.length],
         isBot: false,
         connected: false,
+        ready: false,
+        inLobby: false,
       };
       this.slots.push(slot);
     }
@@ -315,6 +360,8 @@ export class GameRoom {
     slot.name = botName;
     slot.faction = botFaction;
     slot.connected = true;
+    slot.ready = true;
+    slot.inLobby = true;
     this.broadcastLobby();
     return null;
   }
@@ -344,6 +391,8 @@ export class GameRoom {
       slot.sessionToken = null;
       slot.name = `Пустой слот ${slot.slotIndex + 1}`;
       slot.connected = false;
+      slot.ready = false;
+      slot.inLobby = false;
     } else if (!slot.playerId) {
       const botName = this.pickUniqueBotName();
       const botFaction = this.pickBotFaction(slot.slotIndex);
@@ -353,6 +402,16 @@ export class GameRoom {
       slot.name = botName;
       slot.faction = botFaction;
       slot.connected = true;
+      slot.ready = true;
+      slot.inLobby = true;
+    } else if (!slot.connected) {
+      slot.playerId = null;
+      slot.sessionToken = null;
+      slot.isBot = false;
+      slot.connected = false;
+      slot.ready = false;
+      slot.inLobby = false;
+      slot.name = `Пустой слот ${slot.slotIndex + 1}`;
     } else {
       return 'Слот занят живым игроком.';
     }
@@ -362,9 +421,26 @@ export class GameRoom {
 
   public startMatch(requesterId: string): string | null {
     if (requesterId !== this.hostPlayerId) return 'Только хост может начать игру.';
+    if (this.engine !== null) return 'Матч уже идёт.';
     const filled = this.slots.filter((s) => s.playerId !== null);
     if (filled.length < 2) {
       return 'Нужно минимум 2 участника (добавьте бота или пригласите друзей).';
+    }
+
+    const otherHumans = this.slots.filter(
+      (s) => s.playerId !== null && !s.isBot && s.playerId !== this.hostPlayerId,
+    );
+    const offline = otherHumans.find((s) => !s.connected);
+    if (offline) {
+      return `Игрок ${offline.name} не в сети. Дождитесь переподключения или уберите слот.`;
+    }
+    const notInLobby = otherHumans.find((s) => !s.inLobby);
+    if (notInLobby) {
+      return `Игрок ${notInLobby.name} ещё не вернулся в лобби.`;
+    }
+    const notReady = otherHumans.find((s) => !s.ready);
+    if (notReady) {
+      return `Не все игроки готовы (ждём: ${notReady.name}).`;
     }
 
     // Fill any empty slots automatically with bots so match shape matches playerCount
@@ -377,7 +453,14 @@ export class GameRoom {
         slot.name = botName;
         slot.faction = botFaction;
         slot.connected = true;
+        slot.ready = true;
+        slot.inLobby = true;
       }
+    }
+
+    for (const slot of this.slots) {
+      slot.inLobby = false;
+      slot.ready = slot.isBot;
     }
 
     this.engine = new MatchEngine(
@@ -396,11 +479,36 @@ export class GameRoom {
     return null;
   }
 
+  public returnToLobby(requesterId: string): string | null {
+    const slot = this.slots.find((s) => s.playerId === requesterId && !s.isBot);
+    if (!slot) return 'Игрок не найден.';
+
+    if (this.engine !== null) {
+      if (this.engine.state.phase !== 'GAME_OVER') {
+        return 'Вернуться в лобби можно только после завершения матча.';
+      }
+      this.stopLoop();
+      this.engine = null;
+      for (const s of this.slots) {
+        if (s.isBot) {
+          s.playerId = `bot_${s.slotIndex}`;
+          s.connected = true;
+          s.ready = true;
+          s.inLobby = true;
+        } else {
+          s.ready = false;
+          s.inLobby = false;
+        }
+      }
+    }
+
+    slot.inLobby = true;
+    this.broadcastLobby();
+    return null;
+  }
+
   public restartMatch(requesterId: string): string | null {
-    if (requesterId !== this.hostPlayerId) return 'Только хост может перезапустить матч.';
-    this.stopLoop();
-    this.engine = null;
-    return this.startMatch(requesterId);
+    return this.returnToLobby(requesterId);
   }
 
   public handlePlanningCmd(playerId: string, cmd: PlanningCommand): void {
@@ -501,9 +609,11 @@ export class GameRoom {
     const prevPhase = this.engine.state.phase;
 
     if (prevPhase === 'PLANNING') {
+      const prevWhole = Math.ceil(this.engine.state.phaseTimerSec);
       const changed = this.engine.tickPlanning(BATTLE_DT);
+      const nextWhole = Math.ceil(this.engine.state.phaseTimerSec);
       this.snapshotAccum += BATTLE_DT;
-      if (changed || this.snapshotAccum >= 1.0) {
+      if (changed || nextWhole !== prevWhole || this.snapshotAccum >= 1.0) {
         this.snapshotAccum = 0;
         this.broadcastSnapshots();
       }
@@ -585,6 +695,7 @@ export class RoomManager {
     if (existingToken) {
       const existing = room.findByToken(existingToken);
       if (existing && existing.playerId) {
+        if (!room.engine) existing.inLobby = true;
         this.bindSocket(ws, room, existing.playerId, existingToken);
         room.sendTo(existing.playerId, {
           type: 'joined',
