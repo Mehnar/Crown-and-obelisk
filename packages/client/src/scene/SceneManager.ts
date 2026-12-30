@@ -824,16 +824,18 @@ export class SceneManager {
       this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.downMouse = { x: e.clientX, y: e.clientY };
       this.lastMouse = { x: e.clientX, y: e.clientY };
-      this.downButton = e.button;
+      const isMacCtrlPrimary = e.button === 2 && e.ctrlKey && !e.shiftKey;
+      const isPrimaryClick = e.button === 0 || isMacCtrlPrimary;
+      this.downButton = isMacCtrlPrimary ? 0 : e.button;
       this.dragMoved = false;
       this.updateMouseNdc(e.clientX, e.clientY);
 
-      if (e.button === 2 || e.button === 1) {
+      if (!isPrimaryClick && (e.button === 2 || e.button === 1)) {
         this.isPanDragging = true;
         return;
       }
 
-      if (e.button === 0) {
+      if (isPrimaryClick) {
         if (this.targetingMode) {
           if (this.targetingMode.kind === 'horn') {
             const res = this.resolveHornHover(e.clientX, e.clientY);
@@ -856,14 +858,26 @@ export class SceneManager {
         if (this.currentPhase === 'PLANNING') {
           this.raycaster.setFromCamera(this.mouseNdc, this.camera);
           const heroHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
+          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
           if (heroHits.length > 0) {
             const data = heroHits[0].object.userData as { heroUid: string };
-            if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            if (isMultiMod) {
               this.callbacks.onSelectHeroes([data.heroUid], true);
               return;
             }
             this.dragHeroUid = data.heroUid;
             return;
+          }
+          if (isMultiMod && this.lastSnapshot) {
+            const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+            if (slotHits.length > 0) {
+              const slotIdx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
+              const slotHero = this.lastSnapshot.self.heroes.find((h) => h.slotIndex === slotIdx);
+              if (slotHero) {
+                this.callbacks.onSelectHeroes([slotHero.uid], true);
+                return;
+              }
+            }
           }
           this.isBoxSelecting = true;
         } else {
@@ -925,7 +939,7 @@ export class SceneManager {
             }
           }
           this.callbacks.onSelectHeroes(captured, e.ctrlKey || e.metaKey || e.shiftKey);
-        } else if (!this.dragMoved && e.button === 0 && !this.targetingMode && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+        } else if (!this.dragMoved && (e.button === 0 || (e.button === 2 && this.downButton === 0)) && !this.targetingMode && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
           this.handleLeftClickEmptyPlanning();
         }
         return;
