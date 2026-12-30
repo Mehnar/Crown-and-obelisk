@@ -421,57 +421,12 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
     }
   };
 
-  // Castle hex-cluster courtyards fused with fortified watchtower bastion hexes
-  const towerHexKeys = new Set<string>();
-  for (const corner of map.corners) {
-    const castleTiles = map.hexTiles.filter((t) => t.kind === 'castle' && t.playerIndex === corner.playerIndex);
-    const courtyardTiles: ArenaHexTile[] = [...castleTiles];
-    const courtyardSet = new Set(courtyardTiles.map((t) => `${t.q},${t.r}`));
-    const excludeGridKeys = new Set<string>();
-
-    for (const ct of castleTiles) {
-      if (Math.hypot(ct.x - corner.castlePos.x, ct.z - corner.castlePos.z) <= 3.8) {
-        excludeGridKeys.add(`${ct.q},${ct.r}`);
-      }
-    }
-
-    const bastionCenters: Array<{ u: number; v: number }> = [];
-    for (const tp of corner.towerPositions) {
-      let bestTile: ArenaHexTile | null = null;
-      let bestDist = map.hexRadius * 1.15;
-      for (const t of map.hexTiles) {
-        if (t.kind !== 'arena') continue;
-        const d = Math.hypot(t.x - tp.x, t.z - tp.z);
-        if (d < bestDist) {
-          bestDist = d;
-          bestTile = t;
-        }
-      }
-      if (bestTile) {
-        const key = `${bestTile.q},${bestTile.r}`;
-        if (!courtyardSet.has(key)) {
-          courtyardTiles.push(bestTile);
-          courtyardSet.add(key);
-        }
-        towerHexKeys.add(key);
-        excludeGridKeys.add(key);
-        bastionCenters.push({ u: toU(bestTile.x), v: toV(bestTile.z) });
-      }
-    }
-
-    drawHexClusterFlagstone(courtyardTiles, corner.castlePos.x, corner.castlePos.z, {
-      baseHex: '#82878a',
-      rimHex: '#4f555c',
-      curbHex: '#3b4148',
-      slabStroke: 'rgba(42, 48, 54, 0.38)',
-      innerGridStroke: 'rgba(40, 46, 52, 0.24)',
-      excludeGridKeys,
-      vignetteRadiusWorld: 9.4,
-    });
-
-    for (const bc of bastionCenters) {
-      drawBuildingPlinthHex(bc.u, bc.v);
-    }
+  // Subtle dark grounded shadow bed under exact 7 castle hexes (no harsh black hole, zero sliced neighbor hexes)
+  ctx.fillStyle = '#333a35';
+  for (const t of map.hexTiles) {
+    if (t.kind !== 'castle') continue;
+    drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 1.02);
+    ctx.fill();
   }
 
   // Clear highland river & central moat ring
@@ -672,8 +627,7 @@ function buildIllustratedBattlefieldTexture(map: ArenaMap): THREE.CanvasTexture 
       tile.kind === 'tree' ||
       tile.kind === 'castle' ||
       tile.kind === 'object_pad' ||
-      tile.kind === 'obelisk' ||
-      towerHexKeys.has(`${tile.q},${tile.r}`)
+      tile.kind === 'obelisk'
     ) {
       continue;
     }

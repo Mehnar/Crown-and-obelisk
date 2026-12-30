@@ -14,7 +14,6 @@ interface CastleVisual {
   nameSprite: THREE.Sprite;
   lastNameKey: string;
   shieldDome: THREE.Mesh;
-  baseRing: THREE.Mesh;
   towers: Array<{
     group: THREE.Group;
     billboard: THREE.Group;
@@ -33,10 +32,12 @@ const envTexCache = new Map<string, THREE.Texture>();
 const envDepthMatCache = new Map<string, THREE.MeshDepthMaterial>();
 let contactShadowTex: THREE.CanvasTexture | null = null;
 
+const BUILDING_TEX_VERSION = 'hex2';
+
 function loadEnvTex(name: string): THREE.Texture {
   const existing = envTexCache.get(name);
   if (existing) return existing;
-  const tex = texLoader.load(`/sprites/hd2d/${name}.png`);
+  const tex = texLoader.load(`/sprites/hd2d/${name}.png?v=${BUILDING_TEX_VERSION}`);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -83,7 +84,129 @@ const CASTLE_BY_FACTION: Record<FactionId, string> = {
   dark: 'castle_dark',
   undead: 'castle_undead',
 };
+
+// Exact projective alignment matching the Blender camera (camPitch = 0.80 rad, uncropped 512x512 PNGs).
+// Every castle's 18-edge ground wall footprint locks 0.00px onto 7 hexes; every tower's 6-edge base locks onto 1 hex.
+const CAM_PITCH = 0.80;
+const COS_P = Math.cos(CAM_PITCH);
+const SIN_P = Math.sin(CAM_PITCH);
+
+export const CASTLE_Z_OFF = 5.20;
+const CASTLE_PLANE_W = 14.4;
+const CASTLE_PLANE_H = CASTLE_PLANE_W / COS_P;
+const CASTLE_V_MID = 2.60;
+const CASTLE_CENTER_Y = (CASTLE_V_MID + CASTLE_Z_OFF * SIN_P) / COS_P;
+
+export const TOWER_Z_OFF = 2.00;
+const TOWER_PLANE_W = 6.8;
+const TOWER_PLANE_H = TOWER_PLANE_W / COS_P;
+const TOWER_V_MID = 1.25;
+const TOWER_CENTER_Y = (TOWER_V_MID + TOWER_Z_OFF * SIN_P) / COS_P;
+
+// Calibrated from measured post-processed visTop/vTop of each uncropped sprite
+const CASTLE_LABEL_HEIGHTS: Record<FactionId, { hpY: number; nameY: number }> = {
+  light: { hpY: 19.3, nameY: 21.2 },
+  dark: { hpY: 18.0, nameY: 19.9 },
+  undead: { hpY: 18.3, nameY: 20.2 },
+};
+const TOWER_CRYSTAL_Y = 8.85;
+const TOWER_HP_Y = 9.25;
+
 const DEFAULT_FACTION_BY_INDEX: FactionId[] = ['light', 'dark', 'undead', 'light'];
+
+function getSingleHexPerimeter(hexR: number): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let k = 0; k < 6; k++) {
+    const ang = Math.PI / 6 + (Math.PI / 3) * k;
+    pts.push([Math.cos(ang) * hexR, Math.sin(ang) * hexR]);
+  }
+  return pts;
+}
+
+function getSevenHexPerimeter(hexR: number): Array<[number, number]> {
+  const SQRT3 = Math.sqrt(3);
+  const all7: Array<[number, number]> = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [-1, 1],
+    [-1, 0],
+    [0, -1],
+    [1, -1],
+  ];
+  const roundKey = (x: number, z: number) => `${Math.round(x * 1000)},${Math.round(z * 1000)}`;
+  const edgeKey = (ax: number, az: number, bx: number, bz: number) => {
+    const ka = roundKey(ax, az);
+    const kb = roundKey(bx, bz);
+    return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+  };
+
+  const edgeCounts = new Map<string, number>();
+  const allEdges: Array<[[number, number], [number, number], string]> = [];
+  for (const [q, r] of all7) {
+    const cx = hexR * SQRT3 * (q + r / 2);
+    const cz = hexR * 1.5 * r;
+    const verts: Array<[number, number]> = [];
+    for (let k = 0; k < 6; k++) {
+      const ang = Math.PI / 6 + (Math.PI / 3) * k;
+      verts.push([cx + Math.cos(ang) * hexR, cz + Math.sin(ang) * hexR]);
+    }
+    for (let k = 0; k < 6; k++) {
+      const a = verts[k];
+      const b = verts[(k + 1) % 6];
+      const ek = edgeKey(a[0], a[1], b[0], b[1]);
+      edgeCounts.set(ek, (edgeCounts.get(ek) ?? 0) + 1);
+      allEdges.push([a, b, ek]);
+    }
+  }
+
+  const adj = new Map<string, { nextKey: string; pt: [number, number] }>();
+  for (const [a, b, ek] of allEdges) {
+    if (edgeCounts.get(ek) === 1) {
+      adj.set(roundKey(a[0], a[1]), { nextKey: roundKey(b[0], b[1]), pt: a });
+    }
+  }
+
+  const loop: Array<[number, number]> = [];
+  const startKey = adj.keys().next().value;
+  if (!startKey) return loop;
+  let curKey = startKey;
+  for (let i = 0; i < 32; i++) {
+    const entry = adj.get(curKey);
+    if (!entry) break;
+    loop.push(entry.pt);
+    curKey = entry.nextKey;
+    if (curKey === startKey) break;
+  }
+  return loop;
+}
+
+function createPerimeterOutlineGeometry(
+  ptsXZ: Array<[number, number]>,
+  outerScale: number,
+  innerScale: number,
+): THREE.ShapeGeometry {
+  const outer = new THREE.Shape();
+  for (let i = 0; i < ptsXZ.length; i++) {
+    const [x, z] = ptsXZ[i];
+    if (i === 0) outer.moveTo(x * outerScale, -z * outerScale);
+    else outer.lineTo(x * outerScale, -z * outerScale);
+  }
+  outer.closePath();
+
+  const inner = new THREE.Path();
+  for (let i = ptsXZ.length - 1; i >= 0; i--) {
+    const [x, z] = ptsXZ[i];
+    if (i === ptsXZ.length - 1) inner.moveTo(x * innerScale, -z * innerScale);
+    else inner.lineTo(x * innerScale, -z * innerScale);
+  }
+  inner.closePath();
+  outer.holes.push(inner);
+
+  const geo = new THREE.ShapeGeometry(outer);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
 
 function drawCastleNameCanvas(canvas: HTMLCanvasElement, label: string, colorHex: string): void {
   const ctx = canvas.getContext('2d')!;
@@ -153,23 +276,6 @@ export class CastleManager {
       vis.shieldDome.visible = false;
       vis.lowHp = p.alive && p.hp < 50;
 
-      const thScale = 1 + (p.townHallLevel - 1) * 0.05;
-      vis.spriteMesh.scale.set(15.4 * thScale, 15.4 * thScale, 1);
-      vis.spriteMesh.position.y = 7.1 * thScale;
-      vis.hpBar.sprite.position.y = 14.5 * thScale;
-      vis.keepGroup.visible = p.alive;
-      vis.nameSprite.visible = p.alive;
-      vis.nameSprite.position.y = 16.6 * thScale;
-      const nameLabel = `${p.name}${p.isBot ? ' (ИИ)' : ''}`;
-      const nameKey = `${nameLabel}|${vis.colorHex}`;
-      if (vis.lastNameKey !== nameKey) {
-        vis.lastNameKey = nameKey;
-        const mat = vis.nameSprite.material as THREE.SpriteMaterial;
-        const canvas = mat.userData.nameCanvas as HTMLCanvasElement;
-        drawCastleNameCanvas(canvas, nameLabel, vis.colorHex);
-        (mat.userData.ownedTexture as THREE.CanvasTexture).needsUpdate = true;
-      }
-
       const desiredFaction: FactionId =
         p.cosmeticFaction ?? DEFAULT_FACTION_BY_INDEX[p.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
       if (vis.castleFaction !== desiredFaction) {
@@ -180,6 +286,26 @@ export class CastleManager {
         mat.needsUpdate = true;
         vis.spriteMesh.customDepthMaterial = loadEnvDepthMat(spriteName, tex);
         vis.castleFaction = desiredFaction;
+      }
+
+      // Gently scale height upward for Town Hall upgrades while keeping the 18-edge ground footprint 100% locked
+      const thScale = 1 + (p.townHallLevel - 1) * 0.035;
+      const heights = CASTLE_LABEL_HEIGHTS[desiredFaction];
+      vis.spriteMesh.scale.set(1, thScale, 1);
+      vis.spriteMesh.position.set(0, CASTLE_CENTER_Y + (thScale - 1) * (CASTLE_PLANE_H * 0.25), CASTLE_Z_OFF);
+      vis.hpBar.sprite.position.set(0, heights.hpY + (thScale - 1) * 6.0, CASTLE_Z_OFF);
+      vis.keepGroup.visible = p.alive;
+      vis.nameSprite.visible = p.alive;
+      vis.nameSprite.position.set(0, heights.nameY + (thScale - 1) * 6.0, CASTLE_Z_OFF);
+
+      const nameLabel = `${p.name}${p.isBot ? ' (ИИ)' : ''}`;
+      const nameKey = `${nameLabel}|${vis.colorHex}`;
+      if (vis.lastNameKey !== nameKey) {
+        vis.lastNameKey = nameKey;
+        const mat = vis.nameSprite.material as THREE.SpriteMaterial;
+        const canvas = mat.userData.nameCanvas as HTMLCanvasElement;
+        drawCastleNameCanvas(canvas, nameLabel, vis.colorHex);
+        (mat.userData.ownedTexture as THREE.CanvasTexture).needsUpdate = true;
       }
 
       const count = p.fortificationsLevel >= 2 ? 2 : 1;
@@ -228,50 +354,61 @@ export class CastleManager {
     const towerDepthMat = loadEnvDepthMat('tower_hd2d', towerTex);
     const shadowTex = getContactShadowTex();
 
+    // Exact ground perimeter outlines (NO 3D pedestals — walls rise straight from the hex grid!)
+    const castlePerimeter = getSevenHexPerimeter(map.hexRadius * 0.996);
+    const castleOutlineGeo = createPerimeterOutlineGeometry(castlePerimeter, 1.028, 0.985);
+    const towerPerimeter = getSingleHexPerimeter(map.hexRadius * 0.992);
+    const towerOutlineGeo = createPerimeterOutlineGeometry(towerPerimeter, 1.045, 0.955);
+
     for (const corner of map.corners) {
       const colorHex = PLAYER_COLORS[corner.playerIndex] ?? '#3b82f6';
-      const mutedColor = new THREE.Color(colorHex).lerp(new THREE.Color(0x20262e), 0.35);
+      const richTeamColor = new THREE.Color(colorHex).lerp(new THREE.Color(0x182230), 0.16);
       const root = new THREE.Group();
 
       const keepGroup = new THREE.Group();
       keepGroup.position.set(corner.castlePos.x, 0, corner.castlePos.z);
 
-      // Soft radial ground contact shadow
+      const defaultFaction: FactionId = DEFAULT_FACTION_BY_INDEX[corner.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
+      const castleSpriteName = CASTLE_BY_FACTION[defaultFaction];
+      const defaultHeights = CASTLE_LABEL_HEIGHTS[defaultFaction];
+
+      // Soft radial contact shadow under the 7-hex castle footprint
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(8.4, 24),
-        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.56, depthWrite: false }),
+        new THREE.CircleGeometry(6.3, 24),
+        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.44, depthWrite: false }),
       );
       shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.05;
+      shadow.position.y = 0.032;
       keepGroup.add(shadow);
 
-      // Muted team-colored hex ring aligned to pointy-top hex grid
-      const baseRing = new THREE.Mesh(
-        new THREE.RingGeometry(6.8, 7.35, 6),
-        new THREE.MeshBasicMaterial({ color: mutedColor, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false }),
+      // Subtle exact 18-edge ground perimeter team outline
+      const castleOutline = new THREE.Mesh(
+        castleOutlineGeo,
+        new THREE.MeshBasicMaterial({
+          color: richTeamColor,
+          transparent: true,
+          opacity: 0.52,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
       );
-      baseRing.rotation.x = -Math.PI / 2;
-      baseRing.rotation.z = Math.PI / 6;
-      baseRing.position.y = 0.09;
-      keepGroup.add(baseRing);
+      castleOutline.position.y = 0.04;
+      keepGroup.add(castleOutline);
 
-      // Upright faction castle billboard with silhouette shadow & overcast harmony tint
+      // Upright painted 18-edge castle sprite rising straight out of its 7 hexes
       const billboard = new THREE.Group();
       keepGroup.add(billboard);
 
-      const defaultFaction: FactionId = DEFAULT_FACTION_BY_INDEX[corner.playerIndex % DEFAULT_FACTION_BY_INDEX.length];
-      const castleSpriteName = CASTLE_BY_FACTION[defaultFaction];
       const cTex = loadEnvTex(castleSpriteName);
       const spriteMat = new THREE.MeshStandardMaterial({
         map: cTex,
-        color: 0xedf2f7,
+        color: 0xf4f6f8,
         alphaTest: 0.42,
         roughness: 0.85,
         side: THREE.DoubleSide,
       });
-      const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), spriteMat);
-      spriteMesh.scale.set(15.4, 15.4, 1);
-      spriteMesh.position.y = 7.1;
+      const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(CASTLE_PLANE_W, CASTLE_PLANE_H), spriteMat);
+      spriteMesh.position.set(0, CASTLE_CENTER_Y, CASTLE_Z_OFF);
       spriteMesh.castShadow = true;
       spriteMesh.customDepthMaterial = loadEnvDepthMat(castleSpriteName, cTex);
       billboard.add(spriteMesh);
@@ -290,52 +427,56 @@ export class CastleManager {
 
       const hpBar = new HpBarSprite(true);
       hpBar.sprite.scale.set(5.8, 1.30, 1);
-      hpBar.sprite.position.set(0, 14.5, 0);
-      keepGroup.add(hpBar.sprite);
+      hpBar.sprite.position.set(0, defaultHeights.hpY, CASTLE_Z_OFF);
+      billboard.add(hpBar.sprite);
 
       const nameSprite = createCastleNameSprite();
-      nameSprite.position.set(0, 16.6, 0);
-      keepGroup.add(nameSprite);
+      nameSprite.position.set(0, defaultHeights.nameY, CASTLE_Z_OFF);
+      billboard.add(nameSprite);
 
       root.add(keepGroup);
 
-      // Defensive watchtowers
+      // Defensive watchtowers (painted 6-edge hexagonal tower rising straight out of 1 hex, ZERO pedestal)
       const towers: CastleVisual['towers'] = [];
       for (const tp of corner.towerPositions) {
         const tg = new THREE.Group();
         tg.position.set(tp.x, 0, tp.z);
 
         const tShadow = new THREE.Mesh(
-          new THREE.CircleGeometry(3.0, 16),
-          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.56, depthWrite: false }),
+          new THREE.CircleGeometry(2.25, 18),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.44, depthWrite: false }),
         );
         tShadow.rotation.x = -Math.PI / 2;
-        tShadow.position.y = 0.05;
+        tShadow.position.y = 0.035;
         tg.add(tShadow);
 
-        const tRing = new THREE.Mesh(
-          new THREE.RingGeometry(2.0, 2.32, 6),
-          new THREE.MeshBasicMaterial({ color: mutedColor, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false }),
+        const towerOutline = new THREE.Mesh(
+          towerOutlineGeo,
+          new THREE.MeshBasicMaterial({
+            color: richTeamColor,
+            transparent: true,
+            opacity: 0.52,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
         );
-        tRing.rotation.x = -Math.PI / 2;
-        tRing.rotation.z = Math.PI / 6;
-        tRing.position.y = 0.08;
-        tg.add(tRing);
+        towerOutline.position.y = 0.04;
+        tg.add(towerOutline);
 
         const tBill = new THREE.Group();
         tg.add(tBill);
 
         const tMesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(6.8, 6.8),
+          new THREE.PlaneGeometry(TOWER_PLANE_W, TOWER_PLANE_H),
           new THREE.MeshStandardMaterial({
             map: towerTex,
-            color: 0xedf2f7,
+            color: 0xf4f6f8,
             alphaTest: 0.42,
             roughness: 0.85,
             side: THREE.DoubleSide,
           }),
         );
-        tMesh.position.y = 3.20;
+        tMesh.position.set(0, TOWER_CENTER_Y, TOWER_Z_OFF);
         tMesh.castShadow = true;
         tMesh.customDepthMaterial = towerDepthMat;
         tBill.add(tMesh);
@@ -344,14 +485,14 @@ export class CastleManager {
           new THREE.OctahedronGeometry(0.55, 0),
           new THREE.MeshStandardMaterial({ color: 0xe6c16c, emissive: 0xc27d1e, emissiveIntensity: 0.8, flatShading: true }),
         );
-        crystal.position.y = 7.20;
+        crystal.position.set(0, TOWER_CRYSTAL_Y, TOWER_Z_OFF);
         crystal.visible = false;
         tBill.add(crystal);
 
         const tHpBar = new HpBarSprite(true);
         tHpBar.sprite.scale.set(3.2, 0.72, 1);
-        tHpBar.sprite.position.set(0, 7.65, 0);
-        tg.add(tHpBar.sprite);
+        tHpBar.sprite.position.set(0, TOWER_HP_Y, TOWER_Z_OFF);
+        tBill.add(tHpBar.sprite);
 
         root.add(tg);
         towers.push({ group: tg, billboard: tBill, hpBar: tHpBar, crystal });
@@ -368,7 +509,6 @@ export class CastleManager {
         nameSprite,
         lastNameKey: '',
         shieldDome,
-        baseRing,
         towers,
         shakeTimer: 0,
         baseX: corner.castlePos.x,

@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import type { ArenaMap, BattleFrame, ClientSnapshot } from '../../clientTypes.js';
 import { clearAndDisposeGroup, disposeObject3D } from '../dispose.js';
+import { CASTLE_Z_OFF, TOWER_Z_OFF } from '../CastleMesh.js';
 import { setNewYearInMatch } from './hudDecor.js';
-
-type ArenaHexTile = ArenaMap['hexTiles'][number];
 
 const BULB_PALETTE = [0xffd166, 0xff4d5a, 0x4cc9f0, 0x4ade80];
 
@@ -126,26 +125,6 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
   const toV = (wz: number) => ((wz + R) / (R * 2)) * S;
   const pxHexR = (map.hexRadius / (R * 2)) * S;
 
-  // Match MapMesh.ts watchtower bastion hex selection so stone plazas stay fused and unburied
-  const watchtowerHexKeys = new Set<string>();
-  for (const corner of map.corners) {
-    for (const tp of corner.towerPositions) {
-      let bestTile: ArenaHexTile | null = null;
-      let bestDist = map.hexRadius * 1.15;
-      for (const t of map.hexTiles) {
-        if (t.kind !== 'arena') continue;
-        const d = Math.hypot(t.x - tp.x, t.z - tp.z);
-        if (d < bestDist) {
-          bestDist = d;
-          bestTile = t;
-        }
-      }
-      if (bestTile) {
-        watchtowerHexKeys.add(`${bestTile.q},${bestTile.r}`);
-      }
-    }
-  }
-
   // Base winter meadow snow cover (semi-opaque so underlying terrain grain & shadows still breathe)
   const baseGrad = ctx.createRadialGradient(S / 2, S / 2, 90, S / 2, S / 2, S * 0.52);
   baseGrad.addColorStop(0.0, 'rgba(222, 236, 250, 0.72)');
@@ -212,7 +191,6 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
   // Exact full-hex clearings (zero white circles or washed-out courtyards!)
   ctx.fillStyle = 'rgba(0,0,0,1.0)';
   for (const tile of map.hexTiles) {
-    const key = `${tile.q},${tile.r}`;
     if (tile.kind === 'river' || tile.kind === 'bridge') {
       drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR * 1.24);
       ctx.fill();
@@ -222,8 +200,7 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
     } else if (
       tile.kind === 'castle' ||
       tile.kind === 'object_pad' ||
-      tile.kind === 'obelisk' ||
-      watchtowerHexKeys.has(key)
+      tile.kind === 'obelisk'
     ) {
       drawHexPath(ctx, toU(tile.x), toV(tile.z), pxHexR * 1.04);
       ctx.fill();
@@ -287,15 +264,12 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Subtle frost sheen over carved flagstone plazas (castles, bastions, object islands, Obelisk)
+  // Subtle frost sheen over carved flagstone plazas (object islands, Obelisk)
   ctx.fillStyle = 'rgba(222, 238, 255, 0.20)';
   for (const t of map.hexTiles) {
-    const key = `${t.q},${t.r}`;
     if (
-      t.kind === 'castle' ||
       t.kind === 'object_pad' ||
-      t.kind === 'obelisk' ||
-      watchtowerHexKeys.has(key)
+      t.kind === 'obelisk'
     ) {
       drawHexPath(ctx, toU(t.x), toV(t.z), pxHexR * 0.99);
       ctx.fill();
@@ -306,7 +280,6 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
   ctx.strokeStyle = 'rgba(92, 128, 166, 0.34)';
   ctx.lineWidth = 1.6;
   for (const tile of map.hexTiles) {
-    const key = `${tile.q},${tile.r}`;
     if (
       tile.kind === 'river' ||
       tile.kind === 'bridge' ||
@@ -314,8 +287,7 @@ function buildSnowBlanketTexture(map: ArenaMap): THREE.CanvasTexture {
       tile.kind === 'tree' ||
       tile.kind === 'castle' ||
       tile.kind === 'object_pad' ||
-      tile.kind === 'obelisk' ||
-      watchtowerHexKeys.has(key)
+      tile.kind === 'obelisk'
     ) {
       continue;
     }
@@ -824,8 +796,8 @@ export class NewYearOverlay {
 
       const castleBill = new THREE.Group();
       castleBill.position.set(cx, 0, cz);
-      this.addGarlandSpan(castleBill, -4.4, 4.4, 8.4, 1.15, 0.34, 9, 1.0, corner.playerIndex);
-      this.addGarlandSpan(castleBill, -5.0, 5.0, 4.9, 0.95, 0.34, 11, 0.92, corner.playerIndex + 2);
+      this.addGarlandSpan(castleBill, -4.4, 4.4, 7.4, 1.0, CASTLE_Z_OFF + 0.30, 9, 0.95, corner.playerIndex);
+      this.addGarlandSpan(castleBill, -5.0, 5.0, 4.6, 0.9, CASTLE_Z_OFF + 0.30, 11, 0.88, corner.playerIndex + 2);
       this.billboards.push(castleBill);
       this.mapDecoGroup.add(castleBill);
 
@@ -834,14 +806,14 @@ export class NewYearOverlay {
         const tp = corner.towerPositions[ti];
         const tBill = new THREE.Group();
         tBill.position.set(tp.x, 0, tp.z);
-        this.addGarlandSpan(tBill, -1.8, 1.8, 3.95, 0.50, 0.28, 5, 0.72, corner.playerIndex + ti);
+        this.addGarlandSpan(tBill, -1.75, 1.75, 3.85, 0.45, TOWER_Z_OFF + 0.25, 5, 0.68, corner.playerIndex + ti);
         this.billboards.push(tBill);
         this.mapDecoGroup.add(tBill);
         towerBills.push(tBill);
       }
 
-      // Place painted HD-2D Christmas tree in the clearest spot flanking the castle
-      // (avoiding random rock/tree obstacles, watchtowers, rivers, and unit spawn slots)
+      // Place painted HD-2D Christmas tree in the clearest spot flanking the 7-hex citadel
+      // (avoiding enlarged castle, random rock/tree obstacles, watchtowers, and unit spawn slots)
       const len = Math.hypot(cx, cz) || 1;
       const outX = cx / len;
       const outZ = cz / len;
@@ -849,22 +821,23 @@ export class NewYearOverlay {
       const sideZ = outX;
 
       const candidates: Array<{ x: number; z: number; pref: number }> = [
-        { x: cx + sideX * 6.8 + outX * 0.4, z: cz + sideZ * 6.8 + outZ * 0.4, pref: 0.0 },
-        { x: cx - sideX * 6.8 + outX * 0.4, z: cz - sideZ * 6.8 + outZ * 0.4, pref: 0.2 },
-        { x: cx + sideX * 6.2 - outX * 1.4, z: cz + sideZ * 6.2 - outZ * 1.4, pref: 0.4 },
-        { x: cx - sideX * 6.2 - outX * 1.4, z: cz - sideZ * 6.2 - outZ * 1.4, pref: 0.5 },
-        { x: cx + sideX * 8.4 + outX * 1.4, z: cz + sideZ * 8.4 + outZ * 1.4, pref: 0.7 },
-        { x: cx - sideX * 8.4 + outX * 1.4, z: cz - sideZ * 8.4 + outZ * 1.4, pref: 0.8 },
-        { x: cx + sideX * 5.6 + outX * 3.8, z: cz + sideZ * 5.6 + outZ * 3.8, pref: 1.1 },
-        { x: cx - sideX * 5.6 + outX * 3.8, z: cz - sideZ * 5.6 + outZ * 3.8, pref: 1.2 },
+        { x: cx + sideX * 7.8 + outX * 1.0, z: cz + sideZ * 7.8 + outZ * 1.0, pref: 0.0 },
+        { x: cx - sideX * 7.8 + outX * 1.0, z: cz - sideZ * 7.8 + outZ * 1.0, pref: 0.2 },
+        { x: cx + sideX * 7.6 - outX * 1.6, z: cz + sideZ * 7.6 - outZ * 1.6, pref: 0.4 },
+        { x: cx - sideX * 7.6 - outX * 1.6, z: cz - sideZ * 7.6 - outZ * 1.6, pref: 0.5 },
+        { x: cx + sideX * 9.0 + outX * 2.2, z: cz + sideZ * 9.0 + outZ * 2.2, pref: 0.7 },
+        { x: cx - sideX * 9.0 + outX * 2.2, z: cz - sideZ * 9.0 + outZ * 2.2, pref: 0.8 },
+        { x: cx + sideX * 6.4 + outX * 4.6, z: cz + sideZ * 6.4 + outZ * 4.6, pref: 1.0 },
+        { x: cx - sideX * 6.4 + outX * 4.6, z: cz - sideZ * 6.4 + outZ * 4.6, pref: 1.1 },
       ];
 
       let bestPos = candidates[0];
       let bestScore = -Infinity;
       for (const cand of candidates) {
         const distFromOrigin = Math.hypot(cand.x, cand.z);
-        if (distFromOrigin > map.arenaRadius - 2.0) continue;
+        if (distFromOrigin > map.arenaRadius - 1.5) continue;
 
+        const castleDist = Math.hypot(cand.x - cx, cand.z - cz);
         let minTowerDist = Infinity;
         for (const tp of corner.towerPositions) {
           minTowerDist = Math.min(minTowerDist, Math.hypot(cand.x - tp.x, cand.z - tp.z));
@@ -878,9 +851,10 @@ export class NewYearOverlay {
           minObsDist = Math.min(minObsDist, Math.hypot(cand.x - obs.x, cand.z - obs.z));
         }
 
-        const clearance = Math.min(minTowerDist * 1.0, minSlotDist * 1.1, minObsDist * 1.0);
+        const clearance = Math.min(castleDist * 0.95, minTowerDist * 1.0, minSlotDist * 1.1, minObsDist * 1.0);
         const hardPenalty =
-          (minTowerDist < 4.2 ? -20 : 0) +
+          (castleDist < 7.6 ? -25 : 0) +
+          (minTowerDist < 4.4 ? -20 : 0) +
           (minSlotDist < 3.4 ? -20 : 0) +
           (minObsDist < 4.8 ? -20 : 0);
         const score = clearance + hardPenalty - cand.pref;
