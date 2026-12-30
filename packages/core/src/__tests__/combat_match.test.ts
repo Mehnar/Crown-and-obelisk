@@ -914,4 +914,83 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(imp.slowAmount).toBeCloseTo(0.3, 4);
     expect(far.slowAmount).toBe(0);
   });
+
+  it('lets siege heroes and heroes with siegeBonus ignore 50% of tower armor', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p1', name: 'Siegers', isBot: false },
+        { id: 'p2', name: 'Defender', isBot: false },
+      ],
+      1006,
+    );
+    const p1 = engine.getPlayer('p1')!;
+    const p2 = engine.getPlayer('p2')!;
+    p2.fortificationsLevel = 3; // armor = 50 -> effective 25 against siege
+    p2.heroes = [];
+    p1.heroes = [
+      { uid: 'sr', defId: 'dark_rider', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'sc', defId: 'light_catapult', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 3, purchasedThisRound: false },
+      { uid: 'pr', defId: 'light_paladin', star: 1, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: 'siege_ram', investedGold: 1, purchasedThisRound: false },
+    ];
+
+    // 1) Melee siege hero (dark_rider)
+    const rng1 = new SeededRng(1006);
+    const b1 = createBattleState(1, engine.state.players, engine.state.map, rng1);
+    const rider = b1.units.find((u) => u.heroUid === 'sr')!;
+    for (const u of b1.units) if (u.id !== rider.id) u.alive = false;
+    const t1s = b1.towers.filter((t) => t.playerId === 'p2');
+    const t1 = t1s[0];
+    t1s[1].alive = false;
+    rider.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    rider.waypointIndex = 0;
+    t1.atkTimer = 999;
+    rider.x = t1.x + 2.0;
+    rider.z = t1.z;
+    rider.atkTimer = 0;
+    rider.critChance = 0;
+    const hp1 = t1.hp;
+    stepBattle(b1, engine.state.players, engine.state.map, rng1, 0.05);
+    expect(hp1 - t1.hp).toBeCloseTo(rider.damage * (1 + rider.siegeBonus) * (100 / (100 + 25)), 1);
+
+    // 2) Ranged siege hero (light_catapult)
+    const rng2 = new SeededRng(1006);
+    const b2 = createBattleState(1, engine.state.players, engine.state.map, rng2);
+    const cat = b2.units.find((u) => u.heroUid === 'sc')!;
+    for (const u of b2.units) if (u.id !== cat.id) u.alive = false;
+    const t2s = b2.towers.filter((t) => t.playerId === 'p2');
+    const t2 = t2s[0];
+    t2s[1].alive = false;
+    cat.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    cat.waypointIndex = 0;
+    t2.atkTimer = 999;
+    cat.x = t2.x + 6.0;
+    cat.z = t2.z;
+    cat.atkTimer = 0;
+    cat.critChance = 0;
+    const hp2 = t2.hp;
+    for (let i = 0; i < 20 && t2.hp === hp2; i++) {
+      stepBattle(b2, engine.state.players, engine.state.map, rng2, 0.05);
+    }
+    expect(hp2 - t2.hp).toBeCloseTo(cat.damage * (1 + cat.siegeBonus) * (100 / (100 + 25)), 1);
+
+    // 3) Non-siege hero with siege_ram item (siegeBonus > 0)
+    const rng3 = new SeededRng(1006);
+    const b3 = createBattleState(1, engine.state.players, engine.state.map, rng3);
+    const ramPal = b3.units.find((u) => u.heroUid === 'pr')!;
+    for (const u of b3.units) if (u.id !== ramPal.id) u.alive = false;
+    const t3s = b3.towers.filter((t) => t.playerId === 'p2');
+    const t3 = t3s[0];
+    t3s[1].alive = false;
+    ramPal.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+    ramPal.waypointIndex = 0;
+    t3.atkTimer = 999;
+    ramPal.x = t3.x + 2.0;
+    ramPal.z = t3.z;
+    ramPal.atkTimer = 0;
+    ramPal.critChance = 0;
+    const hp3 = t3.hp;
+    stepBattle(b3, engine.state.players, engine.state.map, rng3, 0.05);
+    expect(ramPal.siegeBonus).toBeGreaterThan(0);
+    expect(hp3 - t3.hp).toBeCloseTo(ramPal.damage * (1 + ramPal.siegeBonus) * (100 / (100 + 25)), 1);
+  });
 });

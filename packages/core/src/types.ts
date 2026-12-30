@@ -430,6 +430,7 @@ export interface ProjectileEntity {
   fireZoneRadius: number;
   fireZoneDuration: number;
   siegeBonus: number;
+  towerArmorIgnore?: number;
   heroBonus: number;
   lifesteal: number;
   fromTower: boolean;
