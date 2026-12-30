@@ -45,6 +45,8 @@ interface PlanningRigMeta {
   activeDance: THREE.AnimationAction | null;
   hpBar?: HpBarSprite;
   pedRing?: THREE.Mesh;
+  newBaseDisc?: THREE.Mesh;
+  newBaseRing?: THREE.Mesh;
   faction?: FactionId;
   star?: 1 | 2 | 3;
   hasItem?: boolean;
@@ -164,7 +166,7 @@ export class UnitManager {
     }
     const selfPart = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
-      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
+      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.slotIndex}:${h.purchasedThisRound ? 1 : 0}:${h.tier2Branch ?? ''}:${h.tier3Branch ?? ''}:${h.artifactId ?? ''}`)
       .join(',');
     const enemyPart = snapshot.players
       .filter((p) => p.id !== snapshot.self.id && p.alive)
@@ -238,6 +240,39 @@ export class UnitManager {
         pedRing.position.y = 0.09;
         hg.add(pedRing);
 
+        let newBaseDisc: THREE.Mesh | undefined;
+        let newBaseRing: THREE.Mesh | undefined;
+        if (h.purchasedThisRound) {
+          newBaseDisc = new THREE.Mesh(
+            new THREE.CircleGeometry(1.38, 6),
+            new THREE.MeshBasicMaterial({
+              color: 0xff6b1a,
+              transparent: true,
+              opacity: 0.36,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            }),
+          );
+          newBaseDisc.rotation.x = -Math.PI / 2;
+          newBaseDisc.rotation.z = Math.PI / 6;
+          newBaseDisc.position.y = 0.06;
+          hg.add(newBaseDisc);
+
+          newBaseRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.34, 1.72, 6),
+            new THREE.MeshBasicMaterial({
+              color: 0xff7a18,
+              transparent: true,
+              opacity: 0.96,
+              side: THREE.DoubleSide,
+            }),
+          );
+          newBaseRing.rotation.x = -Math.PI / 2;
+          newBaseRing.rotation.z = Math.PI / 6;
+          newBaseRing.position.y = 0.08;
+          hg.add(newBaseRing);
+        }
+
         this.planningRigMeta.push({
           rig,
           playerIndex: snapshot.self.playerIndex,
@@ -247,6 +282,8 @@ export class UnitManager {
           activeDance: null,
           hpBar,
           pedRing,
+          newBaseDisc,
+          newBaseRing,
           faction: def.faction,
           star: h.star,
           hasItem: Boolean(h.artifactId),
@@ -586,6 +623,13 @@ export class UnitManager {
       for (let i = 0; i < this.planningRigMeta.length; i++) {
         const meta = this.planningRigMeta[i];
         const rig = meta.rig;
+        if (meta.newBaseRing && meta.newBaseDisc) {
+          const p = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + i * 0.9);
+          const sc = 1.0 + p * 0.08;
+          meta.newBaseRing.scale.set(sc, sc, 1);
+          (meta.newBaseRing.material as THREE.MeshBasicMaterial).opacity = 0.72 + p * 0.28;
+          (meta.newBaseDisc.material as THREE.MeshBasicMaterial).opacity = 0.22 + p * 0.22;
+        }
         if (meta.danceTimer > 0) {
           meta.danceTimer = Math.max(0, meta.danceTimer - dt);
           if (meta.danceTimer <= 0) stopDance(meta);
