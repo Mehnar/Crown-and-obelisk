@@ -1,5 +1,5 @@
 import { BALANCE, PLAYER_COLORS } from '@crown/data';
-import type { FactionId } from '@crown/data';
+import type { CitadelFactionId, FactionId } from '@crown/data';
 import {
   equipItemOnHero,
   generateDoctrineDraft,
@@ -19,6 +19,7 @@ import {
 import {
   calculateRoundIncome,
   chooseHeroEvolution,
+  getCitadelStartingHp,
   getFreeRepositionsMax,
   getFreeRerollsMax,
   moveHeroToBench,
@@ -58,10 +59,10 @@ export interface PlayerJoinConfig {
   id: string;
   name: string;
   isBot: boolean;
-  faction?: FactionId;
+  faction?: CitadelFactionId;
 }
 
-const DEFAULT_FACTIONS: FactionId[] = ['light', 'dark', 'undead', 'light'];
+const DEFAULT_FACTIONS: CitadelFactionId[] = ['light', 'dark', 'undead', 'arcane'];
 
 export class MatchEngine {
   public state: MatchState;
@@ -85,37 +86,42 @@ export class MatchEngine {
       capturedAtRound: null,
     }));
 
-    const playerStates: PlayerState[] = players.map((p, idx) => ({
-      id: p.id,
-      name: p.name,
-      playerIndex: idx,
-      color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
-      cosmeticFaction: p.faction ?? DEFAULT_FACTIONS[idx % DEFAULT_FACTIONS.length],
-      isBot: p.isBot,
-      connected: true,
-      alive: true,
-      hp: BALANCE.startingHp,
-      gold: BALANCE.startingGold,
-      townHallLevel: 1,
-      fortificationsLevel: 1,
-      guildLevel: 1,
-      loseStreak: 0,
-      ready: false,
-      shop: rollShopSlots(pool, 1, this.rng),
-      heroes: [],
-      doctrines: [],
-      itemInventory: [],
-      pendingDraft: null,
-      freeRepositionsLeft: BALANCE.freeRepositionsPerRound,
-      freeRerollsLeft: 0,
-      lastMergedUid: null,
-      mergeSeq: 0,
-      lastRoundGoldEarned: 0,
-      lastRoundObeliskGold: 0,
-      lastRoundDamageTaken: 0,
-      lastRoundDeployment: [],
-      eliminatedAtRound: null,
-    }));
+    const playerStates: PlayerState[] = players.map((p, idx) => {
+      const citadelFaction: CitadelFactionId = p.faction ?? DEFAULT_FACTIONS[idx % DEFAULT_FACTIONS.length];
+      const cosmeticFaction: FactionId = citadelFaction === 'arcane' ? 'light' : citadelFaction;
+      return {
+        id: p.id,
+        name: p.name,
+        playerIndex: idx,
+        color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+        cosmeticFaction,
+        citadelFaction,
+        isBot: p.isBot,
+        connected: true,
+        alive: true,
+        hp: getCitadelStartingHp(citadelFaction),
+        gold: BALANCE.startingGold,
+        townHallLevel: 1,
+        fortificationsLevel: 1,
+        guildLevel: 1,
+        loseStreak: 0,
+        ready: false,
+        shop: rollShopSlots(pool, 1, this.rng),
+        heroes: [],
+        doctrines: [],
+        itemInventory: [],
+        pendingDraft: null,
+        freeRepositionsLeft: BALANCE.freeRepositionsPerRound,
+        freeRerollsLeft: 0,
+        lastMergedUid: null,
+        mergeSeq: 0,
+        lastRoundGoldEarned: 0,
+        lastRoundObeliskGold: 0,
+        lastRoundDamageTaken: 0,
+        lastRoundDeployment: [],
+        eliminatedAtRound: null,
+      };
+    });
 
     if (BALANCE.doctrineDraftRounds.includes(1)) {
       for (const p of playerStates) {
@@ -433,7 +439,7 @@ export class MatchEngine {
       if (isDoctrineRound) {
         p.pendingDraft = generateDoctrineDraft(p, this.rng);
       } else if (isItemRound) {
-        p.pendingDraft = generateItemDraft(this.rng);
+        p.pendingDraft = generateItemDraft(this.rng, p);
       }
     }
   }
@@ -450,6 +456,7 @@ export class MatchEngine {
         playerIndex: p.playerIndex,
         color: p.color,
         cosmeticFaction: p.cosmeticFaction,
+        citadelFaction: p.citadelFaction,
         isBot: p.isBot,
         connected: p.connected,
         alive: p.alive,
@@ -463,6 +470,7 @@ export class MatchEngine {
         doctrines: p.doctrines,
         synergies: syn.activeList,
         dominantFaction: syn.dominantFaction,
+        spellFaction: p.citadelFaction,
         lastRoundDeployment: p.lastRoundDeployment,
         eliminatedAtRound: p.eliminatedAtRound,
       };

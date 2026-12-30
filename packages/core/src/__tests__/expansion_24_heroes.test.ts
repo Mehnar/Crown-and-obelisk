@@ -42,6 +42,7 @@ function makePlayer(
     playerIndex,
     color: playerIndex === 0 ? '#3b82f6' : '#ef4444',
     cosmeticFaction: 'light',
+    citadelFaction: 'light',
     isBot: false,
     connected: true,
     alive: true,
@@ -233,7 +234,7 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
         makeHero('u1', 'undead_golem', { star: 1, slotIndex: 3 }),
         makeHero('u2', 'undead_crossbow', { star: 1, slotIndex: 4 }),
       ],
-      { doctrines: ['chaos_pact'] },
+      { doctrines: ['chaos_pact'], citadelFaction: 'light' },
     );
     const syn = computePlayerSynergies(p1);
     expect(syn.factionCounts.dark).toBe(4);
@@ -473,17 +474,23 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(lAlly.frameArmorBonus).toBe(0);
   });
 
-  it('keeps cosmeticFaction purely visual without restricting the shared hero shop pool', () => {
+  it('grants citadelFaction passives/emblem/spell without restricting the shared hero shop pool', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'LightLord', isBot: false, faction: 'light' },
         { id: 'p2', name: 'FallenLord', isBot: true, faction: 'dark' },
         { id: 'p3', name: 'DeadLord', isBot: true, faction: 'undead' },
+        { id: 'p4', name: 'ArcaneLord', isBot: true, faction: 'arcane' },
       ],
       101,
     );
     const p1 = engine.getPlayer('p1')!;
+    const p4 = engine.getPlayer('p4')!;
+    expect(p1.citadelFaction).toBe('light');
     expect(p1.cosmeticFaction).toBe('light');
+    expect(p1.hp).toBe(100);
+    expect(p4.citadelFaction).toBe('arcane');
+    expect(p4.cosmeticFaction).toBe('light'); // visual fallback for 2D/3D scene renderers
     p1.gold = 50;
     p1.shop = ['dark_devil', 'undead_wraith', 'light_titan', null, null];
     expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 0 }).ok).toBe(true);
@@ -491,13 +498,16 @@ describe('24-Hero Expansion: Factions, Roster & Evolutions', () => {
     expect(engine.applyPlanningCommand('p1', { type: 'buy_hero', shopIndex: 2 }).ok).toBe(true);
     expect(p1.heroes.map((h) => h.defId)).toEqual(['dark_devil', 'undead_wraith', 'light_titan']);
 
-    // Equal faction counts (1 light, 1 dark, 1 undead) keep Light -> Dark -> Undead priority
-    expect(computePlayerSynergies(p1).dominantFaction).toBe('light');
+    const syn = computePlayerSynergies(p1);
+    expect(syn.citadelEmblemActive).toBe(true);
+    expect(syn.factionCounts.light).toBe(2); // 1 Light Titan + 1 Light Citadel emblem
+    expect(syn.spellFaction).toBe('light');
   });
 
-  it('tags Warlock and Lich as summoners and applies rebalanced Bomber/Summoner evolution modifiers', () => {
+  it('tags Warlock and Lich as summoners and Necromancer as mage, with rebalanced Bomber/Summoner evolution modifiers', () => {
     expect(HERO_MAP.dark_warlock.classes).toContain('summoner');
     expect(HERO_MAP.undead_lich.classes).toContain('summoner');
+    expect(HERO_MAP.undead_necro.classes).toContain('mage');
 
     // Deploying Warlock + Lich activates Summoner (2)
     const p1 = makePlayer('p1', 0, [

@@ -1,18 +1,23 @@
-import { ARTIFACTS, ARTIFACT_MAP } from '@crown/data';
+import { ARTIFACTS, ARTIFACT_MAP, CITADEL_MAP } from '@crown/data';
 import type { SeededRng } from './rng.js';
 import type { CommandResult, PendingDraft, PlayerState } from './types.js';
+
+function getDraftCount(player?: PlayerState): number {
+  const cf = player?.citadelFaction ?? 'light';
+  return CITADEL_MAP[cf]?.draftOptionsCount ?? 3;
+}
 
 export function generateDoctrineDraft(player: PlayerState, rng: SeededRng): PendingDraft | null {
   const owned = new Set(player.doctrines);
   const avail = ARTIFACTS.filter((a) => a.kind === 'doctrine' && !owned.has(a.id));
-  if (avail.length === 0) return generateItemDraft(rng);
-  const options = rng.shuffle([...avail]).slice(0, 3).map((a) => a.id);
+  if (avail.length === 0) return generateItemDraft(rng, player);
+  const options = rng.shuffle([...avail]).slice(0, getDraftCount(player)).map((a) => a.id);
   return { kind: 'doctrine', options };
 }
 
-export function generateItemDraft(rng: SeededRng): PendingDraft {
+export function generateItemDraft(rng: SeededRng, player?: PlayerState): PendingDraft {
   const avail = ARTIFACTS.filter((a) => a.kind === 'item');
-  const options = rng.shuffle([...avail]).slice(0, 3).map((a) => a.id);
+  const options = rng.shuffle([...avail]).slice(0, getDraftCount(player)).map((a) => a.id);
   return { kind: 'item', options };
 }
 

@@ -1,11 +1,11 @@
-import type { FactionId } from '@crown/data';
+import type { CitadelFactionId } from '@crown/data';
 import type { BattleCommand, BattleFrame, ClientSnapshot, PlanningCommand } from '@crown/core';
 
 export interface LobbyPlayerSlot {
   slotIndex: number;
   playerId: string | null;
   name: string;
-  faction: FactionId;
+  faction: CitadelFactionId;
   isBot: boolean;
   connected: boolean;
   isHost: boolean;
@@ -20,13 +20,13 @@ export interface LobbyState {
 }
 
 export type C2SMessage =
-  | { type: 'create_room'; name: string; playerCount: 2 | 3 | 4; faction?: FactionId; sessionToken?: string }
-  | { type: 'join_room'; roomCode: string; name: string; faction?: FactionId; sessionToken?: string }
+  | { type: 'create_room'; name: string; playerCount: 2 | 3 | 4; faction?: CitadelFactionId; sessionToken?: string }
+  | { type: 'join_room'; roomCode: string; name: string; faction?: CitadelFactionId; sessionToken?: string }
   | { type: 'reconnect'; roomCode: string; sessionToken: string }
-  | { type: 'set_faction'; faction: FactionId }
+  | { type: 'set_faction'; faction: CitadelFactionId }
   | { type: 'set_player_count'; playerCount: 2 | 3 | 4 }
   | { type: 'add_bot' }
-  | { type: 'set_slot_faction'; slotIndex: number; faction: FactionId }
+  | { type: 'set_slot_faction'; slotIndex: number; faction: CitadelFactionId }
   | { type: 'toggle_bot'; slotIndex: number }
   | { type: 'start_match' }
   | { type: 'restart_match' }

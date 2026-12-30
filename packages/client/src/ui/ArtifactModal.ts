@@ -29,18 +29,20 @@ export class ArtifactModal {
     this.lastKey = key;
 
     const isDoctrine = pendingDraft.kind === 'doctrine';
-    const title = isDoctrine ? 'Выберите Доктрину (1 из 3)' : 'Выберите Предмет для героя (1 из 3)';
+    const optCount = pendingDraft.options.length;
+    const isWide = optCount >= 4;
+    const title = isDoctrine ? `Выберите Доктрину (1 из ${optCount})` : `Выберите Предмет для героя (1 из ${optCount})`;
     const subtitle = isDoctrine
       ? 'Доктрина действует весь матч и меняет правила вашей армии, экономики или синергий.'
       : 'Предмет экипируется на любого героя в инспекторе справа (при продаже героя возвращается в сумку).';
 
     this.el.innerHTML = `
-      <div class="panel modal-card">
+      <div class="panel modal-card ${isWide ? 'modal-card-wide' : ''}">
         <div style="text-align:center;">
           <h2 style="color:var(--gold);font-size:22px;">${title}</h2>
           <p style="font-size:13px;color:var(--text-muted);margin-top:4px;">${subtitle}</p>
         </div>
-        <div class="draft-grid">
+        <div class="draft-grid ${isWide ? 'draft-grid-4' : ''}">
           ${pendingDraft.options
             .map((id) => {
               const def = ARTIFACT_MAP[id];
