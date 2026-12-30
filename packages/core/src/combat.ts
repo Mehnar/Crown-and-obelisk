@@ -18,6 +18,7 @@ import type {
   MapObjectRuntimeState,
   PlayerState,
   ProjectileEntity,
+  SquadId,
   TowerEntity,
   UnitEntity,
   Vec2,
@@ -576,6 +577,7 @@ function spawnHeroUnit(
     classes: def.classes,
     role: 'hero',
     route: h.route,
+    squadId: h.squadId ?? null,
     baseMovementType: def.movementType,
     isFlying: def.movementType === 'flying' || hasMagicCarpet,
     waypoints: resolvedWaypoints,
@@ -869,6 +871,28 @@ export function castBattleHorn(
     .map((u) => ({ u, d: dist(u.x, u.z, anchor.x, anchor.z) }))
     .sort((a, b) => a.d - b.d)
     .slice(0, BALANCE.hornMaxHeroes);
+
+  // Keep cohesive squads together when Battle Horn triggers on some of their members
+  const selectedHeroIds = new Set(heroCandidates.map((c) => c.u.id));
+  const selectedBySquad = new Map<SquadId, UnitEntity[]>();
+  for (const { u } of heroCandidates) {
+    if (u.squadId === null) continue;
+    const list = selectedBySquad.get(u.squadId);
+    if (list) list.push(u);
+    else selectedBySquad.set(u.squadId, [u]);
+  }
+  if (selectedBySquad.size > 0) {
+    for (const mate of battle.units) {
+      if (!mate.alive || mate.playerId !== playerId || mate.role !== 'hero') continue;
+      if (mate.squadId === null || selectedHeroIds.has(mate.id)) continue;
+      const squadSelected = selectedBySquad.get(mate.squadId);
+      if (!squadSelected) continue;
+      if (squadSelected.some((sel) => dist(mate.x, mate.z, sel.x, sel.z) <= 28.0)) {
+        heroCandidates.push({ u: mate, d: dist(mate.x, mate.z, anchor.x, anchor.z) });
+        selectedHeroIds.add(mate.id);
+      }
+    }
+  }
 
   const summonCandidates = battle.units
     .filter((u) => u.alive && u.playerId === playerId && u.role === 'summon')
@@ -1589,14 +1613,33 @@ export function stepBattle(
         }
       } else {
         u.targetId = null;
+        const hasAliveSquadHeroMate =
+          u.squadId !== null &&
+          livingUnits.some(
+            (m) =>
+              m.alive &&
+              m.role === 'hero' &&
+              m.playerId === u.playerId &&
+              m.squadId === u.squadId &&
+              m.id !== u.id,
+          );
+        const combatMate = findCombatSquadHeroMate(u, livingUnits);
         const isLoneRangedVsTower =
           activeWaypoint?.kind === 'castle' &&
           !unitSiegeRush &&
+          !hasAliveSquadHeroMate &&
           isSquishyRanged(u) &&
           !findFlankMeleeEscort(u, livingUnits, false) &&
           livingUnits.some((e) => e.alive && e.playerId !== u.playerId) &&
           battle.towers.some((t) => t.alive && t.playerIndex === activeWaypoint.playerIndex);
-        if (isLoneRangedVsTower) {
+        if (combatMate) {
+          if (dist(u.x, u.z, combatMate.x, combatMate.z) > 3.2) {
+            desiredX = combatMate.x;
+            desiredZ = combatMate.z;
+          } else {
+            shouldMove = false;
+          }
+        } else if (isLoneRangedVsTower) {
           const enemyTower = battle.towers.find(
             (t) => t.alive && t.playerIndex === activeWaypoint.playerIndex,
           );
@@ -1665,6 +1708,52 @@ export function stepBattle(
           stepSpeed = Math.min(effSpeed, escort.speed * escort.frameMoveSpeedMult * 0.95);
           if (dist(u.x, u.z, desiredX, desiredZ) < 1.2) {
             shouldMove = false;
+          }
+        }
+      }
+
+      // Squad march cohesion: fast/flying heroes throttle so they stay grouped with slower squadmates
+      if (
+        shouldMove &&
+        u.role === 'hero' &&
+        u.squadId !== null &&
+        !activeTarget &&
+        u.rallyMode !== 'siege' &&
+        u.rallyMode !== 'focus'
+      ) {
+        const uToGoal = dist(u.x, u.z, desiredX, desiredZ);
+        let laggard: UnitEntity | null = null;
+        let laggardToGoal = uToGoal;
+        for (const m of livingUnits) {
+          if (
+            !m.alive ||
+            m.role !== 'hero' ||
+            m.playerId !== u.playerId ||
+            m.squadId !== u.squadId ||
+            m.id === u.id ||
+            m.targetId !== null ||
+            m.waypointIndex > u.waypointIndex
+          ) {
+            continue;
+          }
+          if (dist(u.x, u.z, m.x, m.z) > 34.0) continue;
+          const mToGoal = dist(m.x, m.z, desiredX, desiredZ);
+          if (mToGoal > laggardToGoal) {
+            laggardToGoal = mToGoal;
+            laggard = m;
+          }
+        }
+        if (laggard) {
+          const leadGap = laggardToGoal - uToGoal;
+          const spread = dist(u.x, u.z, laggard.x, laggard.z);
+          if (leadGap > 4.5 && spread > 5.5) {
+            if (leadGap > 9.5) {
+              stepSpeed = Math.min(stepSpeed, effSpeed * 0.2);
+            } else {
+              const laggardSpeed =
+                laggard.speed * laggard.frameMoveSpeedMult * (1 - Math.min(0.6, laggard.frameSlow));
+              stepSpeed = Math.min(stepSpeed, Math.max(1.2, laggardSpeed * 0.75));
+            }
           }
         }
       }
@@ -2256,6 +2345,89 @@ function findFlankMeleeEscort(
   return best;
 }
 
+function isEnemyThreateningUnit(e: UnitEntity, mate: UnitEntity): boolean {
+  return (
+    mate.targetId === e.id ||
+    (e.targetId === mate.id && dist(e.x, e.z, mate.x, mate.z) <= Math.max(e.range + mate.radius + 4.0, 12.0))
+  );
+}
+
+function findSquadCombatEnemy(
+  u: UnitEntity,
+  livingUnits: UnitEntity[],
+  navGrid: HexNavGrid,
+): UnitEntity | null {
+  if (u.squadId === null) return null;
+  const mates = livingUnits.filter(
+    (m) =>
+      m.alive &&
+      m.playerId === u.playerId &&
+      m.squadId === u.squadId &&
+      m.id !== u.id &&
+      dist(u.x, u.z, m.x, m.z) <= 34.0,
+  );
+  if (mates.length === 0) return null;
+
+  let bestBack: UnitEntity | null = null;
+  let bestBackD = Infinity;
+  let bestThreat: UnitEntity | null = null;
+  let bestThreatD = Infinity;
+
+  for (const e of livingUnits) {
+    if (!e.alive || e.playerId === u.playerId) continue;
+    if (!mates.some((m) => isEnemyThreateningUnit(e, m))) continue;
+    const d = dist(u.x, u.z, e.x, e.z);
+    const reachable =
+      u.isFlying ||
+      u.range > 3.5 ||
+      d <= u.range + e.radius + 0.6 ||
+      isGroundPassableTile(navGrid.getTileAtWorld(e.x, e.z));
+    if (!reachable) continue;
+    if (
+      u.prioritizeBackline &&
+      (e.classes.includes('ranged') || e.classes.includes('mage')) &&
+      d <= Math.max(u.range + 6.0, 16.0) &&
+      d < bestBackD
+    ) {
+      bestBackD = d;
+      bestBack = e;
+    }
+    if (d < bestThreatD) {
+      bestThreatD = d;
+      bestThreat = e;
+    }
+  }
+
+  return bestBack ?? bestThreat;
+}
+
+function findCombatSquadHeroMate(
+  u: UnitEntity,
+  livingUnits: UnitEntity[],
+): UnitEntity | null {
+  if (u.squadId === null) return null;
+  let best: UnitEntity | null = null;
+  let bestD = 34.0;
+  for (const m of livingUnits) {
+    if (
+      !m.alive ||
+      m.role !== 'hero' ||
+      m.playerId !== u.playerId ||
+      m.squadId !== u.squadId ||
+      m.id === u.id
+    ) {
+      continue;
+    }
+    const d = dist(u.x, u.z, m.x, m.z);
+    if (d > bestD) continue;
+    if (livingUnits.some((e) => e.alive && e.playerId !== u.playerId && isEnemyThreateningUnit(e, m))) {
+      bestD = d;
+      best = m;
+    }
+  }
+  return best;
+}
+
 function isSameWaypoint(a: WaypointTarget | undefined, b: WaypointTarget | undefined): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
@@ -2409,6 +2581,22 @@ function selectTarget(
       if (guardWithinLeash && meleeNoRiverJump && mapObjWithinLeash && isEnemyReachableCommitted(existing, ed)) {
         // Intercept check: if still chasing `existing` outside attack range and another reachable enemy steps directly into weapon range, fight the interceptor
         if (ed > u.range + existing.radius) {
+          if (u.squadId !== null) {
+            const existingThreatensSquad = livingUnits.some(
+              (m) =>
+                m.alive &&
+                m.playerId === u.playerId &&
+                m.squadId === u.squadId &&
+                m.id !== u.id &&
+                (isEnemyThreateningUnit(existing, m) || dist(existing.x, existing.z, m.x, m.z) <= 12.0),
+            );
+            if (!existingThreatensSquad) {
+              const sqThreat = findSquadCombatEnemy(u, livingUnits, navGrid);
+              if (sqThreat && sqThreat.id !== existing.id && dist(u.x, u.z, sqThreat.x, sqThreat.z) < ed - 3.0) {
+                return { kind: 'unit', id: sqThreat.id, x: sqThreat.x, z: sqThreat.z, extraRadius: sqThreat.radius, unit: sqThreat };
+              }
+            }
+          }
           let intercept: UnitEntity | null = null;
           let interceptD = Infinity;
           for (const e of livingUnits) {
@@ -2515,6 +2703,14 @@ function selectTarget(
   if (bestBack) return { kind: 'unit', id: bestBack.id, x: bestBack.x, z: bestBack.z, extraRadius: bestBack.radius, unit: bestBack };
   if (bestUnit) return { kind: 'unit', id: bestUnit.id, x: bestUnit.x, z: bestUnit.z, extraRadius: bestUnit.radius, unit: bestUnit };
 
+  // Squad combat cohesion: always defend/assist any squadmate fighting or being attacked within cohesion range
+  if (u.squadId !== null) {
+    const sqThreat = findSquadCombatEnemy(u, livingUnits, navGrid);
+    if (sqThreat) {
+      return { kind: 'unit', id: sqThreat.id, x: sqThreat.x, z: sqThreat.z, extraRadius: sqThreat.radius, unit: sqThreat };
+    }
+  }
+
   // Universal ally skirmish assist: ANY unit (melee, flying, or ranged) joins an ally fighting nearby
   if (!huntAllEnemies && activeWaypoint?.kind !== 'guard') {
     const assistCheckRadius = u.range > 3.5 ? u.range : BALANCE.meleeEngageRange;
@@ -2522,7 +2718,7 @@ function selectTarget(
     let assistTarget: UnitEntity | null = null;
     let assistDist = Infinity;
     for (const ally of livingUnits) {
-      if (!ally.alive || ally === u || ally.playerId !== u.playerId || !ally.targetId) continue;
+      if (!ally.alive || ally === u || ally.playerId !== u.playerId) continue;
       if (
         travelingToMapObj &&
         !isSameWaypoint(u.waypoints[u.waypointIndex], ally.waypoints[ally.waypointIndex])
@@ -2531,7 +2727,20 @@ function selectTarget(
       }
       if (dist(u.x, u.z, ally.x, ally.z) > assistCheckRadius + ally.radius) continue;
       if (isMeleeGround && navGrid.doesSegmentCrossRiver(u.x, u.z, ally.x, ally.z)) continue;
-      const e = livingUnits.find((cand) => cand.alive && cand.id === ally.targetId && cand.playerId !== u.playerId);
+      let e = ally.targetId
+        ? livingUnits.find((cand) => cand.alive && cand.id === ally.targetId && cand.playerId !== u.playerId)
+        : undefined;
+      if (!e) {
+        let closestAttackerD = Infinity;
+        for (const cand of livingUnits) {
+          if (!cand.alive || cand.playerId === u.playerId || cand.targetId !== ally.id) continue;
+          const ad = dist(cand.x, cand.z, ally.x, ally.z);
+          if (ad <= Math.max(cand.range + ally.radius + 2.5, 9.0) && ad < closestAttackerD) {
+            closestAttackerD = ad;
+            e = cand;
+          }
+        }
+      }
       if (!e) continue;
       if (travelingToMapObj && isInObeliskZone(e.x, e.z) && !isNearTargetObj(e.x, e.z)) continue;
       const td = dist(u.x, u.z, e.x, e.z);
@@ -2550,9 +2759,20 @@ function selectTarget(
   if (fallbackUnit) return { kind: 'unit', id: fallbackUnit.id, x: fallbackUnit.x, z: fallbackUnit.z, extraRadius: fallbackUnit.radius, unit: fallbackUnit };
 
   // Lone ranged flanker vs live enemy tower: refuse to suicide under tower while enemy units still live; pivot to rear-flank enemy army!
+  const hasAliveSquadHeroMate =
+    u.squadId !== null &&
+    livingUnits.some(
+      (m) =>
+        m.alive &&
+        m.role === 'hero' &&
+        m.playerId === u.playerId &&
+        m.squadId === u.squadId &&
+        m.id !== u.id,
+    );
   const loneRangedOnCastle =
     isCastleWp &&
     !isSiegeRush &&
+    !hasAliveSquadHeroMate &&
     isSquishyRanged(u) &&
     !findFlankMeleeEscort(u, livingUnits, false) &&
     livingUnits.some((e) => e.alive && e.playerId !== u.playerId);

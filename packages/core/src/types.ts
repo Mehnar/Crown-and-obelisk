@@ -246,6 +246,7 @@ export interface UnitEntity {
   role: UnitRole;
   summonKind?: 'imp' | 'skeleton';
   route: RouteId;
+  squadId: SquadId | null;
   baseMovementType: MovementType;
   isFlying: boolean;
   waypoints: WaypointTarget[];

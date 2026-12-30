@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HERO_MAP } from '@crown/data';
 import { MatchEngine } from '../match.js';
+import { castBattleHorn, createBattleState, stepBattle } from '../combat.js';
+import { SeededRng } from '../rng.js';
 import { resolveAutoMerges } from '../shop.js';
 import type { HeroInstance } from '../types.js';
 
@@ -308,5 +310,120 @@ describe('Permanent Squads (1–4) with Shared Routes', () => {
     expect(p.heroes.find((h) => h.uid === 'b2')!.squadId).toBe(2);
     expect(p.heroes.find((h) => h.uid === 'c1')!.squadId).toBe(3);
     expect(p.heroes.find((h) => h.uid === 'd1')!.squadId).toBe(4);
+  });
+
+  it('keeps squad cohesive in combat: defends stunned squadmate under attack and stops ranged hero from deserting via loneRangedOnCastle', () => {
+    const engine = createEngine();
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    const objId = engine.state.map.mapObjects[0].id;
+    p0.heroes = [
+      makeHero('t1', 'light_paladin', 0, null, { squadId: 1, waypoints: [{ kind: 'map_object', objectId: objId }] }),
+      makeHero('r1', 'light_archer', 1, null, { squadId: 1, waypoints: [{ kind: 'map_object', objectId: objId }] }),
+      makeHero('m1', 'dark_rider', 2, null, { squadId: 1, waypoints: [{ kind: 'map_object', objectId: objId }] }),
+    ];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0, null, { waypoints: [{ kind: 'obelisk' }] })];
+
+    const rng = new SeededRng(777);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const t1 = battle.units.find((u) => u.heroUid === 't1')!;
+    const r1 = battle.units.find((u) => u.heroUid === 'r1')!;
+    const m1 = battle.units.find((u) => u.heroUid === 'm1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+
+    // Squadmate t1 is stunned (targetId=null) and attacked by e1 14 units away from m1/r1
+    t1.x = 0;
+    t1.z = 22;
+    t1.stunTimer = 5;
+    t1.targetId = null;
+    r1.x = 12;
+    r1.z = 22;
+    m1.x = -14;
+    m1.z = 22;
+    e1.x = 1.5;
+    e1.z = 22;
+    e1.targetId = t1.id;
+
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(r1.targetId).toBe(e1.id);
+    expect(m1.targetId).toBe(e1.id);
+
+    // Case 2: Ranged hero in a squad must NOT desert via loneRangedOnCastle even if squadmate is >18u away
+    const b2 = createBattleState(1, engine.state.players, engine.state.map, new SeededRng(888));
+    const castle1 = b2.castles.find((c) => c.playerIndex === 1)!;
+    const t2 = b2.units.find((u) => u.heroUid === 't1')!;
+    const r2 = b2.units.find((u) => u.heroUid === 'r1')!;
+    const m2 = b2.units.find((u) => u.heroUid === 'm1')!;
+    const eFar = b2.units.find((u) => u.heroUid === 'e1')!;
+    for (const u of [t2, r2, m2]) {
+      u.waypoints = [{ kind: 'castle', playerIndex: 1 }];
+      u.waypointIndex = 0;
+      u.targetId = null;
+    }
+    m2.alive = false;
+    r2.x = castle1.x + 12;
+    r2.z = castle1.z;
+    t2.x = castle1.x - 10; // >18 units away from r2 (breaks old findFlankMeleeEscort)
+    t2.z = castle1.z;
+    eFar.x = castle1.x + 48; // Distant enemy 36u from r2 (would trigger old loneRangedOnCastle pivot)
+    eFar.z = castle1.z;
+
+    stepBattle(b2, engine.state.players, engine.state.map, new SeededRng(888), 0.05);
+    expect(r2.targetId).not.toBe(eFar.id);
+  });
+
+  it('throttles fast/flying squad hero during march so squad stays grouped with slower mate', () => {
+    const engine = createEngine();
+    const p0 = engine.getPlayer('p0')!;
+    p0.heroes = [
+      makeHero('fast', 'light_griffin', 0, null, { squadId: 1, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('slow', 'undead_golem', 1, null, { squadId: 1, waypoints: [{ kind: 'obelisk' }] }),
+    ];
+    engine.getPlayer('p1')!.heroes = [];
+
+    const rng = new SeededRng(999);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const fast = battle.units.find((u) => u.heroUid === 'fast')!;
+    const slow = battle.units.find((u) => u.heroUid === 'slow')!;
+    // Fast hero starts 7 units ahead of slow hero toward obelisk (0, 0)
+    fast.x = 0;
+    fast.z = 26;
+    slow.x = 0;
+    slow.z = 33;
+    const fastBaseSpeed = fast.speed;
+
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const fastMoveSpeed = Math.hypot(fast.vx, fast.vz);
+    expect(fastMoveSpeed).toBeLessThan(fastBaseSpeed * 0.85);
+  });
+
+  it('Battle Horn keeps all 5 cohesive squad members together instead of splitting 4 + 1', () => {
+    const engine = createEngine();
+    const p0 = engine.getPlayer('p0')!;
+    p0.townHallLevel = 2;
+    p0.heroes = [
+      makeHero('h1', 'light_paladin', 0, null, { squadId: 1 }),
+      makeHero('h2', 'light_archer', 1, null, { squadId: 1 }),
+      makeHero('h3', 'light_cleric', 2, null, { squadId: 1 }),
+      makeHero('h4', 'dark_orc', 3, null, { squadId: 1 }),
+      makeHero('h5', 'dark_bomber', 4, null, { squadId: 1 }),
+    ];
+    engine.getPlayer('p1')!.heroes = [];
+
+    const rng = new SeededRng(1010);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const myHeroes = battle.units.filter((u) => u.playerId === 'p0' && u.role === 'hero');
+    expect(myHeroes.length).toBe(5);
+    myHeroes.forEach((u, i) => {
+      u.x = i * 2.0;
+      u.z = 20;
+    });
+
+    const res = castBattleHorn(battle, 'p0', 0, 0);
+    expect(res.ok).toBe(true);
+    for (const u of myHeroes) {
+      expect(u.rallyTimer).toBeGreaterThan(0);
+      expect(u.rallyTarget).not.toBeNull();
+    }
   });
 });
