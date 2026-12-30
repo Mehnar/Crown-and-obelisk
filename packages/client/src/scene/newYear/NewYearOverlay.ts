@@ -356,7 +356,7 @@ export class NewYearOverlay {
     this.contactShadowTex = createContactShadowTex();
 
     const loader = new THREE.TextureLoader();
-    this.xmasTreeTex = loader.load('/sprites/hd2d/ny_christmas_tree.png');
+    this.xmasTreeTex = loader.load('/sprites/hd2d/ny_christmas_tree.png?v=v2');
     this.xmasTreeTex.colorSpace = THREE.SRGBColorSpace;
     this.xmasTreeTex.minFilter = THREE.LinearMipmapLinearFilter;
     this.xmasTreeTex.magFilter = THREE.LinearFilter;

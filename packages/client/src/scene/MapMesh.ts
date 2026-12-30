@@ -8,6 +8,7 @@ import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
 
+const ENV_SPRITE_VERSION = 'v2';
 const envLoader = new THREE.TextureLoader();
 const envCache = new Map<string, THREE.Texture>();
 const envDepthMatCache = new Map<string, THREE.MeshDepthMaterial>();
@@ -18,7 +19,7 @@ let mistWispTexCache: THREE.CanvasTexture | null = null;
 function loadEnvTex(name: string): THREE.Texture {
   const existing = envCache.get(name);
   if (existing) return existing;
-  const tex = envLoader.load(`/sprites/hd2d/${name}.png`);
+  const tex = envLoader.load(`/sprites/hd2d/${name}.png?v=${ENV_SPRITE_VERSION}`);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;

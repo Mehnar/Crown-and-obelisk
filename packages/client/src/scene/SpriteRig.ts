@@ -94,6 +94,7 @@ const SPRITE_NATIVE_FACING_LEFT: ReadonlySet<string> = new Set([
   'summon_skeleton',
 ]);
 
+const UNIT_SPRITE_VERSION = 'v2';
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map<string, THREE.Texture>();
 const depthMaterialCache = new Map<string, THREE.MeshDepthMaterial>();
@@ -115,7 +116,7 @@ export const SHARED_SPRITE_GEOS: ReadonlySet<THREE.BufferGeometry> = new Set([
 function getSpriteTexture(spriteKey: string): THREE.Texture {
   const existing = textureCache.get(spriteKey);
   if (existing) return existing;
-  const tex = textureLoader.load(`/sprites/hd2d/${spriteKey}.png`);
+  const tex = textureLoader.load(`/sprites/hd2d/${spriteKey}.png?v=${UNIT_SPRITE_VERSION}`);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -363,7 +364,7 @@ export function setSpriteOpacity(rig: SpriteRig, opacity: number): void {
 }
 
 export function getHeroSpriteUrl(heroDefId: string): string {
-  return `/sprites/hd2d/${heroDefId}.png`;
+  return `/sprites/hd2d/${heroDefId}.png?v=${UNIT_SPRITE_VERSION}`;
 }
 
 export function buildSpriteRig(opts: BuildSpriteOptions): SpriteRig {
