@@ -21,14 +21,26 @@ import type {
   InspectedUnitInfo,
   PlanningCommand,
   PublicEnemyView,
+  SquadId,
 } from '../clientTypes.js';
 import { citadelAvatarHtml, classIcon, factionIcon, mergeStars } from './icons.js';
 import type { HoverPopover } from './Popover.js';
+
+const SQUAD_IDS: SquadId[] = [1, 2, 3, 4];
+const SQUAD_COLORS: Record<SquadId, string> = {
+  1: '#38bdf8',
+  2: '#f59e0b',
+  3: '#c084fc',
+  4: '#4ade80',
+};
 
 export interface PlanningCallbacks {
   onCommand: (cmd: PlanningCommand) => void;
   onSelectHero: (uid: string | null) => void;
   onSelectHeroes?: (uids: string[]) => void;
+  onSelectSquad?: (squadId: SquadId) => void;
+  onAssignSquad?: (squadId: SquadId, heroUids: string[], mode: 'set' | 'add' | 'remove', focusSquad?: boolean) => void;
+  onClearSquad?: (squadId: SquadId) => void;
   onToggleSelectHero?: (uid: string) => void;
   onToggleAppendWaypoint?: (active: boolean) => void;
   onAssignWaypoint?: (target: WaypointTarget, appendNext: boolean) => void;
@@ -345,6 +357,7 @@ export class PlanningHUD {
   private fieldFullWarningTimer: number | null = null;
   private lastSelectedHeroUid: string | null = null;
   private selectedHeroUids = new Set<string>();
+  private activeSquadId: SquadId | null = null;
   private appendWaypointMode = false;
   private spectatePlayerId: string | null = null;
   private topKey = '';
@@ -523,11 +536,13 @@ export class PlanningHUD {
     inspectedUnit: InspectedUnitInfo | null = null,
     appendWaypointMode = false,
     spectatePlayerId: string | null = null,
+    activeSquadId: SquadId | null = null,
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
     const isSpectator = !snapshot.self.alive;
     this.lastSnapshot = snapshot;
     this.selectedHeroUids = new Set(selectedHeroUids);
+    this.activeSquadId = activeSquadId;
     this.appendWaypointMode = appendWaypointMode;
     this.spectatePlayerId = spectatePlayerId;
     const singleUid = selectedHeroUids.size === 1 ? [...selectedHeroUids][0] : null;
@@ -558,7 +573,10 @@ export class PlanningHUD {
     if (isPlanning) {
       this.bottomEl.style.display = 'flex';
       this.renderBottomDock(snapshot, singleUid);
-      if (selectedHeroUids.size > 1) {
+      const selectedFieldCount = snapshot.self.heroes.filter(
+        (h) => selectedHeroUids.has(h.uid) && h.slotIndex !== null,
+      ).length;
+      if (selectedHeroUids.size > 1 || (activeSquadId !== null && selectedFieldCount >= 1)) {
         this.renderSquadInspector(snapshot, selectedHeroUids);
       } else if (singleUid) {
         this.renderInspector(snapshot, singleUid);
@@ -1464,7 +1482,8 @@ export class PlanningHUD {
 
   private renderSquadInspector(snapshot: ClientSnapshot, selectedUids: Set<string>): void {
     const heroes = snapshot.self.heroes.filter((h) => selectedUids.has(h.uid) && h.slotIndex !== null);
-    if (heroes.length <= 1) {
+    const isPersistentSquad = this.activeSquadId !== null && heroes.length >= 1;
+    if (!isPersistentSquad && heroes.length <= 1) {
       if (heroes.length === 1) this.renderInspector(snapshot, heroes[0].uid);
       else {
         this.inspectorKey = '';
@@ -1472,6 +1491,9 @@ export class PlanningHUD {
       }
       return;
     }
+
+    const squadId = this.activeSquadId;
+    const squadColor = squadId ? SQUAD_COLORS[squadId] : 'var(--gold)';
 
     const fieldHeroes = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
@@ -1482,8 +1504,9 @@ export class PlanningHUD {
     );
     const flyCount = heroes.filter((h) => HERO_MAP[h.defId]?.movementType === 'flying' || ownsCarpet).length;
     const groundCount = heroes.length - flyCount;
-    const allWpsSig = heroes.map((h) => `${h.uid}:${JSON.stringify(h.waypoints ?? [])}`).join(';');
-    const newKey = `squad|${[...selectedUids].sort().join(',')}|${this.appendWaypointMode ? 1 : 0}|${allWpsSig}|${ownsCarpet ? 1 : 0}|${(snapshot.mapObjectStates ?? []).map((o) => o.ownerPlayerId ?? '').join(',')}`;
+    const allWpsSig = heroes.map((h) => `${h.uid}:${h.squadId ?? ''}:${JSON.stringify(h.waypoints ?? [])}`).join(';');
+    const rosterSqSig = fieldHeroes.map((h) => `${h.uid}:${h.squadId ?? ''}`).join(',');
+    const newKey = `squad|${squadId ?? ''}|${[...selectedUids].sort().join(',')}|${this.appendWaypointMode ? 1 : 0}|${allWpsSig}|${rosterSqSig}|${ownsCarpet ? 1 : 0}|${(snapshot.mapObjectStates ?? []).map((o) => o.ownerPlayerId ?? '').join(',')}`;
     this.rightEl.style.display = 'flex';
     if (newKey === this.inspectorKey) return;
     this.inspectorKey = newKey;
@@ -1509,8 +1532,12 @@ export class PlanningHUD {
                     const firstWp = fh.waypoints?.[0];
                     const rDot =
                       firstWp?.kind === 'map_object' ? '#fbbf24' : firstWp?.kind === 'castle' ? '#f97316' : firstWp?.kind === 'guard' ? '#4ade80' : '#38bdf8';
-                    return `<button class="roster-pill ${isSel ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name} (Ctrl/⌘+ЛКМ — добавить/убрать)">
+                    const sqBadge = fh.squadId
+                      ? `<span class="roster-squad-badge" style="background:${SQUAD_COLORS[fh.squadId]}">${fh.squadId}</span>`
+                      : '';
+                    return `<button class="roster-pill ${isSel ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name}${fh.squadId ? ` (Отряд ${fh.squadId})` : ''} • Ctrl/⌘+ЛКМ — ${squadId ? `добавить/убрать в Отряд ${squadId}` : 'добавить/убрать'}">
                       ${this.portraitHtml(fd.id, fd.faction, 'roster-portrait', 18)}
+                      ${sqBadge}
                       <span class="roster-route-dot" style="background:${rDot}"></span>
                     </button>`;
                   })
@@ -1522,13 +1549,37 @@ export class PlanningHUD {
 
       <div class="inspector-head">
         <div>
-          <strong style="font-size:15px;color:var(--gold);">Отряд (${heroes.length} героев)</strong>
+          <strong style="font-size:15px;color:${squadColor};display:flex;align-items:center;gap:6px;">
+            ${
+              squadId
+                ? `<span class="squad-chip-num" style="background:${squadColor}">${squadId}</span><span>Отряд ${squadId} (${heroes.length})</span>`
+                : `Выделено (${heroes.length} героев)`
+            }
+          </strong>
           <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
             🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.
           </div>
         </div>
-        <button id="co-close-insp" class="btn btn-sm" title="Снять выделение (Esc)">✕</button>
+        <div style="display:flex;gap:4px;align-items:center;">
+          ${
+            squadId
+              ? `<button id="co-clear-squad" class="btn btn-sm btn-danger" title="Расформировать отряд (маршруты героев сохранятся)">Расформ.</button>`
+              : ''
+          }
+          <button id="co-close-insp" class="btn btn-sm" title="Снять выделение (Esc)">✕</button>
+        </div>
       </div>
+
+      ${
+        !squadId
+          ? `<div class="squad-save-row">
+              <span class="squad-bar-label">Сохранить как отряд:</span>
+              <div style="display:flex;gap:4px;">
+                ${SQUAD_IDS.map((id) => `<button class="squad-assign-btn" style="--sq-color:${SQUAD_COLORS[id]}" data-save-squad="${id}" title="Сохранить выделенных в Отряд ${id} (Ctrl+${id})">${id}</button>`).join('')}
+              </div>
+            </div>`
+          : ''
+      }
 
       <div class="squad-portraits">
         ${heroes
@@ -1550,10 +1601,23 @@ export class PlanningHUD {
 
       ${this.renderWaypointButtonsHtml(snapshot, firstWps, { mixedByIndex, maxLen: maxWpsLen })}
 
-      <div class="muted-note" style="text-align:center;">Ctrl/⌘ + ЛКМ: добавить/убрать героя • Клик по портрету: инспектор героя</div>
+      <div class="muted-note" style="text-align:center;">${
+        squadId
+          ? `Ctrl/⌘ + ЛКМ по герою: добавить/убрать из Отряда ${squadId} • Клик по портрету: инспектор героя`
+          : 'Ctrl/⌘ + 1–4 или кнопки выше: сохранить постоянный отряд • Клик по портрету: инспектор героя'
+      }</div>
     `;
 
     this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
+    this.rightEl.querySelector('#co-clear-squad')?.addEventListener('click', () => {
+      if (squadId) this.cb.onClearSquad?.(squadId);
+    });
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-save-squad]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.saveSquad) as SquadId;
+        this.cb.onAssignSquad?.(id, heroes.map((h) => h.uid), 'set', true);
+      });
+    });
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-select-uid]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const uid = btn.dataset.selectUid;
@@ -1601,8 +1665,9 @@ export class PlanningHUD {
       ? hero.waypoints.slice(0, BALANCE.maxWaypoints)
       : [{ kind: 'obelisk' }];
 
+    const rosterSqSig = fieldHeroes.map((h) => `${h.uid}:${h.squadId ?? ''}`).join(',');
     const newKey =
-      `own|${hero.uid}|${hero.star}|${hero.slotIndex ?? 'b'}|${JSON.stringify(heroWps)}|${this.appendWaypointMode ? 1 : 0}|` +
+      `own|${hero.uid}|${hero.star}|${hero.slotIndex ?? 'b'}|${hero.squadId ?? ''}|${rosterSqSig}|${JSON.stringify(heroWps)}|${this.appendWaypointMode ? 1 : 0}|` +
       `${hero.tier2Branch ?? ''}|${hero.tier3Branch ?? ''}|${hero.artifactId ?? ''}|` +
       `${snapshot.self.gold}|${snapshot.self.itemInventory.join(',')}|${synSig}|${objSig}`;
     this.rightEl.style.display = 'flex';
@@ -1642,8 +1707,12 @@ export class PlanningHUD {
                     const firstWp = fh.waypoints?.[0];
                     const rDot =
                       firstWp?.kind === 'map_object' ? '#fbbf24' : firstWp?.kind === 'castle' ? '#f97316' : firstWp?.kind === 'guard' ? '#4ade80' : '#38bdf8';
-                    return `<button class="roster-pill ${isCur ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name} (Ctrl/⌘+ЛКМ — добавить в отряд)">
+                    const sqBadge = fh.squadId
+                      ? `<span class="roster-squad-badge" style="background:${SQUAD_COLORS[fh.squadId]}">${fh.squadId}</span>`
+                      : '';
+                    return `<button class="roster-pill ${isCur ? 'active' : ''} ${needsEvolutionChoice(fh) ? 'evo' : ''}" data-select-uid="${fh.uid}" title="${fd.name}${fh.squadId ? ` (Отряд ${fh.squadId})` : ''} (Ctrl/⌘+ЛКМ — добавить в отряд)">
                       ${this.portraitHtml(fd.id, fd.faction, 'roster-portrait', 18)}
+                      ${sqBadge}
                       <span class="roster-route-dot" style="background:${rDot}"></span>
                     </button>`;
                   })
@@ -1690,6 +1759,25 @@ export class PlanningHUD {
       }
 
       ${hasEvoChoice ? evoHtml : ''}
+
+      ${
+        hero.slotIndex !== null
+          ? `<div class="hero-squad-row">
+              <span class="squad-bar-label">Отряд:</span>
+              <div style="display:flex;gap:4px;align-items:center;">
+                ${SQUAD_IDS.map((id) => {
+                  const isIn = hero.squadId === id;
+                  return `<button class="squad-assign-btn ${isIn ? 'active' : ''}" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="${isIn ? `Открыть Отряд ${id}` : `Добавить в Отряд ${id} (переймёт его маршрут)`}">${id}</button>`;
+                }).join('')}
+                ${
+                  hero.squadId
+                    ? `<button class="squad-assign-btn detach" data-hero-squad-clear="1" title="Открепить от Отряда ${hero.squadId}">✕</button>`
+                    : ''
+                }
+              </div>
+            </div>`
+          : ''
+      }
 
       ${this.renderWaypointButtonsHtml(snapshot, heroWps)}
 
@@ -1752,6 +1840,21 @@ export class PlanningHUD {
       });
     });
     this.bindWaypointButtons(this.rightEl);
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-hero-squad]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.heroSquad) as SquadId;
+        if (hero.squadId === id) {
+          this.cb.onSelectSquad?.(id);
+        } else {
+          this.cb.onAssignSquad?.(id, [hero.uid], 'add', false);
+        }
+      });
+    });
+    this.rightEl.querySelector<HTMLButtonElement>('[data-hero-squad-clear]')?.addEventListener('click', () => {
+      if (hero.squadId) {
+        this.cb.onAssignSquad?.(hero.squadId, [hero.uid], 'remove', false);
+      }
+    });
     this.rightEl.querySelectorAll<HTMLButtonElement>('[data-evo-branch]').forEach((btn) => {
       btn.addEventListener('click', () =>
         this.cb.onCommand({
@@ -1783,13 +1886,14 @@ export class PlanningHUD {
     const p = snapshot.self;
     const benchSlots = Array.from({ length: BALANCE.benchSlots }, (_, idx) => p.heroes.find((h) => h.benchIndex === idx) ?? null);
     const ownedSig = p.heroes
-      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.benchIndex ?? ''}:${h.slotIndex ?? ''}:${h.artifactId ? 1 : 0}:${needsEvolutionChoice(h) ? 1 : 0}`)
+      .map((h) => `${h.uid}:${h.defId}:${h.star}:${h.benchIndex ?? ''}:${h.slotIndex ?? ''}:${h.squadId ?? ''}:${JSON.stringify(h.waypoints?.[0] ?? null)}:${h.artifactId ? 1 : 0}:${needsEvolutionChoice(h) ? 1 : 0}`)
       .join(',');
+    const selFieldSig = [...this.selectedHeroUids].filter((uid) => p.heroes.some((h) => h.uid === uid && h.slotIndex !== null)).sort().join(',');
 
     const showFullWarning = performance.now() < this.fieldFullWarningUntil;
     const newKey =
       `${snapshot.round}|${p.gold}|${p.freeRerollsLeft}|${p.freeRepositionsLeft}|${p.townHallLevel}|${p.fortificationsLevel}|${p.guildLevel}|` +
-      `${p.doctrines.join(',')}|${p.shop.join(',')}|${ownedSig}|${selectedHeroUid ?? ''}|${showFullWarning ? 1 : 0}|` +
+      `${p.doctrines.join(',')}|${p.shop.join(',')}|${ownedSig}|${selectedHeroUid ?? ''}|${this.activeSquadId ?? ''}|${selFieldSig}|${showFullWarning ? 1 : 0}|` +
       `${Object.values(p.synergies.factionCounts).join(',')}|${Object.values(p.synergies.classCounts).join(',')}`;
     if (newKey === this.bottomKey) return;
     this.bottomKey = newKey;
@@ -1883,6 +1987,30 @@ export class PlanningHUD {
       </div>
 
       <div class="dock-center">
+        <div class="panel squad-bar">
+          <span class="squad-bar-label">Отряды</span>
+          ${SQUAD_IDS.map((id) => {
+            const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+            const isActive = this.activeSquadId === id;
+            const color = SQUAD_COLORS[id];
+            const selectedFieldCount = [...this.selectedHeroUids].filter((uid) =>
+              p.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
+            ).length;
+            if (members.length > 0) {
+              const firstWp = members[0].waypoints?.[0] ?? { kind: 'obelisk' as const };
+              const wpShort = formatShortWp(firstWp, snapshot);
+              return `<button class="squad-chip occupied ${isActive ? 'active' : ''}" style="--sq-color:${color}" data-squad-chip="${id}" title="Отряд ${id} (${members.length}) • ЛКМ: выбрать • Shift+ЛКМ: добавить выделенных • ПКМ: расформировать">
+                <span class="squad-chip-num" style="background:${color}">${id}</span>
+                <span class="squad-chip-wp">${wpShort}</span>
+                <span class="squad-chip-cnt">×${members.length}</span>
+              </button>`;
+            }
+            return `<button class="squad-chip empty ${selectedFieldCount > 0 ? 'can-save' : ''}" style="--sq-color:${color}" data-squad-chip="${id}" title="${selectedFieldCount > 0 ? `Сохранить выделенных (${selectedFieldCount}) в Отряд ${id} (или Ctrl+${id})` : `Пустой отряд ${id} • Выделите героев и нажмите Ctrl+${id}`}">
+              <span class="squad-chip-num" style="background:${color}88">${id}</span>
+              <span class="squad-chip-plus">+</span>
+            </button>`;
+          }).join('')}
+        </div>
         ${fieldCapBarHtml}
         <div class="panel bench-strip-panel">
           <div class="bench-strip-title">Резерв (${BALANCE.benchSlots})</div>
@@ -2012,6 +2140,32 @@ export class PlanningHUD {
     this.bottomEl.querySelector('#co-up-fort')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_fortifications' }));
     this.bottomEl.querySelector('#co-up-guild')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_guild' }));
     this.bottomEl.querySelector('#co-reroll')?.addEventListener('click', () => this.cb.onCommand({ type: 'reroll_shop' }));
+
+    this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-squad-chip]').forEach((btn) => {
+      const id = Number(btn.dataset.squadChip) as SquadId;
+      btn.addEventListener('click', (e) => {
+        const selectedField = [...this.selectedHeroUids].filter((uid) =>
+          p.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
+        );
+        const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+        if (e.shiftKey && selectedField.length > 0) {
+          this.cb.onAssignSquad?.(id, selectedField, 'add', true);
+        } else if (members.length > 0) {
+          this.cb.onSelectSquad?.(id);
+        } else if (selectedField.length > 0) {
+          this.cb.onAssignSquad?.(id, selectedField, 'set', true);
+        } else {
+          this.cb.onSelectSquad?.(id);
+        }
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
+        if (members.length > 0) {
+          this.cb.onClearSquad?.(id);
+        }
+      });
+    });
 
     this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((btn) => {
       btn.addEventListener('click', () =>

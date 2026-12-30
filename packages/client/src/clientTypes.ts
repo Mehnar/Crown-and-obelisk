@@ -100,6 +100,8 @@ export interface ArenaMap {
   mapObjects: MapObjectPlacement[];
 }
 
+export type SquadId = 1 | 2 | 3 | 4;
+
 export interface HeroInstance {
   uid: string;
   defId: string;
@@ -108,6 +110,7 @@ export interface HeroInstance {
   benchIndex: number | null;
   route: RouteId;
   waypoints: WaypointTarget[];
+  squadId?: SquadId | null;
   tier2Branch: BranchKey | null;
   tier3Branch: BranchKey | null;
   artifactId: string | null;
@@ -463,7 +466,9 @@ export type PlanningCommand =
   | { type: 'place_hero'; heroUid: string; slotIndex: number }
   | { type: 'move_to_bench'; heroUid: string }
   | { type: 'set_route'; heroUid: string; route: RouteId }
-  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[] }
+  | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[]; detachFromSquad?: boolean }
+  | { type: 'assign_squad'; squadId: SquadId; heroUids: string[]; mode: 'set' | 'add' | 'remove' }
+  | { type: 'clear_squad'; squadId: SquadId }
   | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
   | { type: 'upgrade_town_hall' }
   | { type: 'upgrade_fortifications' }
