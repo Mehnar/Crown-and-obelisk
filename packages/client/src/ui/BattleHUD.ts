@@ -329,7 +329,7 @@ export class BattleHUD {
         frame.obeliskFinishingCapture
           ? `<div class="sd-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#e0f2fe;">⚡ ДОЗАХВАТ ОБЪЕКТОВ...</div>`
           : frame.siegeRushActive
-            ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ШТУРМ ЗАМКОВ (+35% скор.)</div>`
+            ? `<div class="sd-badge" style="background:rgba(249,115,22,0.28);border-color:#fb923c;color:#ffedd5;">⚔ ДОБИВАНИЕ (${frame.siegeRushSec ?? 0}с) • +35% скор.</div>`
             : ''
       }
     `;
@@ -415,7 +415,7 @@ export class BattleHUD {
     const rechargeTick = ctrl ? Math.ceil(ctrl.commandRechargeTimer) : 0;
     const spellCdTick = ctrl ? Math.ceil(ctrl.spellCooldownRemaining) : 0;
     const key =
-      `${this.selectedSquadId ?? ''}|${this.activeSpellMode ? 1 : 0}|${ctrl?.commandCharges ?? 0}/${ctrl?.maxCommandCharges ?? 2}|${rechargeTick}|` +
+      `${this.selectedSquadId ?? ''}|${this.activeSpellMode ? 1 : 0}|${ctrl?.commandCharges ?? 0}/${ctrl?.maxCommandCharges ?? BALANCE.commandOrders.maxCharges}|${rechargeTick}|` +
       `${ctrl?.spellChargesLeft ?? 0}/${ctrl?.spellMaxCharges ?? 1}|${spellCdTick}|${ctrl?.canEndRoundEarly ? 1 : 0}|${spellFaction}|${sqSig}`;
     if (key === this.lastControlsKey) return;
     this.lastControlsKey = key;

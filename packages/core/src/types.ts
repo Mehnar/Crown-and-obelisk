@@ -613,6 +613,8 @@ export interface BattleState {
   suddenDeathVfxTimer: number;
   siegeRushTimer: number | null;
   obeliskFinishingCapture: boolean;
+  soleSurvivorRefilledPlayerId?: string | null;
+  soleSurvivorDeadlineSec?: number | null;
   units: UnitEntity[];
   squads: SquadBattleState[];
   towers: TowerEntity[];

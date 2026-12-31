@@ -374,6 +374,8 @@ export interface BalanceConfig {
     startingCharges: number;
     rechargeSec: number;
     soleSurvivorRechargeSec: number;
+    captureBonusCharge: number;
+    soleSurvivorCleanupSec: number;
     marchSpeedBonus: number;
     marchBurstSec: number;
     disengageGraceSec: number;

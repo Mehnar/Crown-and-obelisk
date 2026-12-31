@@ -86,7 +86,7 @@ describe('Tactical Squad-RTS System', () => {
     }
   });
 
-  it('enforces shared command charge limits, normal 10s recharge, and sole-survivor 2s recharge + endBattleEarly', () => {
+  it('enforces shared command charge limits (3/3), 7s recharge, instant sole-survivor refill + 2s recharge + endBattleEarly', () => {
     const engine = new MatchEngine(
       [
         { id: 'p0', name: 'A', isBot: false },
@@ -101,20 +101,23 @@ describe('Tactical Squad-RTS System', () => {
     const rng = new SeededRng(101);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
 
-    expect(battle.controls.p0.commandCharges).toBe(2);
-    expect(battle.controls.p0.maxCommandCharges).toBe(2);
+    expect(battle.controls.p0.commandCharges).toBe(BALANCE.commandOrders.startingCharges);
+    expect(battle.controls.p0.maxCommandCharges).toBe(BALANCE.commandOrders.maxCharges);
+    expect(BALANCE.commandOrders.maxCharges).toBe(3);
 
-    // Spend both charges
+    // Spend all 3 charges
     expect(issueSquadOrder(battle, 'p0', 1, 0, 20).ok).toBe(true);
     expect(issueSquadOrder(battle, 'p0', 1, 5, 22).ok).toBe(true);
+    expect(issueSquadOrder(battle, 'p0', 1, 10, 22).ok).toBe(true);
     expect(battle.controls.p0.commandCharges).toBe(0);
-    // Third order rejected
-    expect(issueSquadOrder(battle, 'p0', 1, 10, 22).ok).toBe(false);
+    // Fourth order rejected
+    expect(issueSquadOrder(battle, 'p0', 1, 12, 22).ok).toBe(false);
 
-    // Normal recharge is 10.0s while enemy lives
+    // Normal recharge is 7.0s while enemy lives
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.controls.p0.commandRechargeDuration).toBe(BALANCE.commandOrders.rechargeSec);
-    for (let i = 0; i < 198; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(BALANCE.commandOrders.rechargeSec).toBe(7.0);
+    for (let i = 0; i < 138; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.controls.p0.commandCharges).toBe(0);
     for (let i = 0; i < 5; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.controls.p0.commandCharges).toBe(1);
@@ -122,21 +125,124 @@ describe('Tactical Squad-RTS System', () => {
     // While enemy lives, cannot endBattleEarly
     expect(endBattleEarly(battle, 'p0').ok).toBe(false);
 
-    // Kill enemy -> sole survivor gets 2.0s recharge and can endBattleEarly
+    // Kill enemy -> sole survivor gets instant refill to 3/3, then 2.0s recharge and can endBattleEarly
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
     e1.alive = false;
     e1.hp = 0;
     battle.controls.p0.commandCharges = 0;
-    battle.controls.p0.commandRechargeTimer = 0;
+    battle.controls.p0.commandRechargeTimer = 3.0;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.controls.p0.canEndRoundEarly).toBe(true);
+    expect(battle.controls.p0.commandCharges).toBe(BALANCE.commandOrders.maxCharges);
+    expect(battle.controls.p0.commandRechargeTimer).toBe(0);
     expect(battle.controls.p0.commandRechargeDuration).toBe(BALANCE.commandOrders.soleSurvivorRechargeSec);
+
+    // After spending all 3 charges as sole survivor, recharge takes 2.0s (no second auto-refill)
+    battle.controls.p0.commandCharges = 0;
+    battle.controls.p0.commandRechargeTimer = 0;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.commandCharges).toBe(0);
     for (let i = 0; i < 42; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(battle.controls.p0.commandCharges).toBe(1);
 
     expect(endBattleEarly(battle, 'p0').ok).toBe(true);
     expect(battle.finished).toBe(true);
     expect(battle.winnerSurvivorId).toBe('p0');
+  });
+
+  it('grants +1 bonus charge on objective capture (capped at max), enforces strict auto-finish, and applies 25s cleanup deadline', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      606,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    const obj = engine.state.map.mapObjects[0];
+    p0.heroes = [makeHero('h1', 'light_paladin', 0)];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0)];
+    const rng = new SeededRng(606);
+    // Capture bonus charge while both sides are alive
+    p0.squadOrders[1] = { kind: 'map_object', objectId: obj.id };
+    p1.squadOrders[1] = { kind: 'patrol', x: -30, z: -30 };
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const foeCastle = battle.castles.find((c) => c.playerId === 'p1')!;
+    const sq0 = battle.squads.find((s) => s.playerId === 'p0' && s.squadId === 1)!;
+
+    battle.controls.p0.commandCharges = 1;
+    battle.controls.p0.commandRechargeTimer = 4.0;
+    h1.x = obj.x;
+    h1.z = obj.z;
+    e1.x = -30;
+    e1.z = -30;
+    const objState = battle.mapObjects.find((o) => o.id === obj.id)!;
+    for (let i = 0; i < 80 && objState.ownerPlayerId !== 'p0'; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(objState.ownerPlayerId).toBe('p0');
+    expect(battle.controls.p0.commandCharges).toBe(2);
+
+    // Capturing Obelisk while at 2 -> capped at 3 and timer cleared
+    sq0.order = { kind: 'obelisk', x: battle.obelisk.x, z: battle.obelisk.z, issuedAtSec: 0, burstUntilSec: 0, disengageUntilSec: 0 };
+    sq0.holdAnchor = null;
+    h1.x = battle.obelisk.x;
+    h1.z = battle.obelisk.z;
+    for (let i = 0; i < 120 && battle.obelisk.ownerPlayerId !== 'p0'; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(battle.obelisk.ownerPlayerId).toBe('p0');
+    expect(battle.controls.p0.commandCharges).toBe(3);
+    expect(battle.controls.p0.commandRechargeTimer).toBe(0);
+
+    // Strict auto-finish: sole survivor with shielded enemy castle & Obelisk,
+    // but an unowned map object keeps the round open with 25s cleanup deadline.
+    e1.alive = false;
+    e1.hp = 0;
+    foeCastle.shieldActive = true;
+    const otherObjs = battle.mapObjects.filter((o) => o.id !== obj.id);
+    if (otherObjs.length > 0) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+      expect(battle.finished).toBe(false);
+      expect(battle.siegeRushTimer).not.toBeNull();
+      expect(battle.siegeRushTimer!).toBeLessThanOrEqual(BALANCE.commandOrders.soleSurvivorCleanupSec);
+
+      // Once all map objects are owned too -> strict auto-finish triggers immediately
+      for (const o of otherObjs) o.ownerPlayerId = 'p0';
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+      expect(battle.finished).toBe(true);
+      expect(battle.winnerSurvivorId).toBe('p0');
+    }
+
+    // Separate check: 25s cleanup deadline ends the round even if an enemy castle is unshielded
+    const battle2 = createBattleState(1, engine.state.players, engine.state.map, new SeededRng(607));
+    const h2 = battle2.units.find((u) => u.playerId === 'p0')!;
+    const e2 = battle2.units.find((u) => u.playerId === 'p1')!;
+    e2.alive = false;
+    e2.hp = 0;
+    battle2.obelisk.ownerPlayerId = 'p0';
+    h2.x = 0;
+    h2.z = 20;
+    // Issue patrol so survivorNeedsCapture is false
+    battle2.squads.find((s) => s.playerId === 'p0' && s.squadId === 1)!.order = {
+      kind: 'patrol',
+      x: 0,
+      z: 20,
+    };
+    const startElapsed = battle2.elapsedSec;
+    stepBattle(battle2, engine.state.players, engine.state.map, new SeededRng(607), 0.05);
+    expect(battle2.finished).toBe(false);
+    expect(battle2.soleSurvivorDeadlineSec).toBeCloseTo(
+      startElapsed + 0.05 + BALANCE.commandOrders.soleSurvivorCleanupSec,
+      1,
+    );
+    battle2.elapsedSec = battle2.soleSurvivorDeadlineSec! + 0.1;
+    stepBattle(battle2, engine.state.players, engine.state.map, new SeededRng(607), 0.05);
+    expect(battle2.finished).toBe(true);
+    expect(battle2.winnerSurvivorId).toBe('p0');
   });
 
   it('supports patrol ground hex snap, hold/leash, attack_unit +10% dmg -> idle, and retreat instant disengage', () => {
