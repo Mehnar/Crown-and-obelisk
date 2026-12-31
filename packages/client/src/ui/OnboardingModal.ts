@@ -35,7 +35,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     bullets: [
       '<strong>🥾 Пешие</strong> ходят только по мостам и сильнее в лоб; <strong>🪽 Летающие</strong> перелетают реки, скалы и деревья (чуть меньше HP/брони).',
       '<strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором <strong>ветки эволюции</strong>!',
-      `Качайте <strong>Ратушу [F]</strong>, чтобы ставить от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на сетке 5×3 и открывать редких героев (3g–5g).`,
+      `Качайте <strong>Ратушу [F]</strong>, чтобы ставить от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев в 3 зонах отрядов (до ${BALANCE.maxSquadSize} в каждой) и открывать редких героев (3g–5g).`,
     ],
     highlightSelectors: ['.shop-area', '.castle-upgrades'],
     cardPlacement: 'top',
@@ -133,7 +133,7 @@ export class OnboardingModal {
       <div class="panel onb-card onb-offer-card">
         <div class="onb-icon-big">👑</div>
         <h2 class="onb-title">Добро пожаловать в Crown &amp; Obelisk!</h2>
-        <p class="onb-sub">Правила обновились: новые мосты, 6 объектов (включая Зал левитации), бой до смерти, помощь союзникам и умный Боевой рог [1].</p>
+        <p class="onb-sub">Правила обновились: 3 зоны отрядов (1–3), живые приказы на ПКМ с общими зарядами и Магия Цитадели [R] на перезарядке.</p>
         <div class="onb-offer-actions">
           <button id="onb-guide" class="btn btn-gold" style="padding:12px 18px;font-size:15px;font-weight:800;">📖 Актуальные правила</button>
           <button id="onb-start" class="btn" style="padding:10px 16px;font-size:14px;font-weight:700;">▶ Тур по интерфейсу (5 шагов)</button>
@@ -313,7 +313,7 @@ export class OnboardingModal {
         <h4>🪙 Развитие, слияние и синергии</h4>
         <ul class="onb-list">
           <li><strong>Экономика:</strong> базово <strong>+${BALANCE.roundBaseGold}g</strong> за раунд, бонус за уровень Ратуши, серия поражений (до <strong>+${BALANCE.loseStreakGoldMax}g</strong>), Обелиск и Золотая шахта. Реролл магазина <code>[R]</code>: <strong>${BALANCE.rerollCost}g</strong>.</li>
-          <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (сетка 5×3) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни (R=${BALANCE.fortifications.towerRange} + ответный огонь по стрелкам/осадникам, ур. 2 — замедление, ур. 3 — сплеш; осадники пробивают ${Math.round(BALANCE.fortifications.siegeTowerArmorIgnore * 100)}% брони). <strong>Гильдия:</strong> сила магии <code>[2]</code>.</li>
+          <li><strong>Ратуша <code>[F]</code>:</strong> от ${BALANCE.townHall.maxUnits[1]} до ${BALANCE.townHall.maxUnits[BALANCE.townHall.maxLevel]} героев на поле (3 отряда по ${BALANCE.maxSquadSize} мест) + шанс на тиры 3–5. <strong>Укрепления:</strong> башни (R=${BALANCE.fortifications.towerRange} + ответный огонь по стрелкам/осадникам, ур. 2 — замедление, ур. 3 — сплеш; осадники пробивают ${Math.round(BALANCE.fortifications.siegeTowerArmorIgnore * 100)}% брони). <strong>Гильдия:</strong> сила магии <code>[R]</code>.</li>
           <li><strong>Слияние:</strong> <strong>3 одинаковых героя</strong> → <strong>★★</strong>, <strong>3× ★★</strong> → <strong>★★★</strong> с бесплатным выбором ветки эволюции (при слиянии 3× ★★ с разными ветками 2★ ветка 2★ выбирается заново; <code>Tab</code> переключает героев, ожидающих эволюцию).</li>
           <li><strong>Синергии</strong> считаются только по <strong>уникальным</strong> героям (+1 от эмблемы вашей Цитадели при наличии ≥1 подходящего героя). <strong>Маг (3)/(5)</strong> усиливает магию, лечение, поджоги, даёт пробитие брони 25%/45% и снижает кд лечения и призыва. <strong>Доктрины</strong> — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, <strong>Предметы</strong> — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong> (Аркана выбирает 1 из 4).</li>
         </ul>
