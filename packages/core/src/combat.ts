@@ -2898,6 +2898,16 @@ function selectSquadUnitTarget(
     (goal.kind === 'map_object' &&
       goal.objectId !== undefined &&
       mapObjects.some((o) => o.id === goal.objectId && dist(u.x, u.z, o.x, o.z) <= o.captureRadius + 2.0));
+  const captureCenter: Vec2 | null =
+    !holdAnchor && inCaptureCircle
+      ? goal.kind === 'obelisk'
+        ? map.obeliskPos
+        : { x: goal.x, z: goal.z }
+      : null;
+  const captureLeashRadius =
+    (goal.kind === 'obelisk' ? map.obeliskCaptureRadius : BALANCE.mapObjectCaptureRadius) + 3.5;
+  const withinCaptureLeash = (e: UnitEntity): boolean =>
+    !captureCenter || dist(e.x, e.z, captureCenter.x, captureCenter.z) <= captureLeashRadius;
 
   const withinHoldLeash = (e: UnitEntity): boolean => {
     if (!holdAnchor) return true;
@@ -2982,8 +2992,8 @@ function selectSquadUnitTarget(
       const inRange = ed <= u.range + existing.radius + 0.6;
       const leashOk = holdAnchor
         ? withinHoldLeash(existing)
-        : inCaptureCircle
-          ? ed <= 12.0
+        : captureCenter
+          ? withinCaptureLeash(existing)
           : ed <= BALANCE.commandOrders.interceptRadius + 4.5;
       if ((inRange || (leashOk && canReach(existing, ed)))) {
         return { kind: 'unit', id: existing.id, x: existing.x, z: existing.z, extraRadius: existing.radius, unit: existing };
@@ -3043,7 +3053,7 @@ function selectSquadUnitTarget(
     const sqThreat = findSquadCombatEnemy(u, livingUnits, navGrid);
     if (sqThreat) {
       const sd = dist(u.x, u.z, sqThreat.x, sqThreat.z);
-      if (sd <= 18.0 && (!holdAnchor || withinHoldLeash(sqThreat))) {
+      if (sd <= 18.0 && (!holdAnchor || withinHoldLeash(sqThreat)) && withinCaptureLeash(sqThreat)) {
         return { kind: 'unit', id: sqThreat.id, x: sqThreat.x, z: sqThreat.z, extraRadius: sqThreat.radius, unit: sqThreat };
       }
     }
