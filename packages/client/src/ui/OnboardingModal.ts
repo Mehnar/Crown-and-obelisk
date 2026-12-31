@@ -66,7 +66,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     title: 'Живые приказы [1–3 + ПКМ] и Магия [R]',
     icon: '⚔',
     bullets: [
-      `В бою (до ${BALANCE.battleDurationSec}с) у вас есть <strong>${BALANCE.commandOrders.maxCharges} общих заряда приказов</strong> (восстановление <strong>1 за ${BALANCE.commandOrders.rechargeSec}с</strong>). Выберите отряд <code>1–3</code> и нажмите <strong>ПКМ по карте</strong>: объект/Обелиск (захват и охрана), земля (патруль с кругом), враг (атака), свой отряд (подкрепление), башня/замок (штурм) или свой замок (отход домой).`,
+      `В бою (до ${BALANCE.battleDurationSec}с) у вас есть <strong>${BALANCE.commandOrders.maxCharges} общих заряда приказов</strong> (<strong>+1 за ${BALANCE.commandOrders.rechargeSec}с</strong> и <strong>+${BALANCE.commandOrders.captureBonusCharge}</strong> за захват точки). Выберите отряд <code>1–3</code> и нажмите <strong>ПКМ по карте</strong>: объект/Обелиск (захват и охрана), земля (патруль с кругом), враг (атака), свой отряд (подкрепление), башня/замок (штурм) или свой замок (отход домой).`,
       `<code>[R] Магия Цитадели</code> работает по перезарядке (<strong>${BALANCE.citadelMagic.cooldownSec}с</strong>, первый заряд через <strong>${BALANCE.citadelMagic.initialCooldownSec}с</strong>). Синергия Магов (5) ускоряет КД на <strong>${Math.round(BALANCE.citadelMagic.mageSynergyCdr * 100)}%</strong> и даёт +1 заряд.`,
       'Камера: <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>, поворот <strong>Q/E</strong>. Справочник открывается на <code>H</code>!',
     ],
@@ -237,7 +237,7 @@ export class OnboardingModal {
             <li><strong>1. Контакт на марше (${BALANCE.commandOrders.interceptRadius} ед.):</strong> отряд на пути честно сцепливается с врагом прямо на дороге, а после победы <strong>автоматически продолжает</strong> свой прежний приказ.</li>
             <li><strong>2. Охрана и патруль с поводком:</strong> захватив объект/Обелиск или заняв точку патруля (круг <strong>R=${BALANCE.commandOrders.patrolRadius}</strong>), отряд <strong>остаётся охранять место</strong> и не гонится дальше поводка (<strong>R=${BALANCE.commandOrders.patrolLeashRadius}–${BALANCE.commandOrders.guardLeashRadius}</strong>). Никакого самовольного самоубийства об чужие башни!</li>
             <li><strong>3. Отход и свежий приказ:</strong> <strong>ПКМ по своему замку</strong> мгновенно разрывает бой и уводит отряд домой под башни (+${Math.round(BALANCE.commandOrders.retreatSpeedBonus * 100)}% скор.). Любой новый приказ даёт окно выхода из драки (<strong>${BALANCE.commandOrders.disengageGraceSec}с</strong>) и рывок скорости.</li>
-            <li><strong>4. Давление Обелиска:</strong> кто держит Обелиск, получает +${Math.round(BALANCE.obeliskMaxGoldPerRound)}g, молнию -${BALANCE.obeliskStrikeDamage} HP каждые ${BALANCE.obeliskStrikeIntervalSec}с и выигрывает раунд по таймеру. Если вы остались единственным выжившим — доступно ускорение приказов и кнопка <strong>«Завершить раунд»</strong>.</li>
+            <li><strong>4. Давление Обелиска:</strong> кто держит Обелиск, получает +${Math.round(BALANCE.obeliskMaxGoldPerRound)}g, молнию -${BALANCE.obeliskStrikeDamage} HP каждые ${BALANCE.obeliskStrikeIntervalSec}с и выигрывает раунд по таймеру. Единственный выживший мгновенно получает <strong>${BALANCE.commandOrders.maxCharges}/${BALANCE.commandOrders.maxCharges}</strong> зарядов (КД <strong>${BALANCE.commandOrders.soleSurvivorRechargeSec}с</strong>), <strong>${BALANCE.commandOrders.soleSurvivorCleanupSec}с</strong> на добивание (при всех захваченных точках и щитах врага бой завершается автоматически) и кнопку <strong>«Завершить раунд»</strong>.</li>
           </ul>
         </div>
       `;
@@ -246,7 +246,7 @@ export class OnboardingModal {
     if (tab === 'skills') {
       return `
         <div class="guide-section">
-          <h4>⚡ Общие заряды приказов (макс. ${BALANCE.commandOrders.maxCharges}, +1 за ${BALANCE.commandOrders.rechargeSec}с)</h4>
+          <h4>⚡ Общие заряды приказов (макс. ${BALANCE.commandOrders.maxCharges}, +1 за ${BALANCE.commandOrders.rechargeSec}с, +${BALANCE.commandOrders.captureBonusCharge} за захват)</h4>
           <div class="guide-obj-grid">
             <div class="guide-obj-card" style="border-color:#fbbf2488;">
               <div class="guide-obj-head" style="color:#fbbf24;">🚩 Объект / Обелиск</div>

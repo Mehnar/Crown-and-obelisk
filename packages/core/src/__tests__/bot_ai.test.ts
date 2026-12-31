@@ -235,7 +235,7 @@ describe('Smart Bot AI', () => {
     enemyThreat.x = ownCastle.x - 10;
     enemyThreat.z = ownCastle.z;
     runBotBattleTick(battle1, bot);
-    expect(battle1.controls['bot'].commandCharges).toBe(1);
+    expect(battle1.controls['bot'].commandCharges).toBe(BALANCE.commandOrders.startingCharges - 1);
     const defenseSq = battle1.squads.find(
       (s) => s.playerId === 'bot' && s.order.kind === 'attack_unit' && s.order.targetUnitId === enemyThreat.id,
     );
@@ -256,7 +256,7 @@ describe('Smart Bot AI', () => {
       }
     }
     runBotBattleTick(battle2, bot);
-    expect(battle2.controls['bot'].commandCharges).toBe(1);
+    expect(battle2.controls['bot'].commandCharges).toBe(BALANCE.commandOrders.startingCharges - 1);
     const siegeSq = battle2.squads.find(
       (s) => s.playerId === 'bot' && s.order.kind === 'siege' && s.order.targetTowerId === foeTower.id,
     );

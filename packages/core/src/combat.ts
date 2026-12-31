@@ -286,6 +286,8 @@ export function createBattleState(
     suddenDeathVfxTimer: 0,
     siegeRushTimer: null,
     obeliskFinishingCapture: false,
+    soleSurvivorRefilledPlayerId: null,
+    soleSurvivorDeadlineSec: null,
     units,
     squads,
     towers,
@@ -1307,6 +1309,17 @@ export function stepBattle(
   }
 
   const soleSurvivorId = alivePlayerSet.size === 1 ? [...alivePlayerSet][0] : null;
+  if (alivePlayerSet.size >= 2) {
+    battle.soleSurvivorRefilledPlayerId = null;
+    battle.soleSurvivorDeadlineSec = null;
+  } else if (soleSurvivorId !== null && battle.soleSurvivorRefilledPlayerId !== soleSurvivorId) {
+    const survivorCtrl = battle.controls[soleSurvivorId];
+    if (survivorCtrl) {
+      survivorCtrl.commandCharges = survivorCtrl.maxCommandCharges;
+      survivorCtrl.commandRechargeTimer = 0;
+    }
+    battle.soleSurvivorRefilledPlayerId = soleSurvivorId;
+  }
 
   // Recharge shared command charges & cooldown-based Citadel Magic for all participating players
   for (const [pid, ctrl] of Object.entries(battle.controls)) {
@@ -2217,29 +2230,49 @@ export function stepBattle(
       }
       return false;
     });
+    const allObjectivesOwned =
+      battle.obelisk.ownerPlayerId === survivor &&
+      battle.mapObjects.every((o) => o.ownerPlayerId === survivor);
     battle.obeliskFinishingCapture = survivorNeedsCapture;
 
-    if (
-      unshieldedOtherCastles(survivor).length === 0 &&
-      battle.obelisk.ownerPlayerId === survivor &&
-      !survivorNeedsCapture
-    ) {
+    if (unshieldedOtherCastles(survivor).length === 0 && allObjectivesOwned) {
       battle.finished = true;
       battle.winnerSurvivorId = survivor;
     } else if (!survivorNeedsCapture) {
-      battle.siegeRushTimer = Math.max(0, BALANCE.battleDurationSec - battle.elapsedSec);
+      if (battle.soleSurvivorDeadlineSec == null) {
+        battle.soleSurvivorDeadlineSec = Math.min(
+          BALANCE.battleDurationSec,
+          battle.elapsedSec + BALANCE.commandOrders.soleSurvivorCleanupSec,
+        );
+      }
+      battle.siegeRushTimer = Math.max(0, battle.soleSurvivorDeadlineSec - battle.elapsedSec);
+      if (battle.elapsedSec >= battle.soleSurvivorDeadlineSec) {
+        battle.finished = true;
+        battle.winnerSurvivorId = survivor;
+      }
     } else {
       battle.siegeRushTimer = null;
     }
   } else {
     battle.siegeRushTimer = null;
     battle.obeliskFinishingCapture = false;
+    battle.soleSurvivorDeadlineSec = null;
   }
 
   if (battle.elapsedSec >= BALANCE.battleDurationSec) {
     battle.finished = true;
     battle.winnerSurvivorId =
       aliveUnitPlayers.size === 1 ? [...aliveUnitPlayers][0] : battle.obelisk.ownerPlayerId;
+  }
+}
+
+function grantCaptureCommandCharge(battle: BattleState, playerId: string): void {
+  const ctrl = battle.controls[playerId];
+  const bonus = BALANCE.commandOrders.captureBonusCharge;
+  if (!ctrl || bonus <= 0) return;
+  ctrl.commandCharges = Math.min(ctrl.maxCommandCharges, ctrl.commandCharges + bonus);
+  if (ctrl.commandCharges >= ctrl.maxCommandCharges) {
+    ctrl.commandRechargeTimer = 0;
   }
 }
 
@@ -2294,6 +2327,7 @@ function updateMapObjects(
         obj.ownerPlayerId = pid;
         obj.capturingPlayerId = null;
         obj.capturedAtRound = battle.round;
+        grantCaptureCommandCharge(battle, pid);
         const owner = players.find((p) => p.id === pid);
         const def = MAP_OBJECT_MAP[obj.kind];
         battle.vfxQueue.push({
@@ -2350,6 +2384,7 @@ function updateObelisk(
       ob.capturingPlayerId = null;
       ob.progress = 1;
       ob.strikeTimer = BALANCE.obeliskStrikeIntervalSec;
+      grantCaptureCommandCharge(battle, pid);
       // Award immediate +2g on capture completion (respecting max cap per round)
       const owner = players.find((p) => p.id === pid);
       const earned = ob.goldEarnedThisRound[pid] ?? 0;
