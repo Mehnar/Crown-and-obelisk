@@ -1472,11 +1472,14 @@ export class MapMesh {
         this.slotsGroup.add(outline);
       }
 
-      // Floating squad zone label sprite above the zone
+      // Floating squad zone label sprite placed slightly inward toward the Obelisk for all 4 player seats
+      const inLen = Math.hypot(cx, cz) || 1;
+      const inX = -cx / inLen;
+      const inZ = -cz / inLen;
       const labelText = `${SQUAD_ZONE_NAMES[sqId]} • 0/${BALANCE.maxSquadSize}`;
       const labelSprite = createObjectLabelSprite(labelText, sqCss);
       labelSprite.scale.set(7.4, 1.42, 1);
-      labelSprite.position.set(cx, 0.9, cz - map.hexRadius * 1.65);
+      labelSprite.position.set(cx + inX * (map.hexRadius * 1.9), 0.9, cz + inZ * (map.hexRadius * 1.9));
       labelSprite.layers.set(LAYER_OVERLAY);
       this.slotsGroup.add(labelSprite);
       const mat = labelSprite.material as THREE.SpriteMaterial;

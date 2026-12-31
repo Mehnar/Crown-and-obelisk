@@ -198,7 +198,7 @@ export class SceneManager {
 
     this.bindEvents();
     this.updateCameraTransform();
-    this.loop();
+    this.rafId = requestAnimationFrame(this.loop);
   }
 
   public setBattleSelectedSquad(squadId: SquadId | null): void {
@@ -1306,11 +1306,11 @@ export class SceneManager {
     this.scene.updateMatrixWorld();
     this.camera.updateMatrixWorld();
 
-    // Shadow pass includes both world objects and unit sprites
+    // Shadow pass includes both world objects and unit sprites via public renderer.render()
     this.camera.layers.set(LAYER_WORLD);
     this.camera.layers.enable(LAYER_UNITS);
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.render([this.sunLight], this.scene, this.camera);
+    this.renderer.render(this.scene, this.camera);
     this.renderer.shadowMap.needsUpdate = false;
 
     // Pass 1: Terrain, bridges, shadows, ground rings, map objects, obelisk, castles, towers, obstacles
