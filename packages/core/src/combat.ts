@@ -925,16 +925,16 @@ export function issueSquadOrder(
     resolved = true;
     return true;
   };
-  const setAttackUnit = (e: UnitEntity) => {
+  const setAttackSquad = (e: UnitEntity) => {
     kind = 'attack_unit';
-    targetUnitId = e.id;
     targetPlayerId = e.playerId;
     targetSquadId = e.squadId ?? undefined;
-    anchor = { x: e.x, z: e.z };
+    targetUnitId = e.squadId ? undefined : e.id;
+    const enemySq = targetSquadId ? getSquadState(battle, e.playerId, targetSquadId) : undefined;
+    anchor = enemySq ? { x: enemySq.centroidX, z: enemySq.centroidZ } : { x: e.x, z: e.z };
     vfxColor = '#ef4444';
-    vfxRadius = 3.2;
-    const hName = HERO_MAP[e.heroDefId]?.name ?? 'врага';
-    vfxText = `⚔ Отряд ${squadId}: Атака (${hName})`;
+    vfxRadius = 4.2;
+    vfxText = targetSquadId ? `⚔ Отряд ${squadId}: Атака Отр. ${targetSquadId}` : `⚔ Отряд ${squadId}: Атака врага`;
     resolved = true;
   };
   const setSiegeTower = (t: TowerEntity) => {
@@ -993,7 +993,7 @@ export function issueSquadOrder(
       const e = battle.units.find(
         (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 18,
       );
-      if (e) setAttackUnit(e);
+      if (e) setAttackSquad(e);
     } else if (hintTargetKind === 'tower' && hintTargetId) {
       const t = battle.towers.find(
         (it) => it.alive && it.id === hintTargetId && it.playerId !== playerId && dist(it.x, it.z, clamped.x, clamped.z) <= 18,
@@ -1043,9 +1043,9 @@ export function issueSquadOrder(
               .sort((a, b) => dist(a.x, a.z, clamped.x, clamped.z) - dist(b.x, b.z, clamped.x, clamped.z))[0]
           : undefined;
         if (nearEnemyHero) {
-          setAttackUnit(nearEnemyHero);
+          setAttackSquad(nearEnemyHero);
         } else if (nearEnemySummon) {
-          setAttackUnit(nearEnemySummon);
+          setAttackSquad(nearEnemySummon);
         } else {
           const nearTower = battle.towers
             .filter((t) => t.alive && t.playerId !== playerId && dist(t.x, t.z, clamped.x, clamped.z) <= 4.8)
@@ -2751,7 +2751,7 @@ function updateSquadStates(
         o.x = targetUnits.reduce((a, e) => a + e.x, 0) / targetUnits.length;
         o.z = targetUnits.reduce((a, e) => a + e.z, 0) / targetUnits.length;
         sq.status = anyFighting ? 'fighting' : 'marching';
-        sq.label = 'Атака';
+        sq.label = o.targetSquadId ? `Атака Отр. ${o.targetSquadId}` : 'Атака';
       }
     } else if (o.kind === 'assist_squad') {
       const allySq = o.targetSquadId ? getSquadState(battle, sq.playerId, o.targetSquadId) : undefined;
@@ -2950,34 +2950,60 @@ function selectSquadUnitTarget(
   };
 
   void ownSq;
-  // Explicit `attack_unit`: focus locked enemy/squad once close; on long approach, fight interceptors first!
+  // Explicit `attack_unit`: targets the entire enemy squad (no single-unit sniping past frontline tanks).
+  // Frontline fights nearest reachable enemy in that squad; assassins prioritize its backline.
+  // On long approach, road interceptors are fought first via Law 1.
   let attackFallback: SelectedTarget | null = null;
   if (goal.kind === 'attack_unit') {
-    let exactE: UnitEntity | null = null;
-    let exactD = Infinity;
-    let bestSqE: UnitEntity | null = null;
-    let bestSqD = Infinity;
+    const matchesTargetSquad = (e: UnitEntity): boolean =>
+      goal.targetPlayerId && goal.targetSquadId
+        ? e.playerId === goal.targetPlayerId && e.squadId === goal.targetSquadId
+        : Boolean(goal.targetUnitId && e.id === goal.targetUnitId);
+
+    let bestReachBack: UnitEntity | null = null;
+    let bestReachBackD = Infinity;
+    let bestReachSq: UnitEntity | null = null;
+    let bestReachSqD = Infinity;
+    let bestAnySq: UnitEntity | null = null;
+    let bestAnySqD = Infinity;
     for (const e of livingUnits) {
-      if (!e.alive || e.playerId === u.playerId) continue;
-      if (goal.targetUnitId && e.id === goal.targetUnitId) {
-        exactE = e;
-        exactD = dist(u.x, u.z, e.x, e.z);
-        break;
+      if (!e.alive || e.playerId === u.playerId || !matchesTargetSquad(e)) continue;
+      const d = dist(u.x, u.z, e.x, e.z);
+      if (d < bestAnySqD) {
+        bestAnySqD = d;
+        bestAnySq = e;
       }
-      if (goal.targetPlayerId && goal.targetSquadId && e.playerId === goal.targetPlayerId && e.squadId === goal.targetSquadId) {
-        const d = dist(u.x, u.z, e.x, e.z);
-        if (d < bestSqD) {
-          bestSqD = d;
-          bestSqE = e;
+      if (canReach(e, d)) {
+        if (u.prioritizeBackline && (e.classes.includes('ranged') || e.classes.includes('mage')) && d < bestReachBackD) {
+          bestReachBackD = d;
+          bestReachBack = e;
+        }
+        if (d < bestReachSqD) {
+          bestReachSqD = d;
+          bestReachSq = e;
         }
       }
     }
-    const bestE = exactE ?? bestSqE;
-    const bestD = exactE ? exactD : bestSqD;
+    const bestE = bestReachBack ?? bestReachSq ?? bestAnySq;
+    const bestD = bestReachBack ? bestReachBackD : bestReachSq ? bestReachSqD : bestAnySqD;
     if (bestE) {
       const closeEnough = bestD <= Math.max(BALANCE.commandOrders.interceptRadius, u.range + bestE.radius);
       if (closeEnough) {
-        // Only fall back to a closer reachable blocker if the locked target cannot be reached directly
+        // Avoid target jitter if already hitting a valid member of the target enemy squad in range
+        if (u.targetId) {
+          const existing = unitById.get(u.targetId);
+          if (
+            existing &&
+            existing.alive &&
+            existing.playerId !== u.playerId &&
+            matchesTargetSquad(existing) &&
+            dist(u.x, u.z, existing.x, existing.z) <= u.range + existing.radius + 0.6 &&
+            (!u.prioritizeBackline || existing.classes.includes('ranged') || existing.classes.includes('mage'))
+          ) {
+            return { kind: 'unit', id: existing.id, x: existing.x, z: existing.z, extraRadius: existing.radius, unit: existing };
+          }
+        }
+        // Only fall back to a closer reachable blocker if the target cannot be reached directly
         if (!canReach(bestE, bestD)) {
           const blocker = livingUnits
             .filter((e) => e.alive && e.playerId !== u.playerId && e.id !== bestE.id)

@@ -237,7 +237,12 @@ describe('Smart Bot AI', () => {
     runBotBattleTick(battle1, bot);
     expect(battle1.controls['bot'].commandCharges).toBe(BALANCE.commandOrders.startingCharges - 1);
     const defenseSq = battle1.squads.find(
-      (s) => s.playerId === 'bot' && s.order.kind === 'attack_unit' && s.order.targetUnitId === enemyThreat.id,
+      (s) =>
+        s.playerId === 'bot' &&
+        s.order.kind === 'attack_unit' &&
+        s.order.targetPlayerId === enemyThreat.playerId &&
+        s.order.targetSquadId === enemyThreat.squadId &&
+        s.order.targetUnitId === undefined,
     );
     expect(defenseSq).toBeTruthy();
 
