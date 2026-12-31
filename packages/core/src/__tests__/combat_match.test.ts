@@ -437,7 +437,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(archerDist).toBeLessThan(12.0);
   });
 
-  it('Squad attack_unit order bypasses closer tank to strike locked enemy hero', () => {
+  it('Squad attack order targets enemy squad as a whole without sniping past frontline tank', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Assassin', isBot: false },
@@ -469,15 +469,17 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(issueSquadOrder(battle, 'p1', 1, archer.x, archer.z, archer.id, 'unit').ok).toBe(true);
     const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
     expect(sq1.order.kind).toBe('attack_unit');
-    expect(sq1.order.targetUnitId).toBe(archer.id);
+    expect(sq1.order.targetUnitId).toBeUndefined();
+    expect(sq1.order.targetPlayerId).toBe('p2');
+    expect(sq1.order.targetSquadId).toBe(1);
 
     const startTankHp = tank.hp;
     const startArcherHp = archer.hp;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 40; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     }
-    expect(archer.hp).toBeLessThan(startArcherHp);
-    expect(tank.hp).toBe(startTankHp);
+    expect(tank.hp).toBeLessThan(startTankHp);
+    expect(archer.hp).toBe(startArcherHp);
   });
 
   it('keeps Sudden Death zone disabled even late in battle (no ring burn damage)', () => {

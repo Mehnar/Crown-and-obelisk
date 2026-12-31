@@ -298,6 +298,8 @@ describe('Tactical Squad-RTS System', () => {
     battle.controls.p0.commandCharges = 2;
     expect(issueSquadOrder(battle, 'p0', 1, e1.x, e1.z, e1.id, 'unit').ok).toBe(true);
     expect(sq1.order.kind).toBe('attack_unit');
+    expect(sq1.order.targetUnitId).toBeUndefined();
+    expect(sq1.order.targetSquadId).toBe(1);
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     const expectedDmg =
       h1.damage * (1 + BALANCE.commandOrders.attackDmgBonus) * (100 / (100 + Math.max(0, e1.armor + e1.frameArmorBonus)));

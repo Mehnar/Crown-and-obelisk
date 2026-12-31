@@ -66,7 +66,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     title: 'Живые приказы [1–3 + ПКМ] и Магия [R]',
     icon: '⚔',
     bullets: [
-      `В бою (до ${BALANCE.battleDurationSec}с) у вас есть <strong>${BALANCE.commandOrders.maxCharges} общих заряда приказов</strong> (<strong>+1 за ${BALANCE.commandOrders.rechargeSec}с</strong> и <strong>+${BALANCE.commandOrders.captureBonusCharge}</strong> за захват точки). Выберите отряд <code>1–3</code> и нажмите <strong>ПКМ по карте</strong>: объект/Обелиск (захват и охрана), земля (патруль с кругом), враг (атака), свой отряд (подкрепление), башня/замок (штурм) или свой замок (отход домой).`,
+      `В бою (до ${BALANCE.battleDurationSec}с) у вас есть <strong>${BALANCE.commandOrders.maxCharges} общих заряда приказов</strong> (<strong>+1 за ${BALANCE.commandOrders.rechargeSec}с</strong> и <strong>+${BALANCE.commandOrders.captureBonusCharge}</strong> за захват точки). Выберите отряд <code>1–3</code> и нажмите <strong>ПКМ по карте</strong>: объект/Обелиск (захват и охрана), земля (патруль с кругом), враг (атака отряда), свой отряд (подкрепление), башня/замок (штурм) или свой замок (отход домой).`,
       `<code>[R] Магия Цитадели</code> работает по перезарядке (<strong>${BALANCE.citadelMagic.cooldownSec}с</strong>, первый заряд через <strong>${BALANCE.citadelMagic.initialCooldownSec}с</strong>). Синергия Магов (5) ускоряет КД на <strong>${Math.round(BALANCE.citadelMagic.mageSynergyCdr * 100)}%</strong> и даёт +1 заряд.`,
       'Камера: <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>, поворот <strong>Q/E</strong>. Справочник открывается на <code>H</code>!',
     ],
@@ -257,8 +257,8 @@ export class OnboardingModal {
               <div class="guide-obj-desc">Отряд занимает позицию и держит видимый круг (<strong>R=${BALANCE.commandOrders.patrolRadius}</strong>).</div>
             </div>
             <div class="guide-obj-card" style="border-color:#ef444488;">
-              <div class="guide-obj-head" style="color:#ef4444;">⚔ Враг (Атака)</div>
-              <div class="guide-obj-desc">Фокусирует цель/отряд вблизи (по пути отбивается от перехватчиков). Перебив врага, держит позицию и ждёт приказа.</div>
+              <div class="guide-obj-head" style="color:#ef4444;">⚔ Вражеский отряд (Атака)</div>
+              <div class="guide-obj-desc">Нацеливается на весь отряд врага без снайпа отдельных юнитов (по пути отбивается от перехватчиков). Перебив отряд, держит позицию и ждёт приказа.</div>
             </div>
             <div class="guide-obj-card" style="border-color:#34d39988;">
               <div class="guide-obj-head" style="color:#34d399;">🤝 Свой отряд (Помощь)</div>
