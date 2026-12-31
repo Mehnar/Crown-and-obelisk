@@ -2912,10 +2912,6 @@ function selectSquadUnitTarget(
 
   // Law 3b: Fresh-order disengage grace lets squads break out of brawls smoothly!
   if (goal.disengageActive) {
-    if (goal.kind === 'siege') {
-      const st = resolveSiegeStructure();
-      if (st && dist(u.x, u.z, st.x, st.z) <= u.range + st.extraRadius + 1.5) return st;
-    }
     if (goal.kind === 'obelisk' && dist(u.x, u.z, map.obeliskPos.x, map.obeliskPos.z) <= map.obeliskCaptureRadius + 1.5) {
       // already in obelisk circle -> fight normally
     } else if (goal.kind === 'map_object' && goal.objectId) {
@@ -2953,7 +2949,9 @@ function selectSquadUnitTarget(
     return dist(e.x, e.z, holdAnchor.x, holdAnchor.z) <= goal.holdRadius;
   };
 
-  // Explicit `attack_unit`: prioritize the exact locked enemy unit first, then its squadmates!
+  void ownSq;
+  // Explicit `attack_unit`: focus locked enemy/squad once close; on long approach, fight interceptors first!
+  let attackFallback: SelectedTarget | null = null;
   if (goal.kind === 'attack_unit') {
     let exactE: UnitEntity | null = null;
     let exactD = Infinity;
@@ -2977,20 +2975,25 @@ function selectSquadUnitTarget(
     const bestE = exactE ?? bestSqE;
     const bestD = exactE ? exactD : bestSqD;
     if (bestE) {
-      // Only fall back to a closer reachable blocker if the locked target cannot be reached directly
-      if (!canReach(bestE, bestD)) {
-        const blocker = livingUnits
-          .filter((e) => e.alive && e.playerId !== u.playerId && e.id !== bestE.id)
-          .map((e) => ({ e, d: dist(u.x, u.z, e.x, e.z) }))
-          .filter(({ e, d }) => d <= u.range + e.radius + 0.5 && canReach(e, d))
-          .sort((a, b) => a.d - b.d)[0];
-        if (blocker) return { kind: 'unit', id: blocker.e.id, x: blocker.e.x, z: blocker.e.z, extraRadius: blocker.e.radius, unit: blocker.e };
+      const closeEnough = bestD <= Math.max(BALANCE.commandOrders.interceptRadius, u.range + bestE.radius);
+      if (closeEnough) {
+        // Only fall back to a closer reachable blocker if the locked target cannot be reached directly
+        if (!canReach(bestE, bestD)) {
+          const blocker = livingUnits
+            .filter((e) => e.alive && e.playerId !== u.playerId && e.id !== bestE.id)
+            .map((e) => ({ e, d: dist(u.x, u.z, e.x, e.z) }))
+            .filter(({ e, d }) => d <= u.range + e.radius + 0.5 && canReach(e, d))
+            .sort((a, b) => a.d - b.d)[0];
+          if (blocker) return { kind: 'unit', id: blocker.e.id, x: blocker.e.x, z: blocker.e.z, extraRadius: blocker.e.radius, unit: blocker.e };
+        }
+        return { kind: 'unit', id: bestE.id, x: bestE.x, z: bestE.z, extraRadius: bestE.radius, unit: bestE };
       }
-      return { kind: 'unit', id: bestE.id, x: bestE.x, z: bestE.z, extraRadius: bestE.radius, unit: bestE };
+      attackFallback = { kind: 'unit', id: bestE.id, x: bestE.x, z: bestE.z, extraRadius: bestE.radius, unit: bestE };
     }
   }
 
-  // Explicit `assist_squad`: fight enemies threatening the ally squad!
+  // Explicit `assist_squad`: fight enemies threatening ally squad once close; on long approach, fight interceptors first!
+  let assistFallback: SelectedTarget | null = null;
   if (goal.kind === 'assist_squad' && goal.targetSquadId) {
     const allyMates = livingUnits.filter(
       (m) => m.alive && m.playerId === u.playerId && m.squadId === goal.targetSquadId,
@@ -3008,15 +3011,12 @@ function selectSquadUnitTarget(
       }
     }
     if (bestE) {
-      return { kind: 'unit', id: bestE.id, x: bestE.x, z: bestE.z, extraRadius: bestE.radius, unit: bestE };
+      const target: SelectedTarget = { kind: 'unit', id: bestE.id, x: bestE.x, z: bestE.z, extraRadius: bestE.radius, unit: bestE };
+      if (bestD <= Math.max(BALANCE.commandOrders.interceptRadius, u.range + bestE.radius)) {
+        return target;
+      }
+      assistFallback = target;
     }
-  }
-
-  // Explicit `siege`: decisively rush and hit the ordered tower/castle without getting pulled off by passing blockers
-  void ownSq;
-  if (goal.kind === 'siege') {
-    const st = resolveSiegeStructure();
-    if (st) return st;
   }
 
   // Keep current living target if still valid and within leash!
@@ -3092,6 +3092,13 @@ function selectSquadUnitTarget(
         return { kind: 'unit', id: sqThreat.id, x: sqThreat.x, z: sqThreat.z, extraRadius: sqThreat.radius, unit: sqThreat };
       }
     }
+  }
+
+  if (attackFallback) return attackFallback;
+  if (assistFallback) return assistFallback;
+  if (goal.kind === 'siege') {
+    const st = resolveSiegeStructure();
+    if (st) return st;
   }
 
   return null;

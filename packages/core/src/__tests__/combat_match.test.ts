@@ -380,7 +380,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
   });
 
-  it('Squad siege order ignores blocking enemies and rushes target tower (+15% siege dmg, ranged not bounced)', () => {
+  it('Squad siege order engages blocking defenders first, then hits target tower without extra siege bonus', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Sieger', isBot: false },
@@ -421,11 +421,18 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
 
     const startTowerHp = tower.hp;
     const startBlockerHp = blocker.hp;
+    for (let i = 0; i < 40; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    }
+    expect(blocker.hp).toBeLessThan(startBlockerHp);
+
+    // Once blocking defender falls, squad resumes attacking the tower
+    blocker.alive = false;
+    blocker.hp = 0;
     for (let i = 0; i < 65; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     }
     expect(tower.hp).toBeLessThan(startTowerHp);
-    expect(blocker.hp).toBe(startBlockerHp);
     const archerDist = Math.hypot(archer.x - tower.x, archer.z - tower.z);
     expect(archerDist).toBeLessThan(12.0);
   });
@@ -587,7 +594,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     imp!.maxHp = 500;
     const impHpBefore = imp!.hp;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
-    // Imp deals 0.35x damage to tower (plus +15% siege order bonus), mitigated by Lv.1 tower armor (20)
+    // Imp deals 0.35x damage to tower (no extra siege order bonus), mitigated by Lv.1 tower armor (20)
     expect(towerHpBefore - p2Tower.hp).toBeCloseTo(
       imp!.damage * (1 + BALANCE.commandOrders.siegeDmgBonus) * 0.35 * (100 / (100 + p2Tower.armor)),
       1,

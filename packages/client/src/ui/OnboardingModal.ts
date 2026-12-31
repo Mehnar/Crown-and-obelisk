@@ -258,15 +258,15 @@ export class OnboardingModal {
             </div>
             <div class="guide-obj-card" style="border-color:#ef444488;">
               <div class="guide-obj-head" style="color:#ef4444;">⚔ Враг (Атака)</div>
-              <div class="guide-obj-desc">+${Math.round(BALANCE.commandOrders.attackDmgBonus * 100)}% урона по цели. Перебив врага, отряд держит позицию и ждёт приказа.</div>
+              <div class="guide-obj-desc">Фокусирует цель/отряд вблизи (по пути отбивается от перехватчиков). Перебив врага, держит позицию и ждёт приказа.</div>
             </div>
             <div class="guide-obj-card" style="border-color:#34d39988;">
               <div class="guide-obj-head" style="color:#34d399;">🤝 Свой отряд (Помощь)</div>
-              <div class="guide-obj-desc">Подбегает на выручку, помогает перебить врага и <strong>дальше идёт вместе с союзным отрядом</strong>.</div>
+              <div class="guide-obj-desc">Бежит на выручку (отбиваясь от перехватчиков по пути), помогает перебить врага и <strong>дальше идёт вместе с союзным отрядом</strong>.</div>
             </div>
             <div class="guide-obj-card" style="border-color:#f9731688;">
               <div class="guide-obj-head" style="color:#f97316;">🏰 Башня / Замок (Штурм)</div>
-              <div class="guide-obj-desc">+${Math.round(BALANCE.commandOrders.siegeDmgBonus * 100)}% осадного урона. Сначала башни, потом замок до щита — после щита отряд останавливается.</div>
+              <div class="guide-obj-desc">Сначала дерётся с врагами на пути и защитниками базы, затем бьёт башни и замок до щита — после щита отряд останавливается.</div>
             </div>
             <div class="guide-obj-card" style="border-color:#60a5fa88;">
               <div class="guide-obj-head" style="color:#60a5fa;">↩ Свой замок (Отход)</div>
