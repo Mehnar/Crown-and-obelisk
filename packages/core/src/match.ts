@@ -11,16 +11,16 @@ import { runBotBattleTick, runBotPlanning } from './bot.js';
 import {
   BATTLE_DT,
   buildBattleFrame,
-  castBattleHorn,
   castGuildSpell,
   createBattleState,
+  endBattleEarly,
+  issueSquadOrder,
   stepBattle,
 } from './combat.js';
 import {
-  assignHeroesToSquad,
   calculateRoundIncome,
   chooseHeroEvolution,
-  clearPlayerSquad,
+  createDefaultSquadOrders,
   getCitadelStartingHp,
   getFreeRepositionsMax,
   getFreeRerollsMax,
@@ -28,6 +28,7 @@ import {
   placeHeroOnSlot,
   setHeroRoute,
   setHeroesWaypoints,
+  setSquadOrder,
   upgradeFortifications,
   upgradeGuild,
   upgradeTownHall,
@@ -110,6 +111,7 @@ export class MatchEngine {
         ready: false,
         shop: rollShopSlots(pool, 1, this.rng),
         heroes: [],
+        squadOrders: createDefaultSquadOrders(),
         doctrines: [],
         itemInventory: [],
         pendingDraft: null,
@@ -174,6 +176,8 @@ export class MatchEngine {
         return moveHeroToBench(player, cmd.heroUid);
       case 'set_route':
         return setHeroRoute(player, cmd.heroUid, cmd.route, this.state.map.playerCount);
+      case 'set_squad_order':
+        return setSquadOrder(this.state, player, cmd.squadId, cmd.target);
       case 'set_waypoints':
         return setHeroesWaypoints(
           this.state,
@@ -183,10 +187,6 @@ export class MatchEngine {
           cmd.detachFromSquad,
           cmd.autoFormSquad,
         );
-      case 'assign_squad':
-        return assignHeroesToSquad(this.state, player, cmd.squadId, cmd.heroUids, cmd.mode);
-      case 'clear_squad':
-        return clearPlayerSquad(player, cmd.squadId);
       case 'choose_evolution':
         return chooseHeroEvolution(player, cmd.heroUid, cmd.star, cmd.branch);
       case 'upgrade_town_hall':
@@ -215,8 +215,20 @@ export class MatchEngine {
     if (!player || !player.alive) {
       return { ok: false, error: 'Игрок не найден или выбыл.' };
     }
-    if (cmd.type === 'cast_horn') {
-      return castBattleHorn(this.state.battle, playerId, cmd.x, cmd.z, cmd.targetId, cmd.targetKind);
+    if (cmd.type === 'order_squad') {
+      return issueSquadOrder(
+        this.state.battle,
+        playerId,
+        cmd.squadId,
+        cmd.x,
+        cmd.z,
+        cmd.targetId,
+        cmd.targetKind,
+        cmd.targetSquadId,
+      );
+    }
+    if (cmd.type === 'end_battle_early') {
+      return endBattleEarly(this.state.battle, playerId);
     }
     return castGuildSpell(this.state.battle, player, cmd.x, cmd.z);
   }

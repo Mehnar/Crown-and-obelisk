@@ -6,6 +6,7 @@ import { SQUAD_COLORS, classIcon, factionIcon, mergeStars } from './icons.js';
 function formatHoverWaypoint(wp: WaypointTarget, snapshot: ClientSnapshot): string {
   if (wp.kind === 'obelisk') return '🔷 Обелиск';
   if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'position') return '📍 Позиция';
   if (wp.kind === 'map_object') {
     const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
     const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
@@ -65,10 +66,10 @@ export class HeroHoverTag {
         : `<span class="hero-hover-portrait-fb">${factionIcon(def.faction, 22)}</span>`;
 
       let squadBadgeHtml = '';
-      if (snapshot.phase === 'PLANNING' && ownHero && ownHero.slotIndex !== null) {
-        squadBadgeHtml = ownHero.squadId
-          ? ` <span class="hero-hover-squad" style="background:${SQUAD_COLORS[ownHero.squadId]}">Отряд ${ownHero.squadId}</span>`
-          : ` <span class="hero-hover-nosquad">Без отряда</span>`;
+      if (ownHero && ownHero.slotIndex !== null && ownHero.squadId) {
+        squadBadgeHtml = ` <span class="hero-hover-squad" style="background:${SQUAD_COLORS[ownHero.squadId]}">Отряд ${ownHero.squadId}</span>`;
+      } else if (info.squadId && !info.isEnemy && !isSpectator) {
+        squadBadgeHtml = ` <span class="hero-hover-squad" style="background:${SQUAD_COLORS[info.squadId]}">Отряд ${info.squadId}</span>`;
       }
 
       const ownerLine = isSpectator
@@ -97,10 +98,10 @@ export class HeroHoverTag {
 
       const hint =
         !info.isEnemy && snapshot.phase === 'PLANNING'
-          ? ownHero?.squadId
-            ? `ЛКМ — карточка • Клавиша ${ownHero.squadId} — весь отряд • Shift/Ctrl+ЛКМ — в выделение • ПКМ — резерв`
-            : 'ЛКМ — карточка и отряд • Shift/Ctrl+ЛКМ — выбрать несколько • ПКМ — в резерв'
-          : 'ЛКМ — подробнее';
+          ? 'ЛКМ — карточка • Перетащить на гекс отряда — сменить отряд • ПКМ — резерв'
+          : !info.isEnemy && snapshot.phase === 'BATTLE'
+            ? 'ЛКМ — выбрать отряд • ПКМ по карте — отдать приказ'
+            : 'ЛКМ — подробнее';
 
       this.el.innerHTML = `
         <div class="hero-hover-head">

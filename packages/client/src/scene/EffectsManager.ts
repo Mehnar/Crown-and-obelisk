@@ -252,7 +252,7 @@ export class EffectsManager {
         this.onScreenShake?.(0.32);
       }
       this.spawnRing(ev.x, ev.z, maxR, color, 0.75);
-    } else if (ev.type === 'horn') {
+    } else if (ev.type === 'squad_order') {
       // Planted War Banner tinted by Horn mode (gold rally / orange siege / crimson focus) + acoustic ring
       const banner = new THREE.Group();
       banner.position.set(ev.x, 0, ev.z);

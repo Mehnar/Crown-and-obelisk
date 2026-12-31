@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE } from '@crown/data';
 import {
-  castBattleHorn,
   createBattleState,
   getRoundCastleDamageCap,
+  issueSquadOrder,
   stepBattle,
 } from '../combat.js';
 import { MatchEngine } from '../match.js';
@@ -227,6 +227,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       },
     ];
 
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     const rng = new SeededRng(909);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
     const p2Tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
@@ -281,6 +282,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
         purchasedThisRound: false,
       },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
 
     const rng = new SeededRng(606);
@@ -345,7 +347,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(c2.roundDamageTaken).toBeLessThanOrEqual(10 + 0.001);
   });
 
-  it('Rally Horn performs attack-move (engages enemies along the path instead of walking past blindly)', () => {
+  it('Patrol order performs attack-move (engages enemies along the path instead of walking past blindly)', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Raider', isBot: false },
@@ -367,9 +369,10 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const u2 = battle.units.find((u) => u.heroUid === 'h2')!;
     u1.x = 0; u1.z = 8;
     u2.x = 0; u2.z = 4;
-    // Rally behind the enemy orc (empty ground stays in Attack-Move 'rally' mode)
-    expect(castBattleHorn(battle, 'p1', 0, -25).ok).toBe(true);
-    expect(u1.rallyMode).toBe('rally');
+    // Patrol behind the enemy orc (empty ground stays in Attack-Move 'patrol' mode)
+    expect(issueSquadOrder(battle, 'p1', 1, 0, -25).ok).toBe(true);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+    expect(sq1.order.kind).toBe('patrol');
     for (let i = 0; i < 60; i++) {
       stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     }
@@ -377,7 +380,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     expect(battle.damageByHero['h1'].damage).toBeGreaterThan(0);
   });
 
-  it('Smart Horn siege mode ignores blocking enemies and rushes target tower (+15% siege dmg, ranged not bounced)', () => {
+  it('Squad siege order ignores blocking enemies and rushes target tower (+15% siege dmg, ranged not bounced)', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Sieger', isBot: false },
@@ -401,7 +404,6 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const blocker = battle.units.find((u) => u.heroUid === 'h2')!;
     const tower = battle.towers.find((t) => t.playerId === 'p2' && t.alive)!;
 
-    // Position paladin outside tower and archer INSIDE tower range (where old safety perimeter bounced her to 13.0)
     const dirX = tower.x === 0 && tower.z === 0 ? 1 : -tower.x / Math.hypot(tower.x, tower.z);
     const dirZ = tower.x === 0 && tower.z === 0 ? 0 : -tower.z / Math.hypot(tower.x, tower.z);
     paladin.x = tower.x + dirX * 14;
@@ -410,14 +412,12 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     archer.z = tower.z + dirZ * 10.5;
     blocker.x = tower.x + dirX * 8;
     blocker.z = tower.z + dirZ * 8;
-    // Keep blocker harmlessly slow so our units survive to hit the tower
     blocker.damage = 0;
 
-    expect(castBattleHorn(battle, 'p1', tower.x, tower.z, tower.id, 'tower').ok).toBe(true);
-    expect(paladin.rallyMode).toBe('siege');
-    expect(paladin.rallyTargetId).toBe(tower.id);
-    expect(archer.rallyMode).toBe('siege');
-    expect(archer.rallyTargetId).toBe(tower.id);
+    expect(issueSquadOrder(battle, 'p1', 1, tower.x, tower.z, tower.id, 'tower').ok).toBe(true);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+    expect(sq1.order.kind).toBe('siege');
+    expect(sq1.order.targetTowerId).toBe(tower.id);
 
     const startTowerHp = tower.hp;
     const startBlockerHp = blocker.hp;
@@ -426,12 +426,11 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     }
     expect(tower.hp).toBeLessThan(startTowerHp);
     expect(blocker.hp).toBe(startBlockerHp);
-    // Ranged unit must NOT be bounced out to 13.0 when explicitly ordered to siege
     const archerDist = Math.hypot(archer.x - tower.x, archer.z - tower.z);
     expect(archerDist).toBeLessThan(12.0);
   });
 
-  it('Smart Horn focus mode bypasses closer tank to strike locked enemy hero', () => {
+  it('Squad attack_unit order bypasses closer tank to strike locked enemy hero', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'Assassin', isBot: false },
@@ -460,9 +459,10 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     tank.damage = 0;
     archer.damage = 0;
 
-    expect(castBattleHorn(battle, 'p1', archer.x, archer.z, archer.id, 'unit').ok).toBe(true);
-    expect(paladin.rallyMode).toBe('focus');
-    expect(paladin.rallyTargetId).toBe(archer.id);
+    expect(issueSquadOrder(battle, 'p1', 1, archer.x, archer.z, archer.id, 'unit').ok).toBe(true);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+    expect(sq1.order.kind).toBe('attack_unit');
+    expect(sq1.order.targetUnitId).toBe(archer.id);
 
     const startTankHp = tank.hp;
     const startArcherHp = archer.hp;
@@ -562,6 +562,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     p1.heroes = [
       { uid: 's1', defId: 'dark_imp_master', star: 2, slotIndex: 0, benchIndex: null, route: 'left', tier2Branch: 'branchB', tier3Branch: null, artifactId: null, investedGold: 6, purchasedThisRound: false },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
     const rng = new SeededRng(444);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
@@ -586,9 +587,9 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     imp!.maxHp = 500;
     const impHpBefore = imp!.hp;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
-    // Imp deals 0.35x damage to tower, mitigated by Lv.1 tower armor (20)
+    // Imp deals 0.35x damage to tower (plus +15% siege order bonus), mitigated by Lv.1 tower armor (20)
     expect(towerHpBefore - p2Tower.hp).toBeCloseTo(
-      imp!.damage * 0.35 * (100 / (100 + p2Tower.armor)),
+      imp!.damage * (1 + BALANCE.commandOrders.siegeDmgBonus) * 0.35 * (100 / (100 + p2Tower.armor)),
       1,
     );
     // Advance until tower projectile hits imp
@@ -638,9 +639,11 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const leftObj = duelEngine.state.map.mapObjects.find((o) => o.x < 0);
     const rightObj = duelEngine.state.map.mapObjects.find((o) => o.x > 0);
     p0.heroes = [
-      { uid: 'fl', defId: 'light_griffin', star: 1, slotIndex: 1, benchIndex: null, route: 'left', waypoints: leftObj ? [{ kind: 'map_object', objectId: leftObj.id }, { kind: 'castle', playerIndex: 1 }] : [{ kind: 'castle', playerIndex: 1 }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
-      { uid: 'fr', defId: 'dark_rider', star: 1, slotIndex: 2, benchIndex: null, route: 'right', waypoints: rightObj ? [{ kind: 'map_object', objectId: rightObj.id }, { kind: 'castle', playerIndex: 1 }] : [{ kind: 'castle', playerIndex: 1 }], tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'fl', defId: 'light_griffin', star: 1, slotIndex: 0, benchIndex: null, route: 'left', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
+      { uid: 'fr', defId: 'dark_rider', star: 1, slotIndex: 10, benchIndex: null, route: 'right', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 4, purchasedThisRound: false },
     ];
+    p0.squadOrders[1] = leftObj ? { kind: 'map_object', objectId: leftObj.id } : { kind: 'castle', playerIndex: 1 };
+    p0.squadOrders[3] = rightObj ? { kind: 'map_object', objectId: rightObj.id } : { kind: 'castle', playerIndex: 1 };
     duelEngine.getPlayer('p1')!.heroes = [
       { uid: 'def1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'guard', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
     ];
@@ -727,6 +730,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       { uid: 'm1', defId: 'light_paladin', star: 1, slotIndex: 0, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
       { uid: 'r1', defId: 'light_archer', star: 1, slotIndex: 1, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
 
     // Melee hit on Lv.3 tower (armor 50) — kill the second tower so targeting is unambiguous
@@ -746,7 +750,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     melee.atkTimer = 0;
     const meleeHpBefore = tMelee.hp;
     stepBattle(bMelee, engine.state.players, engine.state.map, rngMelee, 0.05);
-    const meleeExpected = melee.damage * (1 + melee.siegeBonus) * (100 / (100 + 50));
+    const meleeExpected = melee.damage * (1 + melee.siegeBonus + BALANCE.commandOrders.siegeDmgBonus) * (100 / (100 + 50));
     expect(meleeHpBefore - tMelee.hp).toBeCloseTo(meleeExpected, 1);
 
     // Ranged hit on Lv.3 tower (armor 50)
@@ -769,7 +773,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     for (let i = 0; i < 20 && tRanged.hp === rangedHpBefore; i++) {
       stepBattle(bRanged, engine.state.players, engine.state.map, rngRanged, 0.05);
     }
-    const rangedExpected = ranged.damage * (1 + ranged.siegeBonus) * (100 / (100 + 50));
+    const rangedExpected = ranged.damage * (1 + ranged.siegeBonus + BALANCE.commandOrders.siegeDmgBonus) * (100 / (100 + 50));
     expect(rangedHpBefore - tRanged.hp).toBeCloseTo(rangedExpected, 1);
   });
 
@@ -836,6 +840,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       { uid: 'cb', defId: 'undead_crossbow', star: 1, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 1, purchasedThisRound: false },
       { uid: 'ti', defId: 'light_titan', star: 1, slotIndex: 3, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: null, investedGold: 5, purchasedThisRound: false },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
     const rng = new SeededRng(1009);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
@@ -887,6 +892,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
         purchasedThisRound: false,
       },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
     const rng = new SeededRng(1104);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
@@ -1029,6 +1035,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
       { uid: 'pr', defId: 'light_paladin', star: 1, slotIndex: 2, benchIndex: null, route: 'center', tier2Branch: null, tier3Branch: null, artifactId: 'siege_ram', investedGold: 1, purchasedThisRound: false },
     ];
 
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     // 1) Melee siege hero (dark_rider)
     const rng1 = new SeededRng(1006);
     const b1 = createBattleState(1, engine.state.players, engine.state.map, rng1);
@@ -1046,7 +1053,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     rider.critChance = 0;
     const hp1 = t1.hp;
     stepBattle(b1, engine.state.players, engine.state.map, rng1, 0.05);
-    expect(hp1 - t1.hp).toBeCloseTo(rider.damage * (1 + rider.siegeBonus) * (100 / (100 + 25)), 1);
+    expect(hp1 - t1.hp).toBeCloseTo(rider.damage * (1 + rider.siegeBonus + BALANCE.commandOrders.siegeDmgBonus) * (100 / (100 + 25)), 1);
 
     // 2) Ranged siege hero (light_catapult)
     const rng2 = new SeededRng(1006);
@@ -1067,7 +1074,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     for (let i = 0; i < 20 && t2.hp === hp2; i++) {
       stepBattle(b2, engine.state.players, engine.state.map, rng2, 0.05);
     }
-    expect(hp2 - t2.hp).toBeCloseTo(cat.damage * (1 + cat.siegeBonus) * (100 / (100 + 25)), 1);
+    expect(hp2 - t2.hp).toBeCloseTo(cat.damage * (1 + cat.siegeBonus + BALANCE.commandOrders.siegeDmgBonus) * (100 / (100 + 25)), 1);
 
     // 3) Non-siege hero with siege_ram item (siegeBonus > 0)
     const rng3 = new SeededRng(1006);
@@ -1087,7 +1094,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     const hp3 = t3.hp;
     stepBattle(b3, engine.state.players, engine.state.map, rng3, 0.05);
     expect(ramPal.siegeBonus).toBeGreaterThan(0);
-    expect(hp3 - t3.hp).toBeCloseTo(ramPal.damage * (1 + ramPal.siegeBonus) * (100 / (100 + 25)), 1);
+    expect(hp3 - t3.hp).toBeCloseTo(ramPal.damage * (1 + ramPal.siegeBonus + BALANCE.commandOrders.siegeDmgBonus) * (100 / (100 + 25)), 1);
   });
 
   it('units cannot target or damage a castle while any of its towers stands, then attack castle once destroyed; Obelisk lightning bypasses towers', () => {
@@ -1117,6 +1124,7 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
         purchasedThisRound: false,
       },
     ];
+    p1.squadOrders[1] = { kind: 'castle', playerIndex: 1 };
     p2.heroes = [];
 
     const rng = new SeededRng(2026);
@@ -1132,18 +1140,14 @@ describe('Deterministic 3-Bot Full Match Simulation (V2 Solo Heroes)', () => {
     unit.z = castle.z;
     unit.atkTimer = 0;
 
-    // 1) Even with explicit Battle Horn targeting castle, horn redirects to an alive tower
-    const hornRes = castBattleHorn(battle, 'p1', castle.x, castle.z, castle.id, 'castle');
-    expect(hornRes.ok).toBe(true);
-    expect(unit.rallyTargetKind).toBe('tower');
-    expect(towers.some((t) => t.id === unit.rallyTargetId)).toBe(true);
+    // 1) Even with explicit siege order targeting castle, order redirects to an alive tower
+    const orderRes = issueSquadOrder(battle, 'p1', 1, castle.x, castle.z, castle.id, 'castle');
+    expect(orderRes.ok).toBe(true);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+    expect(sq1.order.kind).toBe('siege');
+    expect(towers.some((t) => t.id === sq1.order.targetTowerId)).toBe(true);
 
     // 2) Normal targeting & attack steps hit towers and deal 0 damage to castle while any tower lives
-    unit.rallyTimer = 0;
-    unit.rallyTarget = null;
-    unit.rallyMode = null;
-    unit.rallyTargetId = null;
-    unit.rallyTargetKind = null;
     stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
     expect(towers.some((t) => t.id === unit.targetId)).toBe(true);
     expect(castle.roundDamageTaken).toBe(0);

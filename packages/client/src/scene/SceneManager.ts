@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MapObjectRuntimeState } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MapObjectRuntimeState, SquadId } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
 import { FloatingTextManager } from './FloatingTextManager.js';
@@ -11,6 +11,16 @@ import { UnitManager } from './UnitMesh.js';
 export interface SceneCallbacks {
   onSelectHero: (heroUid: string | null) => void;
   onSelectHeroes: (heroUids: string[], additive: boolean) => void;
+  onSelectBattleSquad?: (squadId: SquadId) => void;
+  onRightClickBattleOrder?: (
+    x: number,
+    z: number,
+    target?: {
+      targetId?: string;
+      targetKind?: 'unit' | 'ally_squad' | 'tower' | 'castle' | 'map_object' | 'obelisk' | 'own_castle' | 'ground';
+      targetSquadId?: SquadId;
+    },
+  ) => void;
   onInspectUnit: (info: InspectedUnitInfo | null) => void;
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
@@ -155,6 +165,13 @@ export class SceneManager {
 
   public setAppendWaypointMode(active: boolean): void {
     this.appendWaypointMode = active;
+  }
+
+  public setBattleSelectedSquad(_squadId: SquadId | null): void {}
+
+  public focusWorldPoint(x: number, z: number): void {
+    this.desiredTarget.set(x, 0, z);
+    this.clampTarget();
   }
 
   public setTargetingMode(mode: { kind: 'horn' | 'spell'; radius: number; color: number } | null): void {
@@ -381,7 +398,7 @@ export class SceneManager {
     }
   }
 
-  public applyBattleFrame(frame: BattleFrame): void {
+  public applyBattleFrame(frame: BattleFrame, _selectedSquadId?: SquadId | null): void {
     this.lastBattleFrame = frame;
     this.castles.syncFromBattleFrame(frame);
     this.units.syncBattleFrame(frame);

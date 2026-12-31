@@ -1,7 +1,7 @@
 import { ARTIFACT_MAP, BALANCE, CITADEL_MAP, HERO_MAP } from '@crown/data';
 import type { BranchKey, CitadelFactionId, RouteId, WaypointTarget } from '@crown/data';
-import { getNeighborIndices } from './map.js';
-import type { CommandResult, HeroInstance, MatchState, PlayerState, SquadId } from './types.js';
+import { getNeighborIndices, slotIndexToSquadId } from './map.js';
+import type { CommandResult, MatchState, PlayerState, SquadId } from './types.js';
 
 export function getFreeRepositionsMax(_player: PlayerState): number {
   return BALANCE.freeRepositionsPerRound;
@@ -53,12 +53,20 @@ export function waypointsToRoute(
   playerCount: number,
 ): RouteId {
   const first = waypoints[0];
-  if (!first || first.kind === 'obelisk' || first.kind === 'map_object') return 'center';
+  if (!first || first.kind === 'obelisk' || first.kind === 'map_object' || first.kind === 'position') return 'center';
   if (first.kind === 'guard') return 'guard';
   const { left, right } = getNeighborIndices(playerIndex, playerCount);
   if (first.playerIndex === left) return 'left';
   if (first.playerIndex === right) return 'right';
   return 'center';
+}
+
+export function createDefaultSquadOrders(): Record<SquadId, WaypointTarget> {
+  return {
+    1: { kind: 'obelisk' },
+    2: { kind: 'obelisk' },
+    3: { kind: 'obelisk' },
+  };
 }
 
 export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex: number): CommandResult {
@@ -80,19 +88,31 @@ export function placeHeroOnSlot(player: PlayerState, heroUid: string, slotIndex:
 
   if (hero.slotIndex === slotIndex) return { ok: true };
 
-  // Update 0.01: repositioning is always free!
+  // Repositioning across slots and squad zones is always free!
   const prevSlot = hero.slotIndex;
   const prevBench = hero.benchIndex;
+  const orders = player.squadOrders ?? createDefaultSquadOrders();
 
   if (occupant) {
     occupant.slotIndex = prevSlot;
     occupant.benchIndex = prevBench;
     if (occupant.slotIndex === null) {
       occupant.squadId = null;
+    } else {
+      const occSq = slotIndexToSquadId(occupant.slotIndex);
+      occupant.squadId = occSq;
+      const occOrder = orders[occSq] ?? { kind: 'obelisk' };
+      occupant.waypoints = [{ ...occOrder }];
     }
   }
+
   hero.slotIndex = slotIndex;
   hero.benchIndex = null;
+  const newSq = slotIndexToSquadId(slotIndex);
+  hero.squadId = newSq;
+  const newOrder = orders[newSq] ?? { kind: 'obelisk' };
+  hero.waypoints = [{ ...newOrder }];
+
   if (prevSlot === null) {
     hero.purchasedThisRound = true;
   }
@@ -131,60 +151,88 @@ export function setHeroRoute(
   const hero = player.heroes.find((h) => h.uid === heroUid);
   if (!hero) return { ok: false, error: 'Герой не найден.' };
 
-  // Update 0.01: setting route / waypoints is always free!
-  hero.route = route;
-  hero.waypoints = routeToWaypoints(route, player.playerIndex, playerCount);
-  hero.squadId = null;
+  const target = routeToWaypoints(route, player.playerIndex, playerCount)[0] ?? { kind: 'obelisk' };
+  if (hero.slotIndex !== null) {
+    const sqId = slotIndexToSquadId(hero.slotIndex);
+    if (!player.squadOrders) player.squadOrders = createDefaultSquadOrders();
+    player.squadOrders[sqId] = { ...target };
+    for (const h of player.heroes) {
+      if (h.slotIndex !== null && slotIndexToSquadId(h.slotIndex) === sqId) {
+        h.squadId = sqId;
+        h.route = route;
+        h.waypoints = [{ ...target }];
+      }
+    }
+  } else {
+    hero.route = route;
+    hero.waypoints = [{ ...target }];
+  }
   return { ok: true };
 }
 
-function sameWaypoint(a: WaypointTarget, b: WaypointTarget): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === 'map_object' && b.kind === 'map_object') return a.objectId === b.objectId;
-  if (a.kind === 'castle' && b.kind === 'castle') return a.playerIndex === b.playerIndex;
-  return true;
-}
-
 function isValidSquadId(value: unknown): value is SquadId {
-  return value === 1 || value === 2 || value === 3 || value === 4;
+  return value === 1 || value === 2 || value === 3;
 }
 
-export function pickAutoSquadId(
-  player: Pick<PlayerState, 'heroes'>,
-  heroUids: string[],
-): { squadId: SquadId | null; reusedExact: boolean } {
-  const uidSet = new Set(heroUids);
-  const fieldHeroes = player.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid));
-  if (fieldHeroes.length < 2) {
-    return { squadId: null, reusedExact: false };
-  }
+function clampArenaPoint(x: number, z: number, maxR: number): { x: number; z: number } {
+  const r = Math.hypot(x, z);
+  if (r <= maxR) return { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
+  return {
+    x: Math.round(((x / r) * maxR) * 100) / 100,
+    z: Math.round(((z / r) * maxR) * 100) / 100,
+  };
+}
 
-  const fieldUidSet = new Set(fieldHeroes.map((h) => h.uid));
-  const firstSq = fieldHeroes[0].squadId ?? null;
-  if (firstSq !== null && fieldHeroes.every((h) => h.squadId === firstSq)) {
-    const hasOutsider = player.heroes.some(
-      (h) => h.slotIndex !== null && h.squadId === firstSq && !fieldUidSet.has(h.uid),
-    );
-    if (!hasOutsider) {
-      return { squadId: firstSq, reusedExact: true };
+function sanitizeOrderTarget(
+  state: MatchState,
+  player: PlayerState,
+  raw: WaypointTarget | undefined,
+): WaypointTarget | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.kind === 'obelisk') return { kind: 'obelisk' };
+  if (raw.kind === 'guard') return { kind: 'guard' };
+  if (raw.kind === 'map_object' && typeof raw.objectId === 'string') {
+    if (state.map.mapObjects.some((o) => o.id === raw.objectId)) {
+      return { kind: 'map_object', objectId: raw.objectId };
+    }
+    return null;
+  }
+  if (raw.kind === 'castle' && typeof raw.playerIndex === 'number') {
+    const target = state.players.find((p) => p.playerIndex === raw.playerIndex && p.alive);
+    if (target && target.playerIndex !== player.playerIndex) {
+      return { kind: 'castle', playerIndex: target.playerIndex };
+    }
+    return null;
+  }
+  if (raw.kind === 'position' && Number.isFinite(raw.x) && Number.isFinite(raw.z)) {
+    const p = clampArenaPoint(raw.x, raw.z, BALANCE.arenaRadius - 3);
+    return { kind: 'position', x: p.x, z: p.z };
+  }
+  return null;
+}
+
+export function setSquadOrder(
+  state: MatchState,
+  player: PlayerState,
+  squadId: SquadId,
+  rawTarget: WaypointTarget,
+): CommandResult {
+  if (!isValidSquadId(squadId)) {
+    return { ok: false, error: 'Неверный номер отряда.' };
+  }
+  const target = sanitizeOrderTarget(state, player, rawTarget) ?? { kind: 'obelisk' };
+  if (!player.squadOrders) player.squadOrders = createDefaultSquadOrders();
+  player.squadOrders[squadId] = { ...target };
+
+  const route = waypointsToRoute([target], player.playerIndex, state.map.playerCount);
+  for (const h of player.heroes) {
+    if (h.slotIndex !== null && slotIndexToSquadId(h.slotIndex) === squadId) {
+      h.squadId = squadId;
+      h.waypoints = [{ ...target }];
+      h.route = route;
     }
   }
-
-  const ids: SquadId[] = [1, 2, 3, 4];
-  for (const id of ids) {
-    const members = player.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-    if (members.length === 0) {
-      return { squadId: id, reusedExact: false };
-    }
-  }
-  for (const id of ids) {
-    const members = player.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-    if (members.length > 0 && members.every((m) => fieldUidSet.has(m.uid))) {
-      return { squadId: id, reusedExact: false };
-    }
-  }
-
-  return { squadId: null, reusedExact: false };
+  return { ok: true };
 }
 
 export function setHeroesWaypoints(
@@ -192,144 +240,29 @@ export function setHeroesWaypoints(
   player: PlayerState,
   heroUids: string[],
   rawWaypoints: WaypointTarget[],
-  detachFromSquad = false,
-  autoFormSquad = false,
+  _detachFromSquad = false,
+  _autoFormSquad = false,
 ): CommandResult {
   if (!Array.isArray(heroUids) || heroUids.length === 0) {
     return { ok: false, error: 'Не выбраны герои.' };
   }
-
-  const sanitized: WaypointTarget[] = [];
-  for (const wp of rawWaypoints.slice(0, BALANCE.maxWaypoints)) {
-    if (!wp || typeof wp !== 'object') continue;
-    let valid: WaypointTarget | null = null;
-    if (wp.kind === 'obelisk') {
-      valid = { kind: 'obelisk' };
-    } else if (wp.kind === 'guard') {
-      valid = { kind: 'guard' };
-    } else if (wp.kind === 'map_object' && typeof wp.objectId === 'string') {
-      if (state.map.mapObjects.some((o) => o.id === wp.objectId)) {
-        valid = { kind: 'map_object', objectId: wp.objectId };
-      }
-    } else if (wp.kind === 'castle' && typeof wp.playerIndex === 'number') {
-      const target = state.players.find((p) => p.playerIndex === wp.playerIndex && p.alive);
-      if (target && target.playerIndex !== player.playerIndex) {
-        valid = { kind: 'castle', playerIndex: target.playerIndex };
-      }
-    }
-    if (!valid) continue;
-    if (sanitized.length > 0 && sameWaypoint(sanitized[sanitized.length - 1], valid)) continue;
-    sanitized.push(valid);
-  }
-
-  const finalWaypoints: WaypointTarget[] =
-    sanitized.length > 0 ? sanitized.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' }];
-  const route = waypointsToRoute(finalWaypoints, player.playerIndex, state.map.playerCount);
-
+  const firstValid = sanitizeOrderTarget(state, player, rawWaypoints[0]) ?? { kind: 'obelisk' };
+  const route = waypointsToRoute([firstValid], player.playerIndex, state.map.playerCount);
+  const touchedSquads = new Set<SquadId>();
   let updated = 0;
-  const uidSet = new Set(heroUids);
-  const autoFieldUids = autoFormSquad
-    ? player.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid)).map((h) => h.uid)
-    : [];
-  const autoSquadId =
-    autoFormSquad && autoFieldUids.length >= 2
-      ? pickAutoSquadId(player, autoFieldUids).squadId
-      : null;
-  const autoFieldSet = new Set(autoFieldUids);
-
   for (const h of player.heroes) {
-    if (!uidSet.has(h.uid)) continue;
-    h.waypoints = finalWaypoints.map((w) => ({ ...w }));
-    h.route = route;
-    if (autoSquadId !== null && autoFieldSet.has(h.uid)) {
-      h.squadId = autoSquadId;
-    } else if (detachFromSquad) {
-      h.squadId = null;
+    if (!heroUids.includes(h.uid)) continue;
+    if (h.slotIndex !== null) {
+      touchedSquads.add(slotIndexToSquadId(h.slotIndex));
+    } else {
+      h.waypoints = [{ ...firstValid }];
+      h.route = route;
     }
     updated++;
   }
-
   if (updated === 0) return { ok: false, error: 'Герои не найдены.' };
-  return { ok: true };
-}
-
-export function assignHeroesToSquad(
-  state: MatchState,
-  player: PlayerState,
-  squadId: SquadId,
-  heroUids: string[],
-  mode: 'set' | 'add' | 'remove',
-): CommandResult {
-  if (!isValidSquadId(squadId)) {
-    return { ok: false, error: 'Неверный номер отряда.' };
-  }
-  if (!Array.isArray(heroUids) || heroUids.length === 0) {
-    return { ok: false, error: 'Не выбраны герои.' };
-  }
-
-  const matched: HeroInstance[] = [];
-  const seen = new Set<string>();
-  for (const uid of heroUids) {
-    if (seen.has(uid)) continue;
-    const hero = player.heroes.find((h) => h.uid === uid);
-    if (hero) {
-      seen.add(uid);
-      matched.push(hero);
-    }
-  }
-  if (matched.length === 0) {
-    return { ok: false, error: 'Герои не найдены.' };
-  }
-
-  if (mode === 'remove') {
-    for (const h of matched) {
-      if (h.squadId === squadId) {
-        h.squadId = null;
-      }
-    }
-    return { ok: true };
-  }
-
-  const selectedField = matched.filter((h) => h.slotIndex !== null);
-  if (selectedField.length === 0) {
-    return { ok: false, error: 'Выберите героев на поле.' };
-  }
-
-  const existingMembers = player.heroes.filter((h) => h.slotIndex !== null && h.squadId === squadId);
-
-  if (mode === 'set') {
-    const selectedSet = new Set(selectedField.map((h) => h.uid));
-    for (const h of player.heroes) {
-      if (h.squadId === squadId && !selectedSet.has(h.uid)) {
-        h.squadId = null;
-      }
-    }
-  }
-
-  const sourceHero = mode === 'add' && existingMembers.length > 0 ? existingMembers[0] : selectedField[0];
-  const canonicalWaypoints: WaypointTarget[] =
-    sourceHero.waypoints && sourceHero.waypoints.length > 0
-      ? sourceHero.waypoints.slice(0, BALANCE.maxWaypoints).map((w) => ({ ...w }))
-      : [{ kind: 'obelisk' }];
-  const canonicalRoute = waypointsToRoute(canonicalWaypoints, player.playerIndex, state.map.playerCount);
-
-  for (const h of selectedField) {
-    h.squadId = squadId;
-    h.waypoints = canonicalWaypoints.map((w) => ({ ...w }));
-    h.route = canonicalRoute;
-  }
-
-  return { ok: true };
-}
-
-export function clearPlayerSquad(player: PlayerState, squadId: SquadId): CommandResult {
-  if (!isValidSquadId(squadId)) {
-    return { ok: false, error: 'Неверный номер отряда.' };
-  }
-  for (const h of player.heroes) {
-    if (h.squadId === squadId) {
-      h.squadId = null;
-    }
+  for (const sqId of touchedSquads) {
+    setSquadOrder(state, player, sqId, firstValid);
   }
   return { ok: true };
 }

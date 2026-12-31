@@ -3,7 +3,7 @@ import './scene/theme.css';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import { SoundEngine } from './audio.js';
-import type { ClientSnapshot, InspectedUnitInfo, LobbyState, SquadId } from './clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, LobbyState, SquadId } from './clientTypes.js';
 import { NetClient } from './net.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { createHeroPortraits, initVisualAssets } from './scene/visualBootstrap.js';
@@ -26,11 +26,14 @@ const heroHoverTag = new HeroHoverTag(heroPortraits);
 
 let currentLobby: LobbyState | null = null;
 let currentSnapshot: ClientSnapshot | null = null;
+let lastBattleFrame: BattleFrame | null = null;
 let selectedHeroUids = new Set<string>();
 let activeSquadId: SquadId | null = null;
-let appendWaypointMode = false;
+let battleSelectedSquadId: SquadId | null = null;
+let lastBattleSquadTapId: SquadId | null = null;
+let lastBattleSquadTapMs = 0;
 let inspectedUnit: InspectedUnitInfo | null = null;
-let activeBattleTargetMode: 'horn' | 'spell' | null = null;
+let activeBattleSpellMode = false;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
 let spectatePlayerId: string | null = null;
@@ -56,11 +59,11 @@ mapObjTipEl.className = 'map-obj-tip';
 mapObjTipEl.style.display = 'none';
 
 const HINT_PLANNING =
-  `1–4: Отряды (Ctrl+1–4 сохр., Shift+1–4 доб.) • Ctrl/⌘+ЛКМ или рамка: Выбор • ПКМ: Точка ① • Shift+ПКМ: +Точка (до ${BALANCE.maxWaypoints}) • R: Реролл • F: Ратуша • G: Готов • H: Правила`;
+  'Перетащите героев в зоны Отрядов 1–3 • ПКМ по карте: стартовая цель отряда • R: Реролл • F: Ратуша • G: Готов • H: Правила';
 const HINT_BATTLE =
-  '[1] Боевой рог (объект/Обелиск: захват с возвратом • башня/замок: прорыв • враг: фокус • земля: сбор) • [2] Магия • WASD/ПКМ-драг: Камера • H: Правила';
+  '1–3: Выбор отряда (×2 фокус) • ПКМ по карте: Приказ (общие заряды) • R: Магия Цитадели • WASD/ПКМ-драг: Камера • H: Правила';
 const HINT_SPECTATOR =
-  '👁 Режим наблюдения • Наведите на игрока сверху: синергии • Клик: камера и состав • ЛКМ по юниту: статы • WASD/ПКМ-драг: камера • H: правила';
+  '👁 Режим наблюдения • Наведите на игрока сверху: синергии • Клик: камера и состав • WASD/ПКМ-драг: камера • H: правила';
 
 const hintBar = document.createElement('div');
 hintBar.className = 'hint-bar';
@@ -88,12 +91,43 @@ function selectSquad(squadId: SquadId): void {
   const uids = getFieldSquadUids(currentSnapshot, squadId);
   activeSquadId = squadId;
   selectedHeroUids = new Set(uids);
-  appendWaypointMode = false;
-  scene.setAppendWaypointMode(false);
   inspectedUnit = null;
   sound.click();
   scene.applySnapshot(currentSnapshot, selectedHeroUids);
   syncHud();
+}
+
+function selectBattleSquad(squadId: SquadId, focusIfSame = false): void {
+  if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !currentSnapshot.self.alive) return;
+  const liveSq = lastBattleFrame?.squads?.find(
+    (s) => s.playerId === currentSnapshot!.self.id && s.squadId === squadId && s.aliveUnitCount > 0,
+  );
+  if (lastBattleFrame && !liveSq) return;
+  battleSelectedSquadId = squadId;
+  battleHud.setSelectedSquad(squadId);
+  scene.setBattleSelectedSquad?.(squadId);
+  if (focusIfSame && liveSq) {
+    scene.focusWorldPoint?.(liveSq.x, liveSq.z);
+  }
+  sound.click();
+  if (lastBattleFrame) {
+    battleHud.updateFromBattleFrame(currentSnapshot, lastBattleFrame);
+  }
+}
+
+function resolveCurrentPlanningSquadId(): SquadId | null {
+  if (activeSquadId !== null) return activeSquadId;
+  if (!currentSnapshot) return null;
+  const single = getSingleSelectedUid();
+  if (!single) return null;
+  const h = currentSnapshot.self.heroes.find((it) => it.uid === single && it.slotIndex !== null);
+  return h?.squadId ?? null;
+}
+
+function setSquadOrderCmd(squadId: SquadId, target: WaypointTarget): void {
+  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
+  sound.click();
+  net.sendPlanning({ type: 'set_squad_order', squadId, target });
 }
 
 function pluralHero(n: number): string {
@@ -108,6 +142,7 @@ function pluralHero(n: number): string {
 function formatWpShortText(wp: WaypointTarget, snapshot: ClientSnapshot): string {
   if (wp.kind === 'obelisk') return '🔷 Обелиск';
   if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'position') return '📍 Позиция';
   if (wp.kind === 'map_object') {
     const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
     const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
@@ -116,304 +151,13 @@ function formatWpShortText(wp: WaypointTarget, snapshot: ClientSnapshot): string
   const p = snapshot.players.find((pl) => pl.playerIndex === wp.playerIndex);
   return `🏰 ${p?.name.slice(0, 8) ?? `Замок ${wp.playerIndex + 1}`}`;
 }
+void formatWpShortText;
 
-function formatRouteSummary(wps: WaypointTarget[] | undefined, snapshot: ClientSnapshot): string {
-  const list = wps && wps.length > 0 ? wps.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' as const }];
-  return list.map((w) => formatWpShortText(w, snapshot)).join(' → ');
-}
-
-function notifyMoveToBenchIfInSquad(heroUid: string): void {
-  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-  const h = currentSnapshot.self.heroes.find((it) => it.uid === heroUid);
-  if (h && h.slotIndex !== null && h.squadId) {
-    const name = HERO_MAP[h.defId]?.name ?? 'Герой';
-    showToast(
-      `${name} убран в резерв`,
-      'info',
-      `Откреплён от Отряда ${h.squadId} (в отряде остаются только герои на поле)`,
-    );
+function applyWaypointOrder(target: WaypointTarget, _appendNext = false): void {
+  const sqId = resolveCurrentPlanningSquadId();
+  if (sqId !== null) {
+    setSquadOrderCmd(sqId, target);
   }
-}
-
-function assignHeroesToSquadCmd(
-  squadId: SquadId,
-  heroUids: string[],
-  mode: 'set' | 'add' | 'remove',
-  focusSquad = false,
-): void {
-  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
-  const fieldUids = heroUids.filter((uid) =>
-    currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
-  );
-  if (mode !== 'remove' && fieldUids.length === 0) {
-    if (selectedHeroUids.size > 0) {
-      showToast(
-        'Герой в резерве — в отряд можно добавить только с поля',
-        'warn',
-        `Выставьте героя на гексы 5×3, затем нажмите Ctrl+${squadId} или кликните по отряду`,
-      );
-    } else {
-      showToast(
-        'Сначала выделите героев на поле',
-        'warn',
-        `ЛКМ, рамка или Shift/Ctrl+ЛКМ по героям, затем Ctrl+${squadId} • или клавиша ${squadId}, чтобы открыть Отряд ${squadId}`,
-      );
-    }
-    return;
-  }
-  const targetUids = mode === 'remove' ? heroUids : fieldUids;
-  if (targetUids.length === 0) return;
-
-  const existingMembers = currentSnapshot.self.heroes.filter(
-    (h) => h.slotIndex !== null && h.squadId === squadId,
-  );
-  const addedHeroes = fieldUids
-    .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
-    .filter((h): h is NonNullable<typeof h> => Boolean(h));
-
-  if (mode === 'set' || (mode === 'add' && (focusSquad || activeSquadId === squadId))) {
-    activeSquadId = squadId;
-    if (mode === 'set') {
-      selectedHeroUids = new Set(fieldUids);
-    } else {
-      const next = new Set(getFieldSquadUids(currentSnapshot, squadId));
-      for (const uid of fieldUids) next.add(uid);
-      selectedHeroUids = next;
-    }
-    inspectedUnit = null;
-  } else if (mode === 'remove' && activeSquadId === squadId) {
-    const remaining = getFieldSquadUids(currentSnapshot, squadId).filter((uid) => !targetUids.includes(uid));
-    selectedHeroUids = new Set(remaining);
-  }
-
-  appendWaypointMode = false;
-  scene.setAppendWaypointMode(false);
-  sound.click();
-  net.sendPlanning({ type: 'assign_squad', squadId, heroUids: targetUids, mode });
-
-  if (mode === 'set') {
-    const route = formatRouteSummary(addedHeroes[0]?.waypoints, currentSnapshot);
-    showToast(
-      `Отряд ${squadId} сохранён (${addedHeroes.length} ${pluralHero(addedHeroes.length)})`,
-      'success',
-      `Общий маршрут: ${route} • Клавиша ${squadId} — выбрать • ПКМ по карте — сменить путь`,
-    );
-  } else if (mode === 'add') {
-    const routeSource = existingMembers.length > 0 ? existingMembers[0]?.waypoints : addedHeroes[0]?.waypoints;
-    const route = formatRouteSummary(routeSource, currentSnapshot);
-    const newMembers = addedHeroes.filter((h) => h.squadId !== squadId);
-    const totalCount = new Set([...existingMembers.map((h) => h.uid), ...fieldUids]).size;
-    if (newMembers.length === 1) {
-      const name = HERO_MAP[newMembers[0].defId]?.name ?? 'Герой';
-      if (existingMembers.length > 0) {
-        showToast(
-          `${name} добавлен в Отряд ${squadId}`,
-          'success',
-          `Перенял общий маршрут: ${route} • Всего в отряде: ${totalCount}`,
-        );
-      } else {
-        showToast(
-          `Создан Отряд ${squadId}: ${name}`,
-          'success',
-          `Нажмите ${squadId} или Shift/Ctrl+ЛКМ по другим героям, чтобы добавить их`,
-        );
-      }
-    } else if (newMembers.length > 1) {
-      showToast(
-        `В Отряд ${squadId} добавлено +${newMembers.length} (всего ${totalCount})`,
-        'success',
-        `Общий маршрут: ${route}`,
-      );
-    }
-  } else if (mode === 'remove') {
-    const removedHeroes = targetUids
-      .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
-      .filter((h): h is NonNullable<typeof h> => Boolean(h));
-    if (removedHeroes.length === 1) {
-      const name = HERO_MAP[removedHeroes[0].defId]?.name ?? 'Герой';
-      showToast(
-        `${name} убран из Отряда ${squadId}`,
-        'info',
-        'Текущий маршрут героя сохранён индивидуально',
-      );
-    } else if (removedHeroes.length > 1) {
-      showToast(
-        `Из Отряда ${squadId} убрано: ${removedHeroes.length}`,
-        'info',
-        'Их текущие маршруты сохранены индивидуально',
-      );
-    }
-  }
-
-  scene.applySnapshot(currentSnapshot, selectedHeroUids);
-  syncHud();
-}
-
-function saveSelectionAsSquad(squadId: SquadId, mode: 'set' | 'add'): void {
-  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
-  const fieldUids = [...selectedHeroUids].filter((uid) =>
-    currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
-  );
-  if (fieldUids.length === 0) {
-    if (selectedHeroUids.size > 0) {
-      showToast(
-        'Герой в резерве — в отряд можно добавить только с поля',
-        'warn',
-        `Выставьте героя на гексы 5×3, затем нажмите Ctrl+${squadId} или кликните по отряду`,
-      );
-    } else {
-      showToast(
-        'Сначала выделите героев на поле',
-        'warn',
-        `ЛКМ, рамка или Shift/Ctrl+ЛКМ по героям, затем Ctrl+${squadId} • или клавиша ${squadId}, чтобы открыть Отряд ${squadId}`,
-      );
-    }
-    return;
-  }
-  assignHeroesToSquadCmd(squadId, fieldUids, mode, true);
-}
-
-function clearSquadCmd(squadId: SquadId): void {
-  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || !currentSnapshot.self.alive) return;
-  const hadMembers = getFieldSquadUids(currentSnapshot, squadId).length > 0;
-  if (activeSquadId === squadId) {
-    activeSquadId = null;
-    selectedHeroUids.clear();
-  }
-  sound.click();
-  net.sendPlanning({ type: 'clear_squad', squadId });
-  if (hadMembers) {
-    showToast(`Отряд ${squadId} расформирован`, 'info', 'Текущие маршруты героев сохранены');
-  }
-  scene.applySnapshot(currentSnapshot, selectedHeroUids);
-  syncHud();
-}
-
-function pickClientAutoSquadId(
-  snapshot: ClientSnapshot,
-  fieldUids: string[],
-): { squadId: SquadId | null; reusedExact: boolean } {
-  const uidSet = new Set(fieldUids);
-  const fieldHeroes = snapshot.self.heroes.filter((h) => h.slotIndex !== null && uidSet.has(h.uid));
-  if (fieldHeroes.length < 2) {
-    return { squadId: null, reusedExact: false };
-  }
-  const fieldUidSet = new Set(fieldHeroes.map((h) => h.uid));
-  const firstSq = fieldHeroes[0].squadId ?? null;
-  if (firstSq !== null && fieldHeroes.every((h) => h.squadId === firstSq)) {
-    const hasOutsider = snapshot.self.heroes.some(
-      (h) => h.slotIndex !== null && h.squadId === firstSq && !fieldUidSet.has(h.uid),
-    );
-    if (!hasOutsider) {
-      return { squadId: firstSq, reusedExact: true };
-    }
-  }
-  const ids: SquadId[] = [1, 2, 3, 4];
-  for (const id of ids) {
-    const members = snapshot.self.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-    if (members.length === 0) {
-      return { squadId: id, reusedExact: false };
-    }
-  }
-  for (const id of ids) {
-    const members = snapshot.self.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-    if (members.length > 0 && members.every((m) => fieldUidSet.has(m.uid))) {
-      return { squadId: id, reusedExact: false };
-    }
-  }
-  return { squadId: null, reusedExact: false };
-}
-
-function applyWaypointOrder(target: WaypointTarget, appendNext: boolean): void {
-  if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING' || selectedHeroUids.size === 0) return;
-  const uids = [...selectedHeroUids].filter((uid) => currentSnapshot!.self.heroes.some((h) => h.uid === uid));
-  if (uids.length === 0) return;
-
-  let nextWps: WaypointTarget[];
-  if (appendNext) {
-    const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
-    const cur: WaypointTarget[] =
-      firstHero?.waypoints && firstHero.waypoints.length > 0
-        ? [...firstHero.waypoints]
-        : [{ kind: 'obelisk' }];
-    appendWaypointMode = false;
-    scene.setAppendWaypointMode(false);
-    if (sameWp(cur[cur.length - 1], target)) {
-      syncHud();
-      return;
-    }
-    nextWps =
-      cur.length < BALANCE.maxWaypoints
-        ? [...cur, target]
-        : [...cur.slice(0, BALANCE.maxWaypoints - 1), target];
-  } else {
-    appendWaypointMode = false;
-    scene.setAppendWaypointMode(false);
-    nextWps = [target];
-  }
-
-  const fieldUids = uids.filter((uid) =>
-    currentSnapshot!.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
-  );
-
-  if (activeSquadId === null && fieldUids.length >= 2) {
-    const auto = pickClientAutoSquadId(currentSnapshot, fieldUids);
-    sound.click();
-    net.sendPlanning({
-      type: 'set_waypoints',
-      heroUids: uids,
-      waypoints: nextWps,
-      detachFromSquad: true,
-      autoFormSquad: true,
-    });
-    if (auto.squadId !== null) {
-      activeSquadId = auto.squadId;
-      selectedHeroUids = new Set(fieldUids);
-      if (!auto.reusedExact) {
-        showToast(
-          `Создан Отряд ${auto.squadId} (${fieldUids.length} ${pluralHero(fieldUids.length)})`,
-          'success',
-          `Общий маршрут: ${formatRouteSummary(nextWps, currentSnapshot)} • Клавиша ${auto.squadId} — выбрать`,
-        );
-      }
-      scene.applySnapshot(currentSnapshot, selectedHeroUids);
-    } else {
-      showToast(
-        'Все 4 отряда заняты — маршрут задан без отряда',
-        'warn',
-        'Освободите слот (ПКМ по чипу 1–4) или нажмите Ctrl+1–4 для перезаписи',
-      );
-    }
-    syncHud();
-    return;
-  }
-
-  const detachFromSquad = activeSquadId === null;
-  const detached = detachFromSquad
-    ? uids
-        .map((uid) => currentSnapshot!.self.heroes.find((h) => h.uid === uid))
-        .filter((h): h is NonNullable<typeof h> => Boolean(h && h.squadId !== null))
-    : [];
-
-  sound.click();
-  net.sendPlanning({ type: 'set_waypoints', heroUids: uids, waypoints: nextWps, detachFromSquad });
-
-  if (detached.length === 1) {
-    const h = detached[0];
-    const name = HERO_MAP[h.defId]?.name ?? 'Герой';
-    showToast(
-      `${name} откреплён от Отряда ${h.squadId}`,
-      'info',
-      `Задан личный маршрут. Для общего пути откройте Отряд ${h.squadId} (клавиша ${h.squadId})`,
-    );
-  } else if (detached.length > 1) {
-    showToast(
-      `Откреплены от отрядов: ${detached.length} ${pluralHero(detached.length)}`,
-      'info',
-      'Для общего приказа выберите отряд (1–4) или сохраните выделение (Ctrl+1–4)',
-    );
-  }
-  syncHud();
 }
 
 function isBlockedBenchPlacement(heroUid: string, slotIndex: number): boolean {
@@ -450,16 +194,7 @@ function showToast(text: string, level: 'info' | 'success' | 'warn' | 'error' = 
 function buildPlanningHint(snapshot: ClientSnapshot): string {
   if (activeSquadId !== null) {
     const sqCount = getFieldSquadUids(snapshot, activeSquadId).length;
-    if (sqCount > 0) {
-      return `Отряд ${activeSquadId} (${sqCount}): ПКМ по карте — общий маршрут • Shift/Ctrl+ЛКМ по герою — добавить/убрать • Esc — выйти`;
-    }
-    return `Отряд ${activeSquadId} пуст: нажмите «+» справа или Shift/Ctrl+ЛКМ по героям на поле • 1–4 — другой отряд • Esc — выйти`;
-  }
-  const fieldSelected = [...selectedHeroUids].filter((uid) =>
-    snapshot.self.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
-  );
-  if (fieldSelected.length >= 2) {
-    return `Выделено ${fieldSelected.length} ${pluralHero(fieldSelected.length)}: ПКМ по карте — сразу соберёт в отряд и задаст маршрут • Ctrl+1–4 — выбрать слот • Esc — снять`;
+    return `Отряд ${activeSquadId} (${sqCount}/${BALANCE.maxSquadSize}): ПКМ по карте — стартовая цель • Перетащите героев на зоны 1–3 • Esc — выйти`;
   }
   const singleSel = getSingleSelectedUid();
   if (singleSel) {
@@ -467,15 +202,12 @@ function buildPlanningHint(snapshot: ClientSnapshot): string {
     if (h) {
       const name = HERO_MAP[h.defId]?.name ?? 'Герой';
       if (h.slotIndex === null) {
-        return `${name} в резерве: кликните по гексу 5×3, чтобы выставить на поле (в отряд — с поля) • X — продать • Esc — снять`;
+        return `${name} в резерве: перетащите на гексы Отрядов 1–3 • X — продать • Esc — снять`;
       }
-      if (h.squadId) {
-        return `${name} (Отряд ${h.squadId}): Клавиша ${h.squadId} — весь отряд • ПКМ — личный путь (открепит) • Shift/Ctrl+ЛКМ — выбрать ещё • B — резерв`;
-      }
-      return `${name} (без отряда): Ctrl+1–4 — в отряд • Shift/Ctrl+ЛКМ — выбрать нескольких • ПКМ — маршрут • B — резерв • X — продать`;
+      return `${name} (Отряд ${h.squadId ?? '?'}): перетащите на другую зону для смены отряда • ПКМ по карте — цель отряда • B — резерв • X — продать`;
     }
   }
-  return 'ЛКМ: герой • Рамка или Shift/Ctrl+ЛКМ: несколько • 1–4: отряды • R: Реролл • F: Ратуша • G: Готов • H: Правила';
+  return HINT_PLANNING;
 }
 
 function syncHud(): void {
@@ -491,7 +223,7 @@ function syncHud(): void {
     currentSnapshot,
     selectedHeroUids,
     inspectedUnit,
-    appendWaypointMode,
+    false,
     spectatePlayerId,
     activeSquadId,
   );
@@ -502,51 +234,37 @@ const scene = new SceneManager(canvasRoot, {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     activeSquadId = null;
     selectedHeroUids = uid ? new Set([uid]) : new Set();
-    appendWaypointMode = false;
-    scene.setAppendWaypointMode(false);
     if (uid) inspectedUnit = null;
     sound.click();
     scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
   },
-  onSelectHeroes(uids, additive) {
+  onSelectHeroes(uids) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    if (additive && activeSquadId !== null) {
-      if (uids.length === 1) {
-        const hero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0] && h.slotIndex !== null);
-        if (!hero) return;
-        assignHeroesToSquadCmd(
-          activeSquadId,
-          [hero.uid],
-          hero.squadId === activeSquadId ? 'remove' : 'add',
-          false,
-        );
-      } else {
-        assignHeroesToSquadCmd(activeSquadId, uids, 'add', true);
-      }
-      return;
-    }
     activeSquadId = null;
-    if (additive) {
-      const next = new Set(
-        [...selectedHeroUids].filter((id) =>
-          currentSnapshot!.self.heroes.some((h) => h.uid === id && h.slotIndex !== null),
-        ),
-      );
-      for (const id of uids) {
-        if (next.has(id) && uids.length === 1) next.delete(id);
-        else next.add(id);
-      }
-      selectedHeroUids = next;
-    } else {
-      selectedHeroUids = new Set(uids);
-    }
-    appendWaypointMode = false;
-    scene.setAppendWaypointMode(false);
+    selectedHeroUids = new Set(uids.slice(0, 1));
     if (selectedHeroUids.size > 0) inspectedUnit = null;
     sound.click();
     scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
+  },
+  onSelectBattleSquad(squadId) {
+    selectBattleSquad(squadId, false);
+  },
+  onRightClickBattleOrder(x, z, target) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !currentSnapshot.self.alive) return;
+    if (activeBattleSpellMode) return;
+    if (!battleSelectedSquadId) return;
+    sound.horn();
+    net.sendBattle({
+      type: 'order_squad',
+      squadId: battleSelectedSquadId,
+      x,
+      z,
+      ...(target?.targetId ? { targetId: target.targetId } : {}),
+      ...(target?.targetKind ? { targetKind: target.targetKind } : {}),
+      ...(target?.targetSquadId ? { targetSquadId: target.targetSquadId } : {}),
+    });
   },
   onHoverUnit(info, sx, sy) {
     if (info && currentSnapshot && (currentSnapshot.phase === 'PLANNING' || currentSnapshot.phase === 'BATTLE')) {
@@ -560,7 +278,7 @@ const scene = new SceneManager(canvasRoot, {
       !info ||
       !currentSnapshot ||
       (currentSnapshot.phase !== 'PLANNING' && currentSnapshot.phase !== 'BATTLE') ||
-      (currentSnapshot.phase === 'BATTLE' && activeBattleTargetMode !== null)
+      (currentSnapshot.phase === 'BATTLE' && activeBattleSpellMode)
     ) {
       mapObjTipEl.style.display = 'none';
       return;
@@ -571,6 +289,7 @@ const scene = new SceneManager(canvasRoot, {
       (isStructure ||
         info.ownerName!.startsWith('⚔') ||
         info.ownerName!.startsWith('Захват:') ||
+        info.ownerName!.startsWith('Перезахват:') ||
         info.ownerName!.startsWith('❤') ||
         info.ownerName!.startsWith('☠'));
     const ownerLine = info.ownerName
@@ -579,21 +298,23 @@ const scene = new SceneManager(canvasRoot, {
 
     let actionHint = '';
     if (currentSnapshot.phase === 'BATTLE') {
-      if (currentSnapshot.self.alive) {
+      if (currentSnapshot.self.alive && battleSelectedSquadId) {
         if (isStructure) {
           const ownPrefix = `castle_${currentSnapshot.self.playerIndex}`;
           const ownTowerPrefix = `tower_${currentSnapshot.self.playerIndex}_`;
           const isOwn = info.objectId === ownPrefix || info.objectId.startsWith(ownTowerPrefix);
-          if (!isOwn) actionHint = '<div class="mot-hint">[1] Рог: прорыв на строение</div>';
+          actionHint = isOwn
+            ? `<div class="mot-hint">ПКМ: ↩ Отряд ${battleSelectedSquadId} домой</div>`
+            : `<div class="mot-hint">ПКМ: 🏰 Штурм Отрядом ${battleSelectedSquadId}</div>`;
         } else {
-          actionHint = '<div class="mot-hint">[1] Рог: переключить отряд на захват</div>';
+          actionHint = `<div class="mot-hint">ПКМ: 🚩 Захват и охрана Отрядом ${battleSelectedSquadId}</div>`;
         }
       }
-    } else if (currentSnapshot.self.alive && selectedHeroUids.size > 0) {
+    } else if (currentSnapshot.self.alive && resolveCurrentPlanningSquadId() !== null) {
       if (info.objectId === `castle_${currentSnapshot.self.playerIndex}`) {
-        actionHint = '<div class="mot-hint">ПКМ: 🛡 Охрана замка</div>';
+        actionHint = '<div class="mot-hint">ПКМ: 🛡 Охрана базы</div>';
       } else if (!info.objectId.startsWith('tower_')) {
-        actionHint = `<div class="mot-hint">ПКМ: Точка ① • Shift+ПКМ: +Точка (до ${BALANCE.maxWaypoints})</div>`;
+        actionHint = '<div class="mot-hint">ПКМ: Стартовая цель отряда</div>';
       }
     }
     mapObjTipEl.innerHTML = `<div class="mot-title">${info.name}</div>${ownerLine}<div class="mot-desc">${info.description}</div>${actionHint}`;
@@ -634,24 +355,14 @@ const scene = new SceneManager(canvasRoot, {
       net.sendPlanning({ type: 'place_hero', heroUid: single, slotIndex });
     }
   },
-  onClickGround(x, z, target) {
-    if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !activeBattleTargetMode) return;
-    if (activeBattleTargetMode === 'horn') {
-      sound.horn();
-      net.sendBattle({
-        type: 'cast_horn',
-        x,
-        z,
-        ...(target ? { targetId: target.targetId, targetKind: target.targetKind } : {}),
-      });
-    } else {
-      sound.spell();
-      net.sendBattle({ type: 'cast_spell', x, z });
-    }
-    setTargeting(null);
+  onClickGround(x, z) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !activeBattleSpellMode) return;
+    sound.spell();
+    net.sendBattle({ type: 'cast_spell', x, z });
+    setTargeting(false);
   },
   onTargetingPreview(preview) {
-    if (!preview || !activeBattleTargetMode) {
+    if (!preview) {
       targetPreviewEl.style.display = 'none';
       return;
     }
@@ -663,12 +374,11 @@ const scene = new SceneManager(canvasRoot, {
     targetPreviewEl.style.left = `${Math.round(left)}px`;
     targetPreviewEl.style.top = `${Math.round(top)}px`;
   },
-  onRightClickWaypoint(target, appendSecond) {
-    applyWaypointOrder(target, appendSecond);
+  onRightClickWaypoint(target) {
+    applyWaypointOrder(target, false);
   },
   onRightClickHero(heroUid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    notifyMoveToBenchIfInSquad(heroUid);
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
     selectedHeroUids.delete(heroUid);
@@ -678,7 +388,6 @@ const scene = new SceneManager(canvasRoot, {
   },
   onDropHeroToBench(heroUid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    notifyMoveToBenchIfInSquad(heroUid);
     sound.click();
     net.sendPlanning({ type: 'move_to_bench', heroUid });
     selectedHeroUids.delete(heroUid);
@@ -691,12 +400,12 @@ const scene = new SceneManager(canvasRoot, {
 function resetMatchViewState(): void {
   viewingGameOver = false;
   currentSnapshot = null;
+  lastBattleFrame = null;
   selectedHeroUids.clear();
   activeSquadId = null;
-  appendWaypointMode = false;
-  scene.setAppendWaypointMode(false);
+  battleSelectedSquadId = null;
   inspectedUnit = null;
-  activeBattleTargetMode = null;
+  activeBattleSpellMode = false;
   cameraCenteredForPlayer = false;
   prevPhase = 'LOBBY';
   spectatePlayerId = null;
@@ -813,15 +522,13 @@ const planningHud = new PlanningHUD(
         sound.click();
       }
       if (cmd.type === 'move_to_bench') {
-        notifyMoveToBenchIfInSquad(cmd.heroUid);
+        sound.click();
       }
       net.sendPlanning(cmd);
     },
     onSelectHero(uid) {
       activeSquadId = null;
       selectedHeroUids = uid ? new Set([uid]) : new Set();
-      appendWaypointMode = false;
-      scene.setAppendWaypointMode(false);
       if (uid) inspectedUnit = null;
       if (currentSnapshot) {
         scene.applySnapshot(currentSnapshot, selectedHeroUids);
@@ -831,8 +538,6 @@ const planningHud = new PlanningHUD(
     onSelectHeroes(uids) {
       activeSquadId = null;
       selectedHeroUids = new Set(uids);
-      appendWaypointMode = false;
-      scene.setAppendWaypointMode(false);
       if (currentSnapshot) {
         scene.applySnapshot(currentSnapshot, selectedHeroUids);
         syncHud();
@@ -841,67 +546,17 @@ const planningHud = new PlanningHUD(
     onSelectSquad(squadId) {
       selectSquad(squadId);
     },
-    onAssignSquad(squadId, heroUids, mode, focusSquad) {
-      assignHeroesToSquadCmd(squadId, heroUids, mode, focusSquad ?? false);
+    onSetSquadOrder(squadId, target) {
+      setSquadOrderCmd(squadId, target);
     },
-    onClearSquad(squadId) {
-      clearSquadCmd(squadId);
+    onAssignSquad() {},
+    onClearSquad() {},
+    onToggleSelectHero() {},
+    onToggleAppendWaypoint() {},
+    onAssignWaypoint(target) {
+      applyWaypointOrder(target, false);
     },
-    onToggleSelectHero(uid) {
-      if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-      const targetHero = currentSnapshot.self.heroes.find((h) => h.uid === uid && h.slotIndex !== null);
-      if (!targetHero) return;
-      if (activeSquadId !== null) {
-        assignHeroesToSquadCmd(
-          activeSquadId,
-          [uid],
-          targetHero.squadId === activeSquadId ? 'remove' : 'add',
-          false,
-        );
-        return;
-      }
-      const next = new Set(
-        [...selectedHeroUids].filter((id) =>
-          currentSnapshot!.self.heroes.some((h) => h.uid === id && h.slotIndex !== null),
-        ),
-      );
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      selectedHeroUids = next;
-      appendWaypointMode = false;
-      scene.setAppendWaypointMode(false);
-      if (selectedHeroUids.size > 0) inspectedUnit = null;
-      sound.click();
-      scene.applySnapshot(currentSnapshot, selectedHeroUids);
-      syncHud();
-    },
-    onToggleAppendWaypoint(active) {
-      appendWaypointMode = active;
-      scene.setAppendWaypointMode(active);
-      syncHud();
-    },
-    onAssignWaypoint(target, appendSecond) {
-      applyWaypointOrder(target, appendSecond);
-    },
-    onRemoveWaypointAt(index) {
-      if (!currentSnapshot || selectedHeroUids.size === 0) return;
-      const uids = [...selectedHeroUids];
-      const firstHero = currentSnapshot.self.heroes.find((h) => h.uid === uids[0]);
-      const cur: WaypointTarget[] =
-        firstHero?.waypoints && firstHero.waypoints.length > 0
-          ? [...firstHero.waypoints]
-          : [{ kind: 'obelisk' }];
-      const nextWps = cur.filter((_, i) => i !== index);
-      appendWaypointMode = false;
-      scene.setAppendWaypointMode(false);
-      sound.click();
-      net.sendPlanning({
-        type: 'set_waypoints',
-        heroUids: uids,
-        waypoints: nextWps.length > 0 ? nextWps : [{ kind: 'obelisk' }],
-        detachFromSquad: activeSquadId === null,
-      });
-    },
+    onRemoveWaypointAt() {},
     onClearInspect() {
       inspectedUnit = null;
       syncHud();
@@ -994,8 +649,18 @@ function syncArtifactModal(): void {
 
 const battleHud = new BattleHUD(
   {
-    onSelectTargeting(mode) {
-      setTargeting(mode);
+    onSelectSquad(squadId) {
+      selectBattleSquad(squadId, false);
+    },
+    onFocusSquad(squadId) {
+      selectBattleSquad(squadId, true);
+    },
+    onToggleSpell() {
+      setTargeting(!activeBattleSpellMode);
+    },
+    onEndBattleEarly() {
+      sound.click();
+      net.sendBattle({ type: 'end_battle_early' });
     },
     onRestart() {
       sound.click();
@@ -1009,24 +674,20 @@ const battleHud = new BattleHUD(
   heroPortraits,
 );
 
-function setTargeting(mode: 'horn' | 'spell' | null): void {
-  activeBattleTargetMode = mode;
-  battleHud.setActiveMode(mode);
-  if (!mode || !currentSnapshot) {
+function setTargeting(active: boolean): void {
+  activeBattleSpellMode = active;
+  battleHud.setActiveMode(active ? 'spell' : null);
+  if (!active || !currentSnapshot) {
     targetPreviewEl.style.display = 'none';
     scene.setTargetingMode(null);
     return;
   }
-  if (mode === 'horn') {
-    scene.setTargetingMode({ kind: 'horn', radius: 6.0, color: 0xfbbf24 });
-  } else {
-    const sp = SPELL_BY_FACTION[currentSnapshot.self.citadelFaction ?? currentSnapshot.self.synergies.spellFaction ?? 'light'];
-    scene.setTargetingMode({
-      kind: 'spell',
-      radius: sp.radius,
-      color: parseInt(sp.color.slice(1), 16),
-    });
-  }
+  const sp = SPELL_BY_FACTION[currentSnapshot.self.citadelFaction ?? currentSnapshot.self.synergies.spellFaction ?? 'light'];
+  scene.setTargetingMode({
+    kind: 'spell',
+    radius: sp.radius,
+    color: parseInt(sp.color.slice(1), 16),
+  });
 }
 
 // Mount UI layers
@@ -1073,14 +734,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape') {
-    if (activeBattleTargetMode) {
-      setTargeting(null);
-      return;
-    }
-    if (appendWaypointMode) {
-      appendWaypointMode = false;
-      scene.setAppendWaypointMode(false);
-      syncHud();
+    if (activeBattleSpellMode) {
+      setTargeting(false);
       return;
     }
     if (selectedHeroUids.size > 0 || inspectedUnit || activeSquadId !== null) {
@@ -1094,16 +749,10 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (currentSnapshot.phase === 'PLANNING' && currentSnapshot.self.alive) {
-    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
       const squadId = Number(e.code.slice(5)) as SquadId;
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        saveSelectionAsSquad(squadId, 'set');
-      } else if (e.shiftKey) {
-        saveSelectionAsSquad(squadId, 'add');
-      } else {
-        selectSquad(squadId);
-      }
+      selectSquad(squadId);
       return;
     }
     if (e.code === 'KeyR') {
@@ -1125,7 +774,6 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB' && singleSel) {
       const h = currentSnapshot.self.heroes.find((it) => it.uid === singleSel);
       if (h && h.slotIndex !== null) {
-        notifyMoveToBenchIfInSquad(h.uid);
         sound.click();
         net.sendPlanning({ type: 'move_to_bench', heroUid: h.uid });
       }
@@ -1159,10 +807,15 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (currentSnapshot.phase === 'BATTLE') {
-    if (e.code === 'Digit1') {
-      setTargeting(activeBattleTargetMode === 'horn' ? null : 'horn');
-    } else if (e.code === 'Digit2') {
-      setTargeting(activeBattleTargetMode === 'spell' ? null : 'spell');
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+      const squadId = Number(e.code.slice(5)) as SquadId;
+      const now = performance.now();
+      const focus = lastBattleSquadTapId === squadId && now - lastBattleSquadTapMs < 350;
+      lastBattleSquadTapId = squadId;
+      lastBattleSquadTapMs = now;
+      selectBattleSquad(squadId, focus);
+    } else if (e.code === 'KeyR') {
+      setTargeting(!activeBattleSpellMode);
     }
   }
 });
@@ -1245,15 +898,26 @@ net.onMessage((msg) => {
       mapObjTipEl.style.display = 'none';
       inspectedUnit = null;
       if (currentSnapshot.phase === 'BATTLE') {
+        lastBattleFrame = null;
         activeSquadId = null;
         selectedHeroUids.clear();
-        appendWaypointMode = false;
-        scene.setAppendWaypointMode(false);
+        activeBattleSpellMode = false;
+        battleSelectedSquadId = null;
+        const aliveSqIds: SquadId[] = ([2, 1, 3] as SquadId[]).filter((id) =>
+          currentSnapshot!.self.heroes.some((h) => h.slotIndex !== null && h.squadId === id),
+        );
+        if (aliveSqIds.length > 0 && currentSnapshot.self.alive) {
+          battleSelectedSquadId = aliveSqIds[0];
+        }
+        battleHud.setSelectedSquad(battleSelectedSquadId);
+        scene.setBattleSelectedSquad?.(battleSelectedSquadId);
         onboarding.close();
         battleHud.clearLogs();
         sound.horn();
       } else if (currentSnapshot.phase === 'GAME_OVER') {
+        lastBattleFrame = null;
         activeSquadId = null;
+        battleSelectedSquadId = null;
         viewingGameOver = true;
         sound.victory();
         onboardingOfferedForMatch = false;
@@ -1286,7 +950,7 @@ net.onMessage((msg) => {
         activeSquadId = null;
         selectedHeroUids.clear();
         inspectedUnit = null;
-        setTargeting(null);
+        setTargeting(false);
         const best = pickBestAlive();
         spectatePlayerId = best?.id ?? null;
         if (best) scene.focusCastle(best.playerIndex, currentSnapshot);
@@ -1364,7 +1028,23 @@ net.onMessage((msg) => {
   }
 
   if (msg.type === 'battle_frame' && currentSnapshot) {
-    scene.applyBattleFrame(msg.frame);
+    lastBattleFrame = msg.frame;
+    if (currentSnapshot.self.alive) {
+      const curLive = battleSelectedSquadId
+        ? msg.frame.squads?.find(
+            (s) => s.playerId === currentSnapshot!.self.id && s.squadId === battleSelectedSquadId && s.aliveUnitCount > 0,
+          )
+        : undefined;
+      if (!curLive) {
+        const nextLive = msg.frame.squads?.find(
+          (s) => s.playerId === currentSnapshot!.self.id && s.aliveUnitCount > 0,
+        );
+        battleSelectedSquadId = nextLive?.squadId ?? null;
+        battleHud.setSelectedSquad(battleSelectedSquadId);
+        scene.setBattleSelectedSquad?.(battleSelectedSquadId);
+      }
+    }
+    scene.applyBattleFrame(msg.frame, battleSelectedSquadId);
     planningHud.updateLiveBattleStats(msg.frame);
     battleHud.updateFromBattleFrame(currentSnapshot, msg.frame);
 
@@ -1405,10 +1085,10 @@ net.onMessage((msg) => {
       } else if (ev.type === 'gold_gain' && ev.playerId === currentSnapshot.self.id) {
         sound.coin();
         battleHud.pushLog(`🪙 Обелиск принёс ${ev.text}`);
-      } else if (ev.type === 'horn' && ev.playerId === currentSnapshot.self.id && ev.text) {
+      } else if (ev.type === 'squad_order' && ev.playerId === currentSnapshot.self.id && ev.text) {
         battleHud.pushLog(ev.text);
         scene.floatingText.spawn(ev.text, ev.x, 3.8, ev.z, {
-          color: ev.color ?? '#fbbf24',
+          color: ev.color ?? '#38bdf8',
           size: 'lg',
           duration: 1.5,
         });

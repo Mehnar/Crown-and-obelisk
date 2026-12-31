@@ -1,7 +1,23 @@
 import type { BranchKey, CitadelFactionId, ClassId, FactionId, MapObjectKind, MovementType, RouteId, StarLevel, WaypointTarget } from '@crown/data';
 
 export type MatchPhase = 'LOBBY' | 'PLANNING' | 'BATTLE' | 'ROUND_SUMMARY' | 'GAME_OVER';
-export type HornMode = 'rally' | 'siege' | 'focus';
+export type SquadOrderKind =
+  | 'obelisk'
+  | 'map_object'
+  | 'patrol'
+  | 'attack_unit'
+  | 'assist_squad'
+  | 'siege'
+  | 'retreat';
+export type SquadStatus =
+  | 'marching'
+  | 'fighting'
+  | 'capturing'
+  | 'holding'
+  | 'retreating'
+  | 'assisting'
+  | 'idle'
+  | 'wiped';
 
 export interface Vec2 {
   x: number;
@@ -67,10 +83,11 @@ export interface MapObjectRuntimeState {
 }
 
 export interface DeploymentSlot {
-  slotIndex: number; // 0..14 (5x3 grid)
+  slotIndex: number; // 0..14 (3 separated 5-hex squad zones)
+  squadId: SquadId; // 1 = left, 2 = center, 3 = right
   playerIndex: number;
-  row: number; // 0 = front, 2 = back
-  col: number; // 0..4
+  row: number; // 0 = front (2 hexes), 1 = back (3 hexes)
+  col: number; // 0..1 (front) or 0..2 (back)
   x: number;
   z: number;
   q?: number;
@@ -101,17 +118,17 @@ export interface ArenaMap {
   mapObjects: MapObjectPlacement[];
 }
 
-export type SquadId = 1 | 2 | 3 | 4;
+export type SquadId = 1 | 2 | 3;
 
 export interface HeroInstance {
   uid: string;
   defId: string;
   star: StarLevel;
-  slotIndex: number | null; // 0..14 on field, null if on bench
+  slotIndex: number | null; // 0..14 on field (maps directly to Squad 1/2/3), null if on bench
   benchIndex: number | null; // 0..6 on bench, null if on field
   route: RouteId;
-  waypoints: WaypointTarget[]; // 0..4 ordered destinations
-  squadId?: SquadId | null; // optional persistent squad (1..4)
+  waypoints: WaypointTarget[]; // single starting order synced with squadOrders[squadId]
+  squadId?: SquadId | null; // derived automatically from slotIndex (1..3)
   tier2Branch: BranchKey | null; // unlocked at 2★
   tier3Branch: BranchKey | null; // unlocked at 3★
   artifactId: string | null; // equipped Hero Item
@@ -213,6 +230,7 @@ export interface PlayerState {
   ready: boolean;
   shop: (string | null)[];
   heroes: HeroInstance[];
+  squadOrders: Record<SquadId, WaypointTarget>;
   doctrines: string[];
   itemInventory: string[];
   pendingDraft: PendingDraft | null;
@@ -342,11 +360,7 @@ export interface UnitEntity {
   armorBuffAmount: number;
   alive: boolean;
   attackSeq: number;
-  rallyTarget: Vec2 | null;
-  rallyTimer: number;
-  rallyMode: HornMode | null;
-  rallyTargetId: string | null;
-  rallyTargetKind: 'unit' | 'tower' | 'castle' | null;
+  orderBurstTimer: number;
   armorPen: number;
   targetId: string | null;
   frameArmorBonus: number;
@@ -471,7 +485,7 @@ export type VfxEventType =
   | 'obelisk_lightning'
   | 'object_captured'
   | 'shard_strike'
-  | 'horn'
+  | 'squad_order'
   | 'spell_cast'
   | 'hero_died'
   | 'revive'
@@ -498,7 +512,8 @@ export interface VfxEvent {
   color?: string;
   text?: string;
   isCrit?: boolean;
-  hornMode?: HornMode;
+  squadId?: SquadId;
+  orderKind?: SquadOrderKind;
 }
 
 export interface HeroDamageStat {
@@ -512,12 +527,82 @@ export interface HeroDamageStat {
   kills: number;
 }
 
+export interface SquadBattleOrder {
+  kind: SquadOrderKind;
+  x: number;
+  z: number;
+  objectId?: string;
+  targetUnitId?: string;
+  targetTowerId?: string;
+  targetPlayerId?: string;
+  targetPlayerIndex?: number;
+  targetSquadId?: SquadId;
+  issuedAtSec: number;
+  burstUntilSec: number;
+  disengageUntilSec: number;
+}
+
+export interface SquadBattleState {
+  id: string; // `${playerId}_sq${squadId}`
+  playerId: string;
+  playerIndex: number;
+  squadId: SquadId;
+  initialHeroCount: number;
+  aliveHeroCount: number;
+  aliveUnitCount: number;
+  hp: number;
+  maxHp: number;
+  centroidX: number;
+  centroidZ: number;
+  order: SquadBattleOrder;
+  status: SquadStatus;
+  objectiveCompleted: boolean;
+  holdAnchor: Vec2 | null;
+  holdRadius: number;
+  leashRadius: number;
+  label: string;
+}
+
+export interface CompactSquadFrame {
+  squadId: SquadId;
+  playerId: string;
+  playerIndex: number;
+  initialHeroCount: number;
+  aliveHeroCount: number;
+  aliveUnitCount: number;
+  hp: number;
+  maxHp: number;
+  x: number;
+  z: number;
+  status: SquadStatus;
+  orderKind: SquadOrderKind;
+  targetX: number;
+  targetZ: number;
+  objectId?: string;
+  targetSquadId?: SquadId;
+  targetPlayerIndex?: number;
+  holdX?: number;
+  holdZ?: number;
+  holdRadius?: number;
+  objectiveCompleted: boolean;
+  label: string;
+  heroDefIds: string[];
+}
+
 export interface BattlePlayerControls {
-  hornUsed: boolean;
+  commandCharges: number;
+  maxCommandCharges: number;
+  commandRechargeTimer: number;
+  commandRechargeDuration: number;
+  spellReady: boolean;
+  spellCooldownRemaining: number;
+  spellCooldownTotal: number;
   spellChargesLeft: number;
+  spellMaxCharges: number;
   spellId: string;
   spellFaction: CitadelFactionId;
   fallenHeroSkeletonsRemaining: number;
+  canEndRoundEarly: boolean;
 }
 
 export interface BattleState {
@@ -529,6 +614,7 @@ export interface BattleState {
   siegeRushTimer: number | null;
   obeliskFinishingCapture: boolean;
   units: UnitEntity[];
+  squads: SquadBattleState[];
   towers: TowerEntity[];
   castles: CastleEntity[];
   obelisk: ObeliskState;
@@ -635,6 +721,7 @@ export interface CompactUnitFrame {
   classId: ClassId;
   role: UnitRole;
   summonKind?: 'imp' | 'skeleton';
+  squadId: SquadId | null;
   isFlying: boolean;
   x: number;
   z: number;
@@ -659,7 +746,9 @@ export interface BattleFrame {
     capturingPlayerId: string | null;
     progress: number;
     contested: boolean;
+    strikeTimer: number;
   };
+  squads: CompactSquadFrame[];
   mapObjects: Array<{
     id: string;
     kind: MapObjectKind;
@@ -722,9 +811,8 @@ export type PlanningCommand =
   | { type: 'place_hero'; heroUid: string; slotIndex: number }
   | { type: 'move_to_bench'; heroUid: string }
   | { type: 'set_route'; heroUid: string; route: RouteId }
+  | { type: 'set_squad_order'; squadId: SquadId; target: WaypointTarget }
   | { type: 'set_waypoints'; heroUids: string[]; waypoints: WaypointTarget[]; detachFromSquad?: boolean; autoFormSquad?: boolean }
-  | { type: 'assign_squad'; squadId: SquadId; heroUids: string[]; mode: 'set' | 'add' | 'remove' }
-  | { type: 'clear_squad'; squadId: SquadId }
   | { type: 'choose_evolution'; heroUid: string; star: 2 | 3; branch: BranchKey }
   | { type: 'upgrade_town_hall' }
   | { type: 'upgrade_fortifications' }
@@ -735,8 +823,17 @@ export type PlanningCommand =
   | { type: 'set_ready'; ready: boolean };
 
 export type BattleCommand =
-  | { type: 'cast_horn'; x: number; z: number; targetId?: string; targetKind?: 'unit' | 'tower' | 'castle' | 'map_object' }
-  | { type: 'cast_spell'; x: number; z: number };
+  | {
+      type: 'order_squad';
+      squadId: SquadId;
+      x: number;
+      z: number;
+      targetId?: string;
+      targetKind?: 'unit' | 'ally_squad' | 'tower' | 'castle' | 'map_object' | 'obelisk' | 'own_castle' | 'ground';
+      targetSquadId?: SquadId;
+    }
+  | { type: 'cast_spell'; x: number; z: number }
+  | { type: 'end_battle_early' };
 
 export interface CommandResult {
   ok: boolean;

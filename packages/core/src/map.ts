@@ -7,6 +7,7 @@ import type {
   MapObjectPlacement,
   Obstacle,
   PlayerCorner,
+  SquadId,
   Vec2,
 } from './types.js';
 import { HEX_DIRS, hexKey, isGroundPassableTile } from './pathfinding.js';
@@ -15,27 +16,36 @@ import { SeededRng } from './rng.js';
 export const ARENA_HEX_RADIUS = 2.2;
 const SQRT3 = Math.sqrt(3);
 
-// Player 0 (bottom, +Z, angle = PI/2) 5x3 deployment slots on the unified pointy-top hex lattice.
-// Matches castleRingRadius = 58 with generous clearance from Obelisk (>=25.5) and Towers (>=11.2).
-const BASE_SLOT_AXIAL: ReadonlyArray<{ row: number; col: number; q: number; r: number }> = [
-  // row 0 = front (r = 10)
-  { row: 0, col: 0, q: -7, r: 10 },
-  { row: 0, col: 1, q: -6, r: 10 },
-  { row: 0, col: 2, q: -5, r: 10 },
-  { row: 0, col: 3, q: -4, r: 10 },
-  { row: 0, col: 4, q: -3, r: 10 },
-  // row 1 = mid (r = 11)
-  { row: 1, col: 0, q: -8, r: 11 },
-  { row: 1, col: 1, q: -7, r: 11 },
-  { row: 1, col: 2, q: -6, r: 11 },
-  { row: 1, col: 3, q: -5, r: 11 },
-  { row: 1, col: 4, q: -4, r: 11 },
-  // row 2 = back (r = 12)
-  { row: 2, col: 0, q: -8, r: 12 },
-  { row: 2, col: 1, q: -7, r: 12 },
-  { row: 2, col: 2, q: -6, r: 12 },
-  { row: 2, col: 3, q: -5, r: 12 },
-  { row: 2, col: 4, q: -4, r: 12 },
+export const SQUAD_IDS: readonly SquadId[] = [1, 2, 3];
+
+export function slotIndexToSquadId(slotIndex: number): SquadId {
+  if (slotIndex < 5) return 1;
+  if (slotIndex < 10) return 2;
+  return 3;
+}
+
+// Player 0 (bottom, +Z, angle = PI/2) — 3 separated, mirror-symmetric 5-hex squad zones
+// on the unified pointy-top hex lattice (2 front hexes at r=11, 3 back hexes at r=12).
+// Each zone is separated by an empty hex column and maps directly to Squad 1 (Left), Squad 2 (Center), Squad 3 (Right).
+const BASE_SLOT_AXIAL: ReadonlyArray<{ slotIndex: number; squadId: SquadId; row: number; col: number; q: number; r: number }> = [
+  // Squad 1 (Left flank, slots 0..4)
+  { slotIndex: 0, squadId: 1, row: 0, col: 0, q: -10, r: 11 },
+  { slotIndex: 1, squadId: 1, row: 0, col: 1, q: -9, r: 11 },
+  { slotIndex: 2, squadId: 1, row: 1, col: 0, q: -11, r: 12 },
+  { slotIndex: 3, squadId: 1, row: 1, col: 1, q: -10, r: 12 },
+  { slotIndex: 4, squadId: 1, row: 1, col: 2, q: -9, r: 12 },
+  // Squad 2 (Center, slots 5..9)
+  { slotIndex: 5, squadId: 2, row: 0, col: 0, q: -6, r: 11 },
+  { slotIndex: 6, squadId: 2, row: 0, col: 1, q: -5, r: 11 },
+  { slotIndex: 7, squadId: 2, row: 1, col: 0, q: -7, r: 12 },
+  { slotIndex: 8, squadId: 2, row: 1, col: 1, q: -6, r: 12 },
+  { slotIndex: 9, squadId: 2, row: 1, col: 2, q: -5, r: 12 },
+  // Squad 3 (Right flank, slots 10..14)
+  { slotIndex: 10, squadId: 3, row: 0, col: 0, q: -2, r: 11 },
+  { slotIndex: 11, squadId: 3, row: 0, col: 1, q: -1, r: 11 },
+  { slotIndex: 12, squadId: 3, row: 1, col: 0, q: -3, r: 12 },
+  { slotIndex: 13, squadId: 3, row: 1, col: 1, q: -2, r: 12 },
+  { slotIndex: 14, squadId: 3, row: 1, col: 2, q: -1, r: 12 },
 ];
 
 /** Converts pointy-top axial hex coordinates (q, r) to world (x, z). */
@@ -166,7 +176,8 @@ export function generateArenaMap(
       slotHexMap.set(key, i);
       const pos = hexToWorld(axial.q, axial.r);
       return {
-        slotIndex: b.row * 5 + b.col,
+        slotIndex: b.slotIndex,
+        squadId: b.squadId,
         playerIndex: i,
         row: b.row,
         col: b.col,
@@ -445,17 +456,14 @@ export function generateArenaMap(
     }
   }
 
-  // Build required connectivity anchors (front slots, bridges, objects, obelisk, castle approaches)
+  // Build required connectivity anchors (front hex of all 3 squad pads, bridges, objects, obelisk)
   const requiredKeys: string[] = [];
   for (const c of corners) {
-    if (c.slots[2] && c.slots[2].q !== undefined && c.slots[2].r !== undefined) {
-      requiredKeys.push(hexKey(c.slots[2].q, c.slots[2].r));
-    }
-    if (c.slots[0] && c.slots[0].q !== undefined && c.slots[0].r !== undefined) {
-      requiredKeys.push(hexKey(c.slots[0].q, c.slots[0].r));
-    }
-    if (c.slots[4] && c.slots[4].q !== undefined && c.slots[4].r !== undefined) {
-      requiredKeys.push(hexKey(c.slots[4].q, c.slots[4].r));
+    for (const frontIdx of [0, 5, 10]) {
+      const s = c.slots[frontIdx];
+      if (s && s.q !== undefined && s.r !== undefined) {
+        requiredKeys.push(hexKey(s.q, s.r));
+      }
     }
   }
   for (const br of bridges) requiredKeys.push(hexKey(br.q, br.r));

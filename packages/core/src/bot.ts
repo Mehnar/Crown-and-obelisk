@@ -1,10 +1,10 @@
 import { BALANCE, CITADEL_MAP, HERO_MAP, SPELL_BY_FACTION, SYNERGIES } from '@crown/data';
 import type { BranchKey, BranchModifiers, CitadelFactionId, ClassId, FactionId, HeroDef, WaypointTarget } from '@crown/data';
-import { castBattleHorn, castGuildSpell } from './combat.js';
+import { castGuildSpell, endBattleEarly, issueSquadOrder } from './combat.js';
 import { getFortificationsUpgradeCost, getGuildUpgradeCost } from './economy.js';
 import type { SeededRng } from './rng.js';
 import { computePlayerSynergies, getHeroEffectiveFactions } from './synergies.js';
-import type { BattleState, HeroInstance, MatchState, PlanningCommand, PlayerState, UnitEntity } from './types.js';
+import type { BattleState, HeroInstance, MatchState, PlanningCommand, PlayerState, SquadId, UnitEntity } from './types.js';
 
 type ApplyCmd = (playerId: string, cmd: PlanningCommand) => { ok: boolean };
 
@@ -842,73 +842,88 @@ function equipItemsSmartly(bot: PlayerState, applyCmd: ApplyCmd): void {
 
 function arrangeSmartFormation(bot: PlayerState, applyCmd: ApplyCmd): void {
   const deployed = getDeployedHeroes(bot);
-  if (deployed.length <= 1) return;
+  if (deployed.length === 0) return;
 
-  const frontSlots = [2, 1, 3, 0, 4]; // row 0 (center out)
-  const midSlots = [7, 6, 8, 5, 9]; // row 1 (center out)
-  const backSlots = [12, 11, 13, 10, 14]; // row 2 (center out)
-
-  const frontHeroes: HeroInstance[] = [];
-  const midHeroes: HeroInstance[] = [];
-  const backHeroes: HeroInstance[] = [];
-
+  // Separate frontline (tanks/melee) and backline (ranged/mages/summoners)
+  const front: HeroInstance[] = [];
+  const back: HeroInstance[] = [];
   for (const h of deployed) {
     const def = HERO_MAP[h.defId];
-    if (!def) {
-      midHeroes.push(h);
-      continue;
-    }
-    const isTank = def.classes.includes('tank');
-    const isRanged = def.stats.range > 3.5;
-    if (isTank || (!isRanged && !def.classes.includes('assassin'))) {
-      frontHeroes.push(h);
-    } else if (!isRanged || def.classes.includes('summoner') || def.id === 'dark_dragon') {
-      midHeroes.push(h);
-    } else {
-      backHeroes.push(h);
-    }
+    if (!def || def.stats.range <= 3.5 || def.classes.includes('tank')) front.push(h);
+    else back.push(h);
   }
-
-  const byDurability = (a: HeroInstance, b: HeroInstance) =>
+  const byHp = (a: HeroInstance, b: HeroInstance) =>
     (HERO_MAP[b.defId]?.stats.hp ?? 0) * BALANCE.starHpMult[b.star] -
     (HERO_MAP[a.defId]?.stats.hp ?? 0) * BALANCE.starHpMult[a.star];
-  frontHeroes.sort(byDurability);
-  midHeroes.sort(byDurability);
-  backHeroes.sort((a, b) => (HERO_MAP[b.defId]?.stats.range ?? 0) - (HERO_MAP[a.defId]?.stats.range ?? 0));
+  front.sort(byHp);
+  back.sort((a, b) => (HERO_MAP[b.defId]?.stats.range ?? 0) - (HERO_MAP[a.defId]?.stats.range ?? 0));
 
-  // Assign heroes to preferred rows with overflow into adjacent rows
-  const desiredSlot = new Map<string, number>();
-  const usedSlots = new Set<number>();
+  // Distribute into 3 separated squad zones (max 5 per zone):
+  // - 1..4 heroes: keep a strong core in Squad 2 (center), or split 2nd fast hero to Squad 1 if >=4
+  // - 5+ heroes: balanced core (Squad 2) + flanker squad (Squad 1), and Squad 3 at 7+
+  const squadBuckets: Record<SquadId, HeroInstance[]> = { 1: [], 2: [], 3: [] };
+  const allOrdered = [...front, ...back];
 
-  const takeSlot = (prefs: number[][]): number | null => {
-    for (const list of prefs) {
-      for (const s of list) {
-        if (!usedSlots.has(s)) {
-          usedSlots.add(s);
-          return s;
-        }
-      }
+  if (allOrdered.length <= 3) {
+    for (const h of allOrdered) squadBuckets[2].push(h);
+  } else if (allOrdered.length <= 6) {
+    // 2 squads: Squad 2 (main push) + Squad 1 (flank/object)
+    const flankSize = Math.min(2, Math.floor(allOrdered.length / 2));
+    const corePool = [...allOrdered];
+    for (let i = 0; i < flankSize; i++) {
+      // prefer durable/fast hero not leaving Squad 2 empty of tanks
+      const idx = corePool.findIndex((h) => {
+        const d = HERO_MAP[h.defId];
+        return d && d.id !== 'light_catapult' && d.id !== 'light_cleric';
+      });
+      const pick = corePool.splice(idx >= 0 ? idx : 0, 1)[0];
+      if (pick) squadBuckets[1].push(pick);
     }
-    return null;
-  };
+    for (const h of corePool) {
+      if (squadBuckets[2].length < BALANCE.maxSquadSize) squadBuckets[2].push(h);
+      else squadBuckets[1].push(h);
+    }
+  } else {
+    // 3 squads: Sq2 core (max 5), Sq1 left flank, Sq3 right flank
+    const total = allOrdered.length;
+    const sq1Count = Math.min(5, Math.max(2, Math.floor(total / 3)));
+    const sq3Count = Math.min(5, Math.max(1, Math.floor((total - sq1Count) / 2)));
+    const sq2Count = Math.min(5, total - sq1Count - sq3Count);
+    const assignRoundRobin = (list: HeroInstance[]) => {
+      for (const h of list) {
+        if (squadBuckets[2].length < sq2Count) squadBuckets[2].push(h);
+        else if (squadBuckets[1].length < sq1Count) squadBuckets[1].push(h);
+        else if (squadBuckets[3].length < sq3Count) squadBuckets[3].push(h);
+        else if (squadBuckets[2].length < 5) squadBuckets[2].push(h);
+        else if (squadBuckets[1].length < 5) squadBuckets[1].push(h);
+        else squadBuckets[3].push(h);
+      }
+    };
+    assignRoundRobin(front);
+    assignRoundRobin(back);
+  }
 
-  for (const h of frontHeroes) {
-    const s = takeSlot([frontSlots, midSlots, backSlots]);
-    if (s !== null) desiredSlot.set(h.uid, s);
-  }
-  for (const h of backHeroes) {
-    const s = takeSlot([backSlots, midSlots, frontSlots]);
-    if (s !== null) desiredSlot.set(h.uid, s);
-  }
-  for (const h of midHeroes) {
-    const s = takeSlot([midSlots, frontSlots, backSlots]);
-    if (s !== null) desiredSlot.set(h.uid, s);
-  }
-
-  for (const [heroUid, slotIndex] of desiredSlot.entries()) {
-    const hero = bot.heroes.find((h) => h.uid === heroUid);
-    if (!hero || hero.slotIndex === slotIndex) continue;
-    applyCmd(bot.id, { type: 'place_hero', heroUid, slotIndex });
+  for (const sqId of [2, 1, 3] as SquadId[]) {
+    const members = squadBuckets[sqId];
+    if (members.length === 0) continue;
+    const base = (sqId - 1) * 5;
+    const sqFront = [base, base + 1];
+    const sqBack = [base + 2, base + 3, base + 4];
+    const sqMelee = members.filter((h) => (HERO_MAP[h.defId]?.stats.range ?? 0) <= 3.5 || HERO_MAP[h.defId]?.classes.includes('tank'));
+    const sqRanged = members.filter((h) => !sqMelee.includes(h));
+    const used = new Set<number>();
+    const pick = (prefs: number[][]) => {
+      for (const arr of prefs) for (const s of arr) if (!used.has(s)) { used.add(s); return s; }
+      return base;
+    };
+    for (const h of sqMelee) {
+      const slotIndex = pick([sqFront, sqBack]);
+      if (h.slotIndex !== slotIndex) applyCmd(bot.id, { type: 'place_hero', heroUid: h.uid, slotIndex });
+    }
+    for (const h of sqRanged) {
+      const slotIndex = pick([sqBack, sqFront]);
+      if (h.slotIndex !== slotIndex) applyCmd(bot.id, { type: 'place_hero', heroUid: h.uid, slotIndex });
+    }
   }
 }
 
@@ -949,96 +964,40 @@ function assignSmartWaypoints(state: MatchState, bot: PlayerState, intel: EnemyI
           val = groundRatio >= 0.6 ? 11 : 4;
           break;
       }
-      if (o.ownerPlayerId !== null) val += 5; // deny enemy + gain it
+      if (o.ownerPlayerId !== null) val += 5;
       const d = Math.hypot(o.x - ownCorner.castlePos.x, o.z - ownCorner.castlePos.z);
       val -= d * 0.1;
       return { obj: o, score: val };
     })
     .sort((a, b) => b.score - a.score);
 
-  const assigned = new Set<string>();
-  const setOrder = (h: HeroInstance, wps: WaypointTarget[]) => {
-    assigned.add(h.uid);
-    applyCmd(bot.id, { type: 'set_waypoints', heroUids: [h.uid], waypoints: wps });
-  };
-
-  // 1. Guard own castle if enemy scout intel shows a direct castle rush
-  if (intel.threatensMyCastle && deployed.length >= 4) {
-    const tanks = deployed.filter((h) => HERO_MAP[h.defId]?.classes.includes('tank'));
-    const guardCandidate =
-      (tanks.length >= 2 ? tanks[tanks.length - 1] : null) ??
-      deployed
-        .filter((h) => {
-          const d = HERO_MAP[h.defId];
-          return d && d.stats.range <= 3.5;
-        })
-        .sort((a, b) => b.star - a.star)[0];
-    if (guardCandidate) {
-      setOrder(guardCandidate, [{ kind: 'guard' }, { kind: 'obelisk' }]);
-    }
-  }
-
-  // 2. Neutral object capture squad (1-2 fast/flying/durable heroes, never catapult or lone healer)
-  const topObj = scoredObjects[0];
-  if (topObj && topObj.score >= 6 && deployed.length >= 2) {
-    const capCandidates = deployed
-      .filter((h) => {
-        if (assigned.has(h.uid)) return false;
-        const d = HERO_MAP[h.defId];
-        if (!d) return false;
-        if (d.id === 'light_catapult' || d.id === 'light_cleric') return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const da = HERO_MAP[a.defId]!;
-        const db = HERO_MAP[b.defId]!;
-        const af = da.movementType === 'flying' ? 1 : 0;
-        const bf = db.movementType === 'flying' ? 1 : 0;
-        return bf - af || db.stats.speed - da.stats.speed;
-      });
-
-    if (capCandidates[0]) {
-      setOrder(capCandidates[0], [{ kind: 'map_object', objectId: topObj.obj.id }, { kind: 'obelisk' }]);
-      const needSecond = topObj.obj.ownerPlayerId !== null || deployed.length >= 5;
-      if (needSecond && capCandidates[1]) {
-        const secondObj = scoredObjects[1];
-        if (secondObj && secondObj.score >= 9 && deployed.length >= 6 && topObj.obj.ownerPlayerId === null) {
-          setOrder(capCandidates[1], [{ kind: 'map_object', objectId: secondObj.obj.id }, { kind: 'obelisk' }]);
-        } else {
-          setOrder(capCandidates[1], [{ kind: 'map_object', objectId: topObj.obj.id }, { kind: 'obelisk' }]);
-        }
-      }
-    }
-  }
-
-  // 3. Optional paired castle strike (striker + melee escort) — never send a lone fragile ranged unit
-  const weakEnemy = aliveEnemies.find(
-    (p) => p.hp <= 22 || (p.fortificationsLevel === 1 && state.round >= 5),
+  const occupiedSquads: SquadId[] = ([2, 1, 3] as SquadId[]).filter((sqId) =>
+    deployed.some((h) => h.slotIndex !== null && Math.floor(h.slotIndex / 5) + 1 === sqId),
   );
-  if (weakEnemy && deployed.length >= 5) {
-    const remaining = deployed.filter((h) => !assigned.has(h.uid));
-    const striker = remaining.find((h) => {
-      const d = HERO_MAP[h.defId];
-      return d && (d.classes.includes('siege') || d.classes.includes('assassin'));
-    });
-    const escort = striker
-      ? remaining.find((h) => {
-          if (h.uid === striker.uid) return false;
-          const d = HERO_MAP[h.defId];
-          return d && d.stats.range <= 3.5;
-        })
-      : undefined;
-    if (striker && escort) {
-      setOrder(striker, [{ kind: 'castle', playerIndex: weakEnemy.playerIndex }]);
-      setOrder(escort, [{ kind: 'castle', playerIndex: weakEnemy.playerIndex }]);
-    }
-  }
+  if (occupiedSquads.length === 0) return;
 
-  // 4. Core army pushes the central Obelisk together
-  for (const h of deployed) {
-    if (!assigned.has(h.uid)) {
-      setOrder(h, [{ kind: 'obelisk' }]);
+  // Squad 2 (main core) always contests the central Obelisk
+  const coreSq = occupiedSquads[0];
+  applyCmd(bot.id, { type: 'set_squad_order', squadId: coreSq, target: { kind: 'obelisk' } });
+
+  let objIdx = 0;
+  for (let i = 1; i < occupiedSquads.length; i++) {
+    const sqId = occupiedSquads[i];
+    if (intel.threatensMyCastle && i === occupiedSquads.length - 1 && occupiedSquads.length >= 2) {
+      applyCmd(bot.id, { type: 'set_squad_order', squadId: sqId, target: { kind: 'guard' } });
+      continue;
     }
+    const objCand = scoredObjects[objIdx];
+    if (objCand && objCand.score >= 6) {
+      objIdx += 1;
+      applyCmd(bot.id, {
+        type: 'set_squad_order',
+        squadId: sqId,
+        target: { kind: 'map_object', objectId: objCand.obj.id },
+      });
+      continue;
+    }
+    applyCmd(bot.id, { type: 'set_squad_order', squadId: sqId, target: { kind: 'obelisk' } });
   }
 }
 
@@ -1051,118 +1010,123 @@ export function runBotBattleTick(battle: BattleState, bot: PlayerState): void {
   const tick = Math.round(battle.elapsedSec / 0.05);
   if (tick % 5 !== 0) return;
 
-  if (!ctrl.hornUsed) {
-    trySmartBattleHorn(battle, bot);
+  if (ctrl.commandCharges >= 1) {
+    trySmartSquadOrders(battle, bot);
   }
   if (ctrl.spellChargesLeft > 0) {
     trySmartGlobalSpell(battle, bot, ctrl.spellFaction);
   }
 }
 
-function trySmartBattleHorn(battle: BattleState, bot: PlayerState): void {
-  const myHeroes = battle.units.filter((u) => u.alive && u.playerId === bot.id && u.role === 'hero');
-  if (myHeroes.length === 0) return;
-  const enemyHeroes = battle.units.filter((u) => u.alive && u.playerId !== bot.id && u.role === 'hero');
+function trySmartSquadOrders(battle: BattleState, bot: PlayerState): void {
+  const ctrl = battle.controls[bot.id];
+  if (!ctrl || ctrl.commandCharges < 1) return;
+  const mySquads = battle.squads.filter((s) => s.playerId === bot.id && s.aliveUnitCount > 0);
+  if (mySquads.length === 0) return;
 
-  // 1. Base Defense: focus highest-threat enemy near own unshielded castle
+  // Don't burn all charges instantly in the first 3 seconds of combat
+  if (battle.elapsedSec < 3.0) return;
+
+  const isSquadReassignable = (s: typeof mySquads[number]) =>
+    s.status === 'idle' ||
+    s.status === 'holding' ||
+    (s.objectiveCompleted && s.status !== 'fighting');
+
+  const idleSquads = mySquads.filter(isSquadReassignable);
+  const pickClosest = (list: typeof mySquads, tx: number, tz: number) =>
+    [...list].sort((a, b) => Math.hypot(a.centroidX - tx, a.centroidZ - tz) - Math.hypot(b.centroidX - tx, b.centroidZ - tz))[0];
+
+  // 1. Base Defense: intercept enemy threatening own unshielded castle
   const ownCastle = battle.castles.find((c) => c.playerId === bot.id && c.alive);
-  if (ownCastle && !ownCastle.shieldActive && battle.elapsedSec >= 5) {
-    const threats = enemyHeroes
-      .filter((e) => Math.hypot(e.x - ownCastle.x, e.z - ownCastle.z) < 19)
-      .sort(
-        (a, b) =>
-          b.star * 10 + (HERO_MAP[b.heroDefId]?.tier ?? 1) * 2 -
-          (a.star * 10 + (HERO_MAP[a.heroDefId]?.tier ?? 1) * 2),
-      );
+  if (ownCastle && !ownCastle.shieldActive) {
+    const threats = battle.units
+      .filter((e) => e.alive && e.playerId !== bot.id && Math.hypot(e.x - ownCastle.x, e.z - ownCastle.z) < 20)
+      .sort((a, b) => b.star - a.star);
     if (threats.length > 0) {
-      castBattleHorn(battle, bot.id, threats[0].x, threats[0].z, threats[0].id, 'unit');
-      return;
+      const defender = pickClosest(
+        idleSquads.length > 0 ? idleSquads : mySquads.filter((s) => s.order.kind !== 'retreat' && s.order.kind !== 'attack_unit'),
+        threats[0].x,
+        threats[0].z,
+      );
+      if (defender && battle.elapsedSec - defender.order.issuedAtSec >= 4.0) {
+        issueSquadOrder(battle, bot.id, defender.squadId, threats[0].x, threats[0].z, threats[0].id, 'unit');
+        return;
+      }
     }
-    const towerThreat = battle.units.find(
-      (e) => e.alive && e.playerId !== bot.id && Math.hypot(e.x - ownCastle.x, e.z - ownCastle.z) < 16,
+  }
+
+  // 2. Capture/contest unowned Obelisk with an idle squad
+  if (battle.obelisk.ownerPlayerId !== bot.id) {
+    const alreadyHeadingOb = mySquads.some((s) => s.order.kind === 'obelisk');
+    if (!alreadyHeadingOb && idleSquads.length > 0) {
+      const sq = pickClosest(idleSquads, battle.obelisk.x, battle.obelisk.z);
+      if (sq) {
+        issueSquadOrder(battle, bot.id, sq.squadId, battle.obelisk.x, battle.obelisk.z, undefined, 'obelisk');
+        return;
+      }
+    }
+  }
+
+  // 3. Reinforce a fighting friendly squad that has an idle ally available
+  const fightingSq = mySquads.find((s) => s.status === 'fighting');
+  if (fightingSq && idleSquads.length > 0) {
+    const helper = pickClosest(
+      idleSquads.filter((s) => s.squadId !== fightingSq.squadId && s.order.kind !== 'obelisk'),
+      fightingSq.centroidX,
+      fightingSq.centroidZ,
     );
-    if (towerThreat) {
-      castBattleHorn(battle, bot.id, towerThreat.x, towerThreat.z, towerThreat.id, 'unit');
+    if (helper && battle.elapsedSec - helper.order.issuedAtSec >= 4.0) {
+      issueSquadOrder(
+        battle,
+        bot.id,
+        helper.squadId,
+        fightingSq.centroidX,
+        fightingSq.centroidZ,
+        undefined,
+        'ally_squad',
+        fightingSq.squadId,
+      );
       return;
     }
   }
 
-  // 2. Contest / steal Obelisk or high-value neutral object
-  if (battle.elapsedSec >= 7) {
-    const ob = battle.obelisk;
-    if (ob.capturingPlayerId && ob.capturingPlayerId !== bot.id && ob.progress >= 0.35) {
-      const nearbyMine = myHeroes.filter((u) => Math.hypot(u.x - ob.x, u.z - ob.z) <= 34).length;
-      if (nearbyMine >= 2) {
-        castBattleHorn(battle, bot.id, ob.x, ob.z);
-        return;
-      }
-    }
-    for (const obj of battle.mapObjects) {
-      if (obj.ownerPlayerId === bot.id || !HIGH_VALUE_OBJECTS.has(obj.kind)) continue;
-      const enemyCapturing = obj.capturingPlayerId !== null && obj.capturingPlayerId !== bot.id;
-      const myHeroNear = myHeroes.some((u) => Math.hypot(u.x - obj.x, u.z - obj.z) <= 24);
-      if (enemyCapturing || (myHeroNear && obj.capturingPlayerId !== bot.id)) {
-        castBattleHorn(battle, bot.id, obj.x, obj.z, obj.id, 'map_object');
-        return;
-      }
-    }
-  }
-
-  // 3. Focus priority enemy hero during active teamfight
-  if (battle.elapsedSec >= 9 && myHeroes.length >= 2) {
-    let bestTarget: UnitEntity | null = null;
-    let bestScore = -Infinity;
-    for (const e of enemyHeroes) {
-      const closeAllies = myHeroes.some((a) => Math.hypot(a.x - e.x, a.z - e.z) <= 16);
-      if (!closeAllies) continue;
-      const def = HERO_MAP[e.heroDefId];
-      let s = e.star * 2;
-      if (e.healAmount > 0 || e.auraHealPerSec > 0) s += 8;
-      if (def && (def.classes.includes('ranged') || def.classes.includes('mage') || def.classes.includes('summoner')) && e.star >= 2) {
-        s += 5;
-      }
-      if (e.hp / Math.max(1, e.maxHp) < 0.55) s += 4;
-      if (s > bestScore) {
-        bestScore = s;
-        bestTarget = e;
-      }
-    }
-    if (bestTarget && bestScore >= 6) {
-      castBattleHorn(battle, bot.id, bestTarget.x, bestTarget.z, bestTarget.id, 'unit');
-      return;
-    }
-  }
-
-  // 4. Siege breakthrough on nearby enemy tower or unshielded castle
-  if (battle.elapsedSec >= 12) {
-    for (const t of battle.towers) {
-      if (!t.alive || t.playerId === bot.id) continue;
-      const near = myHeroes.filter((u) => Math.hypot(u.x - t.x, u.z - t.z) <= 22).length;
-      if (near >= 2) {
-        castBattleHorn(battle, bot.id, t.x, t.z, t.id, 'tower');
-        return;
-      }
-    }
-    for (const c of battle.castles) {
-      if (!c.alive || c.playerId === bot.id || c.shieldActive) continue;
-      if (battle.towers.some((t) => t.alive && t.playerId === c.playerId)) continue;
-      const near = myHeroes.filter((u) => Math.hypot(u.x - c.x, u.z - c.z) <= 22).length;
-      if (near >= 2) {
-        castBattleHorn(battle, bot.id, c.x, c.z, c.id, 'castle');
+  // 4. Send an idle squad to capture an unowned/enemy high-value neutral object
+  if (idleSquads.length > 0 && battle.elapsedSec >= 6.0) {
+    const targets = battle.mapObjects
+      .filter((o) => o.ownerPlayerId !== bot.id && HIGH_VALUE_OBJECTS.has(o.kind))
+      .filter((o) => !mySquads.some((s) => s.order.kind === 'map_object' && s.order.objectId === o.id));
+    if (targets.length > 0) {
+      const sq = pickClosest(
+        idleSquads.filter((s) => s.order.kind !== 'obelisk'),
+        targets[0].x,
+        targets[0].z,
+      );
+      if (sq) {
+        issueSquadOrder(battle, bot.id, sq.squadId, targets[0].x, targets[0].z, targets[0].id, 'map_object');
         return;
       }
     }
   }
 
-  // 5. Fallback so horn is never wasted
-  if (battle.elapsedSec >= 24) {
-    if (battle.obelisk.ownerPlayerId !== bot.id) {
-      castBattleHorn(battle, bot.id, battle.obelisk.x, battle.obelisk.z);
-      return;
-    }
-    const targetCastle = battle.castles.find((c) => c.alive && c.playerId !== bot.id && !c.shieldActive);
-    if (targetCastle) {
-      castBattleHorn(battle, bot.id, targetCastle.x, targetCastle.z, targetCastle.id, 'castle');
+  // 5. Press siege on a vulnerable enemy castle when owning Obelisk (or sole survivor!)
+  if (idleSquads.length > 0 && (battle.obelisk.ownerPlayerId === bot.id || ctrl.canEndRoundEarly)) {
+    const openCastles = battle.castles.filter((c) => c.alive && c.playerId !== bot.id && !c.shieldActive);
+    if (openCastles.length > 0) {
+      const target = openCastles.sort((a, b) => a.hp - b.hp)[0];
+      const sq = pickClosest(idleSquads, target.x, target.z);
+      if (sq && battle.elapsedSec - sq.order.issuedAtSec >= 4.0) {
+        const guardTower = battle.towers
+          .filter((t) => t.alive && t.playerId === target.playerId)
+          .sort((a, b) => Math.hypot(a.x - sq.centroidX, a.z - sq.centroidZ) - Math.hypot(b.x - sq.centroidX, b.z - sq.centroidZ))[0];
+        if (guardTower) {
+          issueSquadOrder(battle, bot.id, sq.squadId, guardTower.x, guardTower.z, guardTower.id, 'tower');
+        } else {
+          issueSquadOrder(battle, bot.id, sq.squadId, target.x, target.z, target.id, 'castle');
+        }
+        return;
+      }
+    } else if (ctrl.canEndRoundEarly) {
+      endBattleEarly(battle, bot.id);
     }
   }
 }
