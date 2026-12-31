@@ -49,7 +49,8 @@ export type WaypointTarget =
   | { kind: 'obelisk' }
   | { kind: 'map_object'; objectId: string }
   | { kind: 'castle'; playerIndex: number }
-  | { kind: 'guard' };
+  | { kind: 'guard' }
+  | { kind: 'position'; x: number; z: number };
 
 export type HeroTier = 1 | 2 | 3 | 4 | 5;
 export type BranchKey = 'branchA' | 'branchB';
@@ -329,6 +330,8 @@ export interface BalanceConfig {
   shopSlots: number;
   benchSlots: number;
   fieldSlotsCount: number;
+  maxSquads: number;
+  maxSquadSize: number;
   maxWaypoints: number;
   sellRefundRatio: number;
   freeRepositionsPerRound: number;
@@ -366,12 +369,27 @@ export interface BalanceConfig {
   obeliskShardEndRoundDamage: number;
   meleeEngageRange: number;
   onHitStunChance: number;
-  hornDurationSec: number;
-  hornSiegeDurationSec: number;
-  hornFocusDurationSec: number;
-  hornSiegeDmgBonus: number;
-  hornFocusDmgBonus: number;
-  hornMaxHeroes: number;
+  commandOrders: {
+    maxCharges: number;
+    startingCharges: number;
+    rechargeSec: number;
+    soleSurvivorRechargeSec: number;
+    marchSpeedBonus: number;
+    marchBurstSec: number;
+    disengageGraceSec: number;
+    retreatSpeedBonus: number;
+    attackDmgBonus: number;
+    siegeDmgBonus: number;
+    interceptRadius: number;
+    patrolRadius: number;
+    patrolLeashRadius: number;
+    guardLeashRadius: number;
+  };
+  citadelMagic: {
+    cooldownSec: number;
+    initialCooldownSec: number;
+    mageSynergyCdr: number;
+  };
   maxSummonsPerPlayer: number;
   poolCountsByTier: Record<HeroTier, number>;
   shopOddsByTownHall: Record<number, Record<HeroTier, number>>;

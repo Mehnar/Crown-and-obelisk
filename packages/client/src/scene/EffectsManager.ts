@@ -404,7 +404,7 @@ export class EffectsManager {
         this.onScreenShake?.(0.32);
       }
       this.spawnRing(ev.x, ev.z, maxR, color, 0.75);
-    } else if (ev.type === 'horn') {
+    } else if (ev.type === 'squad_order') {
       const banner = new THREE.Group();
       banner.position.set(ev.x, 0, ev.z);
       const pole = new THREE.Mesh(
@@ -423,13 +423,13 @@ export class EffectsManager {
       this.group.add(banner);
       this.transients.push({
         obj: banner,
-        life: 3.5,
-        maxLife: 3.5,
+        life: 1.4,
+        maxLife: 1.4,
         update: (t, obj) => {
-          obj.position.y = t > 0.85 ? -((t - 0.85) / 0.15) * 4 : 0;
+          obj.position.y = t > 0.78 ? -((t - 0.78) / 0.22) * 3.8 : 0;
         },
       });
-      this.spawnRing(ev.x, ev.z, ev.radius ?? 6, color, 1.15);
+      this.spawnRing(ev.x, ev.z, ev.radius ?? 4.5, color, 0.95);
     } else if (ev.type === 'hero_died') {
       this.spawnRing(ev.x, ev.z, 2.8, color, 0.65);
       this.spawnBurst(ev.x, 1.5, ev.z, 0xb91c1c, 8, 5, 10, 0.6);

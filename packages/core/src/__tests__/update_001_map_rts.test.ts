@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, HEROES, HERO_MAP, MAP_OBJECT_MAP, SPELLS } from '@crown/data';
-import { castBattleHorn, castGuildSpell, createBattleState, stepBattle } from '../combat.js';
-import { generateArenaMap, hexToWorld, isGroundConnected, worldToNearestHex } from '../map.js';
+import type { WaypointTarget } from '@crown/data';
+import { castGuildSpell, createBattleState, issueSquadOrder, stepBattle } from '../combat.js';
+import { generateArenaMap, hexToWorld, isGroundConnected, slotIndexToSquadId, worldToNearestHex } from '../map.js';
 import { MatchEngine } from '../match.js';
 import { getNavGrid, hexKey, isGroundPassableTile } from '../pathfinding.js';
 import { SeededRng } from '../rng.js';
-import type { HeroInstance, MapObjectRuntimeState, PlayerState } from '../types.js';
+import type { HeroInstance, MapObjectRuntimeState, PlayerState, SquadId } from '../types.js';
 
 function makeHero(uid: string, defId: string, opts: Partial<HeroInstance> = {}): HeroInstance {
   return {
@@ -26,6 +27,20 @@ function makeHero(uid: string, defId: string, opts: Partial<HeroInstance> = {}):
 }
 
 function makePlayer(id: string, playerIndex: number, heroes: HeroInstance[]): PlayerState {
+  const squadOrders: Record<SquadId, WaypointTarget> = {
+    1: { kind: 'obelisk' },
+    2: { kind: 'obelisk' },
+    3: { kind: 'obelisk' },
+  };
+  const assigned = new Set<SquadId>();
+  const normalizedHeroes = heroes.map((h) => {
+    const sqId = h.slotIndex !== null ? slotIndexToSquadId(h.slotIndex) : null;
+    if (sqId !== null && !assigned.has(sqId) && h.waypoints && h.waypoints.length > 0) {
+      squadOrders[sqId] = { ...h.waypoints[0] };
+      assigned.add(sqId);
+    }
+    return { ...h, squadId: sqId };
+  });
   return {
     id,
     name: id,
@@ -44,7 +59,8 @@ function makePlayer(id: string, playerIndex: number, heroes: HeroInstance[]): Pl
     loseStreak: 0,
     ready: false,
     shop: [null, null, null, null, null],
-    heroes,
+    heroes: normalizedHeroes,
+    squadOrders,
     doctrines: [],
     itemInventory: [],
     pendingDraft: null,
@@ -194,6 +210,10 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     g1Base.hp = Math.round(g1Base.maxHp * 0.25);
     const hpBeforeWith = g1.hp;
     const hpBeforeBase = g1Base.hp;
+    battle.controls.p1.spellChargesLeft = 1;
+    battle.controls.p1.spellReady = true;
+    baseNoObjBattle.controls.p1.spellChargesLeft = 1;
+    baseNoObjBattle.controls.p1.spellReady = true;
     expect(castGuildSpell(battle, p1, g1.x, g1.z).ok).toBe(true);
     expect(castGuildSpell(baseNoObjBattle, p1, g1Base.x, g1Base.z).ok).toBe(true);
     const healWithTower = g1.hp - hpBeforeWith;
@@ -244,32 +264,35 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(eng.getPlayer('p2')!.hp).toBe(hp2Start - 3);
   });
 
-  it('executes 2-waypoint chain: object -> obelisk -> nearest enemy -> enemy castle', () => {
+  it('captures neutral map object and holds position guarding it (no auto-suicide into towers)', () => {
     const map = generateArenaMap(3, 777);
     const obj = map.mapObjects[0];
     const p1 = makePlayer('p1', 0, [
       makeHero('h1', 'light_griffin', {
         slotIndex: 0,
-        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: obj.id }],
       }),
     ]);
     const p2 = makePlayer('p2', 1, []);
     const p3 = makePlayer('p3', 2, []);
     const rng = new SeededRng(777);
     const battle = createBattleState(1, [p1, p2, p3], map, rng);
-    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
 
     for (let i = 0; i < 600 && !battle.finished; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-      if (battle.mapObjects[0].ownerPlayerId === 'p1' && battle.obelisk.ownerPlayerId === 'p1') {
+      if (battle.mapObjects[0].ownerPlayerId === 'p1') {
         stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
         break;
       }
     }
 
     expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
-    expect(battle.obelisk.ownerPlayerId).toBe('p1');
-    expect(h1.waypointIndex).toBe(2); // both waypoints completed -> moves to enemies/castles!
+    expect(sq1.objectiveCompleted).toBe(true);
+    expect(sq1.status).toBe('holding');
+    // Stays guarding object; does not rush Obelisk or enemy castles
+    for (let i = 0; i < 100; i++) stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    expect(battle.obelisk.ownerPlayerId).toBeNull();
   });
 
   it('keeps bridges connected, valid, and cleanly separated across 30 seeds (2p/3p/4p)', () => {
@@ -424,14 +447,14 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(battle.obelisk.ownerPlayerId).toBe(winnerId);
   });
 
-  it('resolves melee duel at a neutral object, captures WP1, and continues to WP2 (obelisk)', () => {
+  it('resolves melee duel at a neutral object, winner captures and holds it', () => {
     const map = generateArenaMap(3, 615);
     const obj = map.mapObjects[0];
     const p1 = makePlayer('p1', 0, [
       makeHero('g1', 'light_paladin', {
         slotIndex: 0,
         star: 2,
-        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: obj.id }],
       }),
     ]);
     const p2 = makePlayer('p2', 1, [
@@ -446,6 +469,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     const battle = createBattleState(1, [p1, p2, p3], map, rng);
     const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
     const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
 
     g1.x = obj.x - 3.8;
     g1.z = obj.z;
@@ -454,7 +478,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
 
     for (let i = 0; i < 800 && !battle.finished; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-      if (battle.mapObjects[0].ownerPlayerId === 'p1' && battle.obelisk.ownerPlayerId === 'p1') {
+      if (battle.mapObjects[0].ownerPlayerId === 'p1') {
         stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
         break;
       }
@@ -462,8 +486,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
 
     expect(e1.alive).toBe(false);
     expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
-    expect(battle.obelisk.ownerPlayerId).toBe('p1');
-    expect(g1.waypointIndex).toBe(2);
+    expect(sq1.status).toBe('holding');
   });
 
   it('ground melee prioritizes reachable ground enemy over hovering flyer over river', () => {
@@ -525,7 +548,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(meteor.stunDuration).toBe(1.0);
   });
 
-  it('Battle Horn rally to Obelisk clears upon entering capture circle so units engage enemies instead of stalling against the altar', () => {
+  it('live order to Obelisk engages enemy inside capture circle instead of stalling against the altar', () => {
     const map = generateArenaMap(3, 912);
     const p1 = makePlayer('p1', 0, [
       makeHero('r1', 'light_cleric', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
@@ -544,22 +567,20 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     e1.x = map.obeliskPos.x;
     e1.z = map.obeliskPos.z - 6.6;
 
-    const res = castBattleHorn(battle, p1.id, map.obeliskPos.x, map.obeliskPos.z);
+    const res = issueSquadOrder(battle, p1.id, 1, map.obeliskPos.x, map.obeliskPos.z);
     expect(res.ok).toBe(true);
-    expect(r1.rallyTarget).not.toBeNull();
 
     for (let i = 0; i < 60 && !battle.finished; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
     }
 
-    expect(r1.rallyTarget).toBeNull();
     expect(e1.hp).toBeLessThan(e1.maxHp);
   });
 
-  it('ranged unit with completed waypoints enters range and damages enemy tower instead of stalling at tower safety perimeter', () => {
+  it('ranged unit ordered to siege enemy castle enters range and damages enemy tower without stalling', () => {
     const map = generateArenaMap(3, 404);
     const p1 = makePlayer('p1', 0, [
-      makeHero('a1', 'light_archer', { slotIndex: 0, waypoints: [] }),
+      makeHero('a1', 'light_archer', { slotIndex: 0, waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
     ]);
     const p2 = makePlayer('p2', 1, []);
     const p3 = makePlayer('p3', 2, []);
@@ -570,7 +591,6 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     const nav = getNavGrid(map);
     const towerHpBefore = tower.hp;
 
-    // Place archer just outside the tower safety perimeter (13.0) on passable ground
     const approach = nav.findNearestPassableHex(
       tower.x + (map.obeliskPos.x - tower.x) * 0.45,
       tower.z + (map.obeliskPos.z - tower.z) * 0.45,
@@ -586,18 +606,18 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(tower.hp).toBeLessThan(towerHpBefore);
   });
 
-  it('Battle Horn on neutral map object B diverts squad to capture B to 100%, then resumes WP1 (object A) and WP2 (Obelisk)', () => {
+  it('live order on neutral map object B redirects squad from object A, clears stale path, and captures B', () => {
     const map = generateArenaMap(3, 707);
     const objA = map.mapObjects[0];
     const objB = map.mapObjects[2];
     const p1 = makePlayer('p1', 0, [
       makeHero('g1', 'light_griffin', {
         slotIndex: 0,
-        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: objA.id }],
       }),
       makeHero('g2', 'light_paladin', {
         slotIndex: 1,
-        waypoints: [{ kind: 'map_object', objectId: objA.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: objA.id }],
       }),
     ]);
     const p2 = makePlayer('p2', 1, []);
@@ -609,50 +629,21 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     paladin.cachedPath = [{ x: 1, z: 1 }];
     paladin.cachedPathGoalKey = 'stale';
 
-    const res = castBattleHorn(battle, 'p1', objB.x, objB.z, objB.id, 'map_object');
+    const res = issueSquadOrder(battle, 'p1', 1, objB.x, objB.z, objB.id, 'map_object');
     expect(res.ok).toBe(true);
-    expect(griffin.waypoints).toEqual([
-      { kind: 'map_object', objectId: objB.id },
-      { kind: 'map_object', objectId: objA.id },
-      { kind: 'obelisk' },
-    ]);
-    expect(paladin.waypoints[0]).toEqual({ kind: 'map_object', objectId: objB.id });
+    expect(griffin.waypoints).toEqual([{ kind: 'map_object', objectId: objB.id }]);
+    expect(paladin.waypoints).toEqual([{ kind: 'map_object', objectId: objB.id }]);
     expect(paladin.cachedPath).toBeUndefined();
     expect(paladin.cachedPathGoalKey).toBeUndefined();
 
-    const captureOrder: string[] = [];
-    const seen = new Set<string>();
-    const stateA = battle.mapObjects.find((o) => o.id === objA.id)!;
     const stateB = battle.mapObjects.find((o) => o.id === objB.id)!;
-
-    for (let i = 0; i < 1400 && !battle.finished; i++) {
+    for (let i = 0; i < 1000 && !battle.finished && stateB.ownerPlayerId !== 'p1'; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-      if (stateB.ownerPlayerId === 'p1' && !seen.has('B')) {
-        seen.add('B');
-        captureOrder.push('B');
-      }
-      if (stateA.ownerPlayerId === 'p1' && !seen.has('A')) {
-        seen.add('A');
-        captureOrder.push('A');
-      }
-      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
-        seen.add('obelisk');
-        captureOrder.push('obelisk');
-      }
-      if (seen.size === 3) {
-        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-        break;
-      }
     }
-
-    expect(captureOrder).toEqual(['B', 'A', 'obelisk']);
     expect(stateB.ownerPlayerId).toBe('p1');
-    expect(stateA.ownerPlayerId).toBe('p1');
-    expect(battle.obelisk.ownerPlayerId).toBe('p1');
-    expect(griffin.waypointIndex).toBe(3);
   });
 
-  it('Battle Horn on Obelisk diverts squad from WP1 (object A) to capture Obelisk to 100%, then resumes object A', () => {
+  it('live order on Obelisk redirects squad from object A and captures Obelisk', () => {
     const map = generateArenaMap(3, 808);
     const objA = map.mapObjects[0];
     const p1 = makePlayer('p1', 0, [
@@ -667,42 +658,18 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     const battle = createBattleState(1, [p1, p2, p3], map, rng);
     const griffin = battle.units.find((u) => u.heroUid === 'g1')!;
 
-    // Proximity click near Obelisk without explicit target hint
-    const res = castBattleHorn(battle, 'p1', map.obeliskPos.x + 1.5, map.obeliskPos.z - 1.0);
+    const res = issueSquadOrder(battle, 'p1', 1, map.obeliskPos.x + 1.5, map.obeliskPos.z - 1.0);
     expect(res.ok).toBe(true);
-    const hornEv = battle.vfxQueue.find((ev) => ev.type === 'horn');
-    expect(hornEv?.text).toBe('🚩 СБОР: Обелиск!');
-    expect(hornEv?.x).toBe(map.obeliskPos.x);
-    expect(hornEv?.z).toBe(map.obeliskPos.z);
-    expect(griffin.waypoints).toEqual([
-      { kind: 'obelisk' },
-      { kind: 'map_object', objectId: objA.id },
-    ]);
+    const ev = battle.vfxQueue.find((e) => e.type === 'squad_order');
+    expect(ev?.orderKind).toBe('obelisk');
+    expect(ev?.x).toBe(map.obeliskPos.x);
+    expect(ev?.z).toBe(map.obeliskPos.z);
+    expect(griffin.waypoints).toEqual([{ kind: 'obelisk' }]);
 
-    const captureOrder: string[] = [];
-    const seen = new Set<string>();
-    const stateA = battle.mapObjects.find((o) => o.id === objA.id)!;
-
-    for (let i = 0; i < 1200 && !battle.finished; i++) {
+    for (let i = 0; i < 800 && !battle.finished && battle.obelisk.ownerPlayerId !== 'p1'; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
-        seen.add('obelisk');
-        captureOrder.push('obelisk');
-      }
-      if (stateA.ownerPlayerId === 'p1' && !seen.has('A')) {
-        seen.add('A');
-        captureOrder.push('A');
-      }
-      if (seen.size === 2) {
-        stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-        break;
-      }
     }
-
-    expect(captureOrder).toEqual(['obelisk', 'A']);
     expect(battle.obelisk.ownerPlayerId).toBe('p1');
-    expect(stateA.ownerPlayerId).toBe('p1');
-    expect(griffin.waypointIndex).toBe(2);
   });
 
   it('commits to fight-to-the-death even if enemy shifts beyond old stickyReach', () => {
@@ -787,42 +754,42 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     expect(a1.targetId).toBe(eClose.id);
   });
 
-  it('ground squad completes 2 waypoints, attacks castle 1 to shield, and pivots to castle 2 within battle duration', () => {
+  it('ground squad completes object capture, then live siege order damages castle 1 to shield and stops (no auto-suicide)', () => {
     const map = generateArenaMap(3, 606);
     const obj = map.mapObjects[0];
     const p1 = makePlayer('p1', 0, [
       makeHero('g1', 'light_paladin', {
         slotIndex: 0,
         star: 3,
-        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: obj.id }],
       }),
       makeHero('g2', 'undead_golem', {
         slotIndex: 1,
         star: 3,
-        waypoints: [{ kind: 'map_object', objectId: obj.id }, { kind: 'obelisk' }],
+        waypoints: [{ kind: 'map_object', objectId: obj.id }],
       }),
     ]);
     const p2 = makePlayer('p2', 1, []);
     const p3 = makePlayer('p3', 2, []);
     const rng = new SeededRng(606);
     const battle = createBattleState(1, [p1, p2, p3], map, rng);
-    const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
     const c1 = battle.castles.find((c) => c.playerId === 'p2')!;
-    const c2 = battle.castles.find((c) => c.playerId === 'p3')!;
 
-    for (let i = 0; i < Math.floor(BALANCE.battleDurationSec / 0.05) && !battle.finished; i++) {
+    for (let i = 0; i < 600 && !battle.finished && battle.mapObjects[0].ownerPlayerId !== 'p1'; i++) {
       stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
     }
-
     expect(battle.mapObjects[0].ownerPlayerId).toBe('p1');
-    expect(battle.obelisk.ownerPlayerId).toBe('p1');
-    expect(g1.waypointIndex).toBe(2);
-    expect(c1.roundDamageTaken + c2.roundDamageTaken).toBeGreaterThan(0);
-    // If one castle reached shield, the other castle must also have been targeted/damaged or approached
+
+    // Issue explicit siege order on castle 1
+    expect(issueSquadOrder(battle, 'p1', 1, c1.x, c1.z, c1.id, 'castle').ok).toBe(true);
+    for (let i = 0; i < 1200 && !battle.finished && !c1.shieldActive; i++) {
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+    }
+    expect(c1.roundDamageTaken).toBeGreaterThan(0);
     if (c1.shieldActive) {
-      expect(c2.roundDamageTaken > 0 || g1.targetId === c2.id || g1.targetId?.startsWith('tower_2')).toBe(true);
-    } else if (c2.shieldActive) {
-      expect(c1.roundDamageTaken > 0 || g1.targetId === c1.id || g1.targetId?.startsWith('tower_1')).toBe(true);
+      stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
+      const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+      expect(sq1.status).toBe('idle');
     }
   });
 
@@ -836,7 +803,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
   it('uses enlarged map geometry with clean Obelisk/tower slot clearances across 2p/3p/4p', () => {
     expect(BALANCE.arenaRadius).toBe(70);
     expect(BALANCE.castleRingRadius).toBe(58);
-    expect(BALANCE.maxWaypoints).toBe(4);
+    expect(BALANCE.maxWaypoints).toBe(1);
     expect(BALANCE.battleDurationSec).toBe(90);
 
     for (const n of [2, 3, 4]) {
@@ -866,7 +833,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     }
   });
 
-  it('supports up to 4 queued waypoints via set_waypoints (truncating 5th) and executes all 4 in order', () => {
+  it('set_waypoints legacy shim truncates to 1 starting order and updates squadOrders', () => {
     const engine = new MatchEngine(
       [
         { id: 'p1', name: 'One', isBot: false },
@@ -887,61 +854,17 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
         { kind: 'map_object', objectId: objA.id },
         { kind: 'map_object', objectId: objB.id },
         { kind: 'obelisk' },
-        { kind: 'castle', playerIndex: 1 },
-        { kind: 'guard' }, // should be truncated at maxWaypoints = 4
       ],
     });
     expect(res.ok).toBe(true);
-    expect(hero.waypoints).toEqual([
-      { kind: 'map_object', objectId: objA.id },
-      { kind: 'map_object', objectId: objB.id },
-      { kind: 'obelisk' },
-      { kind: 'castle', playerIndex: 1 },
-    ]);
-
-    // Execute the 4-waypoint sequence in battle (flying griffin captures A -> B -> Obelisk -> targets castle 1)
-    const map = engine.state.map;
-    const bp1 = makePlayer('p1', 0, [{ ...hero }]);
-    const bp2 = makePlayer('p2', 1, []);
-    const bp3 = makePlayer('p3', 2, []);
-    const rng = new SeededRng(909);
-    const battle = createBattleState(1, [bp1, bp2, bp3], map, rng);
-    const u = battle.units.find((x) => x.heroUid === hero.uid)!;
-
-    const order: string[] = [];
-    const seen = new Set<string>();
-    const stA = battle.mapObjects.find((o) => o.id === objA.id)!;
-    const stB = battle.mapObjects.find((o) => o.id === objB.id)!;
-    const c1 = battle.castles.find((c) => c.playerIndex === 1)!;
-    for (let i = 0; i < 1800 && !battle.finished; i++) {
-      stepBattle(battle, [bp1, bp2, bp3], map, rng, 0.05);
-      if (stA.ownerPlayerId === 'p1' && !seen.has('A')) {
-        seen.add('A');
-        order.push('A');
-      }
-      if (stB.ownerPlayerId === 'p1' && !seen.has('B')) {
-        seen.add('B');
-        order.push('B');
-      }
-      if (battle.obelisk.ownerPlayerId === 'p1' && !seen.has('obelisk')) {
-        seen.add('obelisk');
-        order.push('obelisk');
-      }
-      if (u.waypointIndex === 3 && (c1.roundDamageTaken > 0 || u.targetId === c1.id || u.targetId?.startsWith('tower_1'))) {
-        if (!seen.has('castle1')) {
-          seen.add('castle1');
-          order.push('castle1');
-        }
-        break;
-      }
-    }
-    expect(order).toEqual(['A', 'B', 'obelisk', 'castle1']);
+    expect(hero.waypoints).toEqual([{ kind: 'map_object', objectId: objA.id }]);
+    expect(p1.squadOrders[1]).toEqual({ kind: 'map_object', objectId: objA.id });
   });
 
-  it('keeps post-waypoint squad marching to nearest unshielded castle instead of scattering to a distant enemy', () => {
+  it('siege-ordered squad prioritizes towers/castle over distant enemies, and stops when castle shields', () => {
     const map = generateArenaMap(3, 515);
     const p1 = makePlayer('p1', 0, [
-      makeHero('g1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
+      makeHero('g1', 'light_paladin', { slotIndex: 0, waypoints: [{ kind: 'castle', playerIndex: 1 }] }),
     ]);
     const p2 = makePlayer('p2', 1, [
       makeHero('e_far', 'dark_orc', { slotIndex: 0, waypoints: [{ kind: 'obelisk' }] }),
@@ -952,27 +875,21 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
     const g1 = battle.units.find((u) => u.heroUid === 'g1')!;
     const eFar = battle.units.find((u) => u.heroUid === 'e_far')!;
     const c1 = battle.castles.find((c) => c.playerIndex === 1)!;
-    const c2 = battle.castles.find((c) => c.playerIndex === 2)!;
 
-    // Complete all waypoints
-    g1.waypointIndex = g1.waypoints.length;
     g1.x = map.obeliskPos.x + 8;
     g1.z = map.obeliskPos.z;
-    // Place enemy far away on the opposite side of the map (well outside meleeEngageRange=7)
     eFar.x = -40;
     eFar.z = -35;
 
     stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-    // Must march toward nearest unshielded castle/tower instead of scattering to eFar
     expect(g1.targetId).not.toBe(eFar.id);
-    expect(g1.targetId === c1.id || g1.targetId === c2.id || g1.targetId?.startsWith('tower_')).toBe(true);
+    expect(g1.targetId === c1.id || g1.targetId?.startsWith('tower_1')).toBe(true);
 
-    // Once all enemy castles are shielded, switch to hunting the remaining distant enemy
     c1.shieldActive = true;
-    c2.shieldActive = true;
     g1.targetId = null;
     stepBattle(battle, [p1, p2, p3], map, rng, 0.05);
-    expect(g1.targetId).toBe(eFar.id);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p1' && s.squadId === 1)!;
+    expect(sq1.status).toBe('idle');
   });
 
   it('tightens ranged ally assist radius so enemies beyond range+4.5 do not pull passing archers', () => {
@@ -1070,7 +987,7 @@ describe('Update 0.01: Flying/Ground, 6 Neutral Objects, River/Bridges, A*, 2-Wa
         waypoints: [{ kind: 'map_object', objectId: targetObj.id }],
       }),
       makeHero('ob_ally', 'light_paladin', {
-        slotIndex: 1,
+        slotIndex: 5,
         waypoints: [{ kind: 'obelisk' }],
       }),
     ]);

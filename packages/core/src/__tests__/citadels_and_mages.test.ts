@@ -201,11 +201,13 @@ describe('4 Citadels, Passives, Synergy Emblems, Arcane Frost Rift & Mage (3)/(5
     enemy.x = 0.5;
     enemy.z = 1;
 
-    // Kill all 3 heroes via stepBattle AoE (or direct lethal damage via spell)
+    // Kill all 3 heroes via direct lethal damage via spell
     enemy.damage = 9999;
     f.guildLevel = 3;
     battle.controls.f.spellFaction = 'dark';
     battle.controls.f.spellId = 'dark_chaos_meteor';
+    battle.controls.f.spellChargesLeft = 1;
+    battle.controls.f.spellReady = true;
     expect(castGuildSpell(battle, f, 0.5, 0).ok).toBe(true);
 
     expect(battle.controls.u.fallenHeroSkeletonsRemaining).toBe(0);
@@ -282,12 +284,20 @@ describe('4 Citadels, Passives, Synergy Emblems, Arcane Frost Rift & Mage (3)/(5
     expect(syn4.mageArmorPen).toBeCloseTo(0.45, 3);
     expect(syn4.extraSpellCharges).toBe(1);
 
-    // Frost Rift spell freezes enemies for 1.5s, shreds armor, and spawns a 'frost' zone
+    // Frost Rift spell freezes enemies for 1.8s, shreds armor, and spawns a 'frost' zone
     l.heroes = [makeHero('t1', 'light_paladin', 0)];
     const rng = new SeededRng(44);
     const battle = createBattleState(2, engine.state.players, engine.state.map, rng);
     expect(battle.controls.a.spellId).toBe('arcane_frost_rift');
-    expect(battle.controls.a.spellChargesLeft).toBe(2); // 1 base + 1 from Mage (5)
+    expect(battle.controls.a.spellMaxCharges).toBe(2); // 1 base + 1 from Mage (5)
+    expect(battle.controls.a.spellChargesLeft).toBe(0);
+    expect(battle.controls.a.spellCooldownRemaining).toBeCloseTo(BALANCE.citadelMagic.initialCooldownSec, 2);
+    expect(battle.controls.a.spellCooldownTotal).toBeCloseTo(
+      BALANCE.citadelMagic.cooldownSec * (1 - BALANCE.citadelMagic.mageSynergyCdr),
+      2,
+    );
+    battle.controls.a.spellChargesLeft = 2;
+    battle.controls.a.spellReady = true;
 
     const target = battle.units.find((u) => u.playerId === 'l')!;
     target.x = 0;

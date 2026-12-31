@@ -84,7 +84,7 @@ describe('Smart Bot AI', () => {
     expect(deployed.length).toBeLessThanOrEqual(6);
   });
 
-  it('arranges tanks in front row (0-4) and fragile ranged/mages in back row (10-14)', () => {
+  it('arranges tanks in front slots (slotIndex % 5 <= 1) and fragile ranged/mages in back slots (slotIndex % 5 >= 2)', () => {
     const engine = new MatchEngine(
       [
         { id: 'bot', name: 'FormationBot', isBot: true },
@@ -112,11 +112,11 @@ describe('Smart Bot AI', () => {
     const cler = bot.heroes.find((h) => h.uid === 'cler')!;
     const cata = bot.heroes.find((h) => h.uid === 'cata')!;
 
-    expect(tank1.slotIndex).toBeLessThanOrEqual(4);
-    expect(tank2.slotIndex).toBeLessThanOrEqual(4);
-    expect(arch.slotIndex).toBeGreaterThanOrEqual(10);
-    expect(cler.slotIndex).toBeGreaterThanOrEqual(10);
-    expect(cata.slotIndex).toBeGreaterThanOrEqual(10);
+    expect(tank1.slotIndex! % 5).toBeLessThanOrEqual(1);
+    expect(tank2.slotIndex! % 5).toBeLessThanOrEqual(1);
+    expect(arch.slotIndex! % 5).toBeGreaterThanOrEqual(2);
+    expect(cler.slotIndex! % 5).toBeGreaterThanOrEqual(2);
+    expect(cata.slotIndex! % 5).toBeGreaterThanOrEqual(2);
   });
 
   it('equips mirror_shield on tank and siege_ram on siege hero, redistributing when better hero arrives', () => {
@@ -203,7 +203,7 @@ describe('Smart Bot AI', () => {
     expect(bR1.doctrines).toContain('royal_treasury');
   });
 
-  it('uses focus horn on castle threat, siege horn on tower, and spaces Mage(4) multi-charge spells', () => {
+  it('uses attack_unit order on castle threat, siege order on tower when holding Obelisk, and spaces Mage(5) multi-charge spells', () => {
     const engine = new MatchEngine(
       [
         { id: 'bot', name: 'TacticsBot', isBot: true },
@@ -227,7 +227,7 @@ describe('Smart Bot AI', () => {
       makeHero('e3', 'dark_warlock', { slotIndex: 2 }),
     ];
 
-    // 1. Focus horn on castle threat
+    // 1. Focus attack_unit order on castle threat
     const battle1 = createBattleState(2, engine.state.players, engine.state.map, new SeededRng(505));
     battle1.elapsedSec = 6.0; // tick 120 (divisible by 5)
     const ownCastle = battle1.castles.find((c) => c.playerId === 'bot')!;
@@ -235,21 +235,20 @@ describe('Smart Bot AI', () => {
     enemyThreat.x = ownCastle.x - 10;
     enemyThreat.z = ownCastle.z;
     runBotBattleTick(battle1, bot);
-    expect(battle1.controls['bot'].hornUsed).toBe(true);
-    const focused = battle1.units.find((u) => u.playerId === 'bot' && u.rallyMode === 'focus' && u.rallyTargetId === enemyThreat.id);
-    expect(focused).toBeTruthy();
+    expect(battle1.controls['bot'].commandCharges).toBe(1);
+    const defenseSq = battle1.squads.find(
+      (s) => s.playerId === 'bot' && s.order.kind === 'attack_unit' && s.order.targetUnitId === enemyThreat.id,
+    );
+    expect(defenseSq).toBeTruthy();
 
-    // 2. Siege horn on enemy tower when >=2 heroes are near
+    // 2. Siege order on enemy tower when owning Obelisk and squad is holding/idle
     const battle2 = createBattleState(2, engine.state.players, engine.state.map, new SeededRng(506));
     battle2.elapsedSec = 13.0;
+    battle2.obelisk.ownerPlayerId = 'bot';
+    const botSq1 = battle2.squads.find((s) => s.playerId === 'bot' && s.squadId === 1)!;
+    botSq1.objectiveCompleted = true;
+    botSq1.status = 'holding';
     const foeTower = battle2.towers.find((t) => t.playerId === 'foe' && t.alive)!;
-    const b1 = battle2.units.find((u) => u.heroUid === 'b1')!;
-    const b2 = battle2.units.find((u) => u.heroUid === 'b2')!;
-    b1.x = foeTower.x + 8;
-    b1.z = foeTower.z;
-    b2.x = foeTower.x + 10;
-    b2.z = foeTower.z;
-    // Keep enemy heroes far away so focus/defense doesn't trigger first
     for (const u of battle2.units) {
       if (u.playerId === 'foe') {
         u.x = -35;
@@ -257,14 +256,18 @@ describe('Smart Bot AI', () => {
       }
     }
     runBotBattleTick(battle2, bot);
-    expect(battle2.controls['bot'].hornUsed).toBe(true);
-    expect(b1.rallyMode).toBe('siege');
-    expect(b1.rallyTargetId).toBe(foeTower.id);
+    expect(battle2.controls['bot'].commandCharges).toBe(1);
+    const siegeSq = battle2.squads.find(
+      (s) => s.playerId === 'bot' && s.order.kind === 'siege' && s.order.targetTowerId === foeTower.id,
+    );
+    expect(siegeSq).toBeTruthy();
 
-    // 3. Multi-charge global spell spacing (Mage 4 gives 2 charges, must NOT fire both in consecutive ticks)
+    // 3. Multi-charge global spell spacing (Mage 5 gives 2 max charges, must NOT fire both in consecutive ticks)
     const battle3 = createBattleState(2, engine.state.players, engine.state.map, new SeededRng(507));
-    expect(battle3.controls['bot'].spellChargesLeft).toBe(2);
-    battle3.controls['bot'].hornUsed = true;
+    expect(battle3.controls['bot'].spellMaxCharges).toBe(2);
+    battle3.controls['bot'].spellChargesLeft = 2;
+    battle3.controls['bot'].spellReady = true;
+    battle3.controls['bot'].commandCharges = 0;
     battle3.elapsedSec = 8.0;
     // Cluster injured allies for Light Dawn Beam
     const myUnits = battle3.units.filter((u) => u.playerId === 'bot');

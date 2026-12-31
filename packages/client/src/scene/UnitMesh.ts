@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { BALANCE, HERO_MAP, PLAYER_COLORS } from '@crown/data';
 import type { FactionId } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MatchPhase } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MatchPhase, SquadId } from '../clientTypes.js';
 import { clearAndDisposeGroup, disposeObject3D } from './dispose.js';
 import { HpBarSprite } from './HpBarSprite.js';
 import {
   buildSpriteRig,
+  LAYER_WORLD,
   setSpriteEmissive,
   setSpriteOpacity,
   setSpritePose,
@@ -13,11 +14,20 @@ import {
 } from './SpriteRig.js';
 import type { SpriteRig } from './SpriteRig.js';
 
+const SQUAD_COLOR_HEX: Record<SquadId, number> = {
+  1: 0x38bdf8,
+  2: 0xfbbf24,
+  3: 0xc084fc,
+};
+
 interface UnitVisual {
   rig: SpriteRig;
   hpBar: HpBarSprite;
   collider: THREE.Mesh | null;
   auraRing: THREE.Mesh | null;
+  squadSelectRing: THREE.Mesh | null;
+  playerId: string;
+  squadId: SquadId | null;
   playerIndex: number;
   targetPos: THREE.Vector3;
   attackFacing: number;
@@ -85,8 +95,11 @@ const FACTION_ACCENT: Record<FactionId, number> = {
 };
 
 const sharedSlashGeo = new THREE.TorusGeometry(1.15, 0.085, 4, 14, Math.PI * 0.85);
+const sharedSquadRingGeo = new THREE.RingGeometry(1.16, 1.48, 28);
+sharedSquadRingGeo.rotateX(-Math.PI / 2);
 const SHARED_GEOS: ReadonlySet<THREE.BufferGeometry> = new Set([
   sharedSlashGeo,
+  sharedSquadRingGeo,
   ...SHARED_SPRITE_GEOS,
 ]);
 
@@ -102,6 +115,7 @@ export class UnitManager {
   private pickablePlanningAll: THREE.Object3D[] = [];
   private pickableBattleAll: THREE.Object3D[] = [];
   private selfPlayerId = '';
+  private battleSelectedSquadId: SquadId | null = null;
   private lastPlanningKey = '';
   public onUnitHit?: (x: number, z: number, faction: FactionId) => void;
   public onUnitDied?: (x: number, z: number, faction: FactionId, isBig: boolean) => void;
@@ -408,7 +422,21 @@ export class UnitManager {
     }
   }
 
-  public syncBattleFrame(frame: BattleFrame): void {
+  public setBattleSelectedSquad(squadId: SquadId | null): void {
+    this.battleSelectedSquadId = squadId;
+    for (const vis of this.battleUnits.values()) {
+      if (!vis.squadSelectRing) continue;
+      const isSelected =
+        squadId !== null && vis.playerId === this.selfPlayerId && vis.squadId === squadId;
+      vis.squadSelectRing.visible = isSelected;
+      if (isSelected && vis.squadId) {
+        (vis.squadSelectRing.material as THREE.MeshBasicMaterial).color.setHex(SQUAD_COLOR_HEX[vis.squadId]);
+      }
+    }
+  }
+
+  public syncBattleFrame(frame: BattleFrame, selectedSquadId?: SquadId | null): void {
+    if (selectedSquadId !== undefined) this.battleSelectedSquadId = selectedSquadId;
     this.planningGroup.visible = false;
     this.lastPlanningKey = '';
     const seen = new Set<string>();
@@ -457,6 +485,27 @@ export class UnitManager {
         hpBar.update(u.hp, u.maxHp, colorHex, u.star, hasItem, isSum);
         rig.root.add(hpBar.sprite);
 
+        let squadSelectRing: THREE.Mesh | null = null;
+        if (!isSum) {
+          squadSelectRing = new THREE.Mesh(
+            sharedSquadRingGeo,
+            new THREE.MeshBasicMaterial({
+              color: u.squadId ? SQUAD_COLOR_HEX[u.squadId] : 0xfbbf24,
+              transparent: true,
+              opacity: 0.9,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          squadSelectRing.position.y = 0.13;
+          squadSelectRing.layers.set(LAYER_WORLD);
+          squadSelectRing.visible =
+            this.battleSelectedSquadId !== null &&
+            u.playerId === this.selfPlayerId &&
+            u.squadId === this.battleSelectedSquadId;
+          rig.root.add(squadSelectRing);
+        }
+
         let collider: THREE.Mesh | null = null;
         if (!isSum) {
           collider = new THREE.Mesh(
@@ -475,6 +524,9 @@ export class UnitManager {
           hpBar,
           collider,
           auraRing,
+          squadSelectRing,
+          playerId: u.playerId,
+          squadId: u.squadId ?? null,
           playerIndex: u.playerIndex,
           targetPos: new THREE.Vector3(u.x, 0, u.z),
           attackFacing: u.facing,
@@ -527,6 +579,17 @@ export class UnitManager {
       vis.attackFacing = u.facing;
       vis.stunned = u.stunned;
       vis.isFlying = u.isFlying;
+      vis.squadId = u.squadId ?? null;
+      if (vis.squadSelectRing) {
+        const isSel =
+          this.battleSelectedSquadId !== null &&
+          u.playerId === this.selfPlayerId &&
+          u.squadId === this.battleSelectedSquadId;
+        vis.squadSelectRing.visible = isSel;
+        if (isSel && u.squadId) {
+          (vis.squadSelectRing.material as THREE.MeshBasicMaterial).color.setHex(SQUAD_COLOR_HEX[u.squadId]);
+        }
+      }
 
       if (vis.collider) {
         const info: InspectedUnitInfo = {
@@ -544,7 +607,7 @@ export class UnitManager {
           hp: Math.max(0, Math.round(u.hp)),
           maxHp: Math.max(1, Math.round(u.maxHp)),
         };
-        vis.collider.userData = { inspectInfo: info };
+        vis.collider.userData = { inspectInfo: info, squadId: u.squadId ?? null };
       }
 
       if (u.attackSeq > vis.lastAttackSeq) {
@@ -579,6 +642,7 @@ export class UnitManager {
   private triggerDeath(vis: UnitVisual): void {
     vis.hpBar.sprite.visible = false;
     if (vis.auraRing) vis.auraRing.visible = false;
+    if (vis.squadSelectRing) vis.squadSelectRing.visible = false;
     vis.rig.baseMedallion.visible = false;
     vis.rig.stunStars.visible = false;
     setSpritePose(vis.rig, 'hit');
@@ -777,6 +841,10 @@ export class UnitManager {
       rig.stunStars.visible = vis.stunned;
       if (vis.stunned) rig.stunStars.rotation.y = timeSec * 5.0;
       if (vis.auraRing && vis.auraRing.visible) vis.auraRing.rotation.z = timeSec * 0.4;
+      if (vis.squadSelectRing && vis.squadSelectRing.visible) {
+        const pulse = 0.96 + 0.08 * (0.5 + 0.5 * Math.sin(timeSec * 5.0 + vis.animSeed));
+        vis.squadSelectRing.scale.set(pulse, pulse, 1);
+      }
     }
 
     for (let i = this.dyingUnits.length - 1; i >= 0; i--) {

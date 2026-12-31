@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ARTIFACTS, HEROES } from '@crown/data';
 import {
   buildBattleFrame,
-  castBattleHorn,
   castGuildSpell,
   createBattleState,
+  issueSquadOrder,
   stepBattle,
 } from '../combat.js';
 import { generateArenaMap } from '../map.js';
@@ -125,7 +125,7 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
     expect(frame.units.every((u) => Number.isFinite(u.hp) && Number.isFinite(u.x))).toBe(true);
   });
 
-  it('casts all 4 Citadel Global Spells and Battle Horn and generates 4x3 grids for 2-4 players', () => {
+  it('casts all 4 Citadel Global Spells and Squad Order and generates 3-zone 15-slot grids for 2-4 players', () => {
     for (const faction of ['light', 'dark', 'undead', 'arcane'] as const) {
       const hDef = HEROES.find((h) => h.faction === (faction === 'arcane' ? 'light' : faction))!;
       const engine = new MatchEngine(
@@ -147,10 +147,12 @@ describe('Full V2 Feature Coverage (24 Heroes, 96 Evolution Branches, 9 Doctrine
       const rng = new SeededRng(88);
       const battle = createBattleState(3, engine.state.players, engine.state.map, rng);
 
-      expect(castBattleHorn(battle, 'p1', 0, 0).ok).toBe(true);
+      expect(issueSquadOrder(battle, 'p1', 1, 0, 0).ok).toBe(true);
+      battle.controls.p1.spellChargesLeft = 1;
+      battle.controls.p1.spellReady = true;
       expect(castGuildSpell(battle, p1, 0, 0).ok).toBe(true);
       const frame = buildBattleFrame(battle);
-      expect(frame.events.some((e) => e.type === 'horn')).toBe(true);
+      expect(frame.events.some((e) => e.type === 'squad_order')).toBe(true);
       expect(frame.events.some((e) => e.type === 'spell_cast')).toBe(true);
     }
 

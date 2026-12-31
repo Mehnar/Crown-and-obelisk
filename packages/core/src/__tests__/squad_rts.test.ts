@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'vitest';
+import { BALANCE, HERO_MAP } from '@crown/data';
+import {
+  castGuildSpell,
+  createBattleState,
+  endBattleEarly,
+  issueSquadOrder,
+  stepBattle,
+} from '../combat.js';
+import { generateArenaMap, isGroundConnected, slotIndexToSquadId } from '../map.js';
+import { MatchEngine } from '../match.js';
+import { hexKey, isGroundPassableTile } from '../pathfinding.js';
+import { SeededRng } from '../rng.js';
+import type { HeroInstance, SquadId } from '../types.js';
+
+function makeHero(uid: string, defId: string, slotIndex: number | null, overrides: Partial<HeroInstance> = {}): HeroInstance {
+  return {
+    uid,
+    defId,
+    star: 1,
+    slotIndex,
+    benchIndex: null,
+    squadId: slotIndex !== null ? slotIndexToSquadId(slotIndex) : null,
+    route: 'center',
+    waypoints: [{ kind: 'obelisk' }],
+    tier2Branch: null,
+    tier3Branch: null,
+    artifactId: null,
+    investedGold: HERO_MAP[defId]?.cost ?? 1,
+    purchasedThisRound: false,
+    ...overrides,
+  };
+}
+
+function hexDist(aq: number, ar: number, bq: number, br: number): number {
+  return (Math.abs(aq - bq) + Math.abs(ar - br) + Math.abs(aq + ar - bq - br)) / 2;
+}
+
+describe('Tactical Squad-RTS System', () => {
+  it('generates 3 separated 5-hex squad zones for 2p/3p/4p with no river/tower/obstacle overlap and BFS connectivity', () => {
+    for (const n of [2, 3, 4]) {
+      const map = generateArenaMap(n, 2026 + n);
+      const hmap = new Map(map.hexTiles.map((t) => [hexKey(t.q, t.r), t]));
+      const req: string[] = [];
+
+      for (const c of map.corners) {
+        expect(c.slots.length).toBe(15);
+        const bySq: Record<SquadId, typeof c.slots> = { 1: [], 2: [], 3: [] };
+        for (const s of c.slots) {
+          expect(s.squadId).toBe(slotIndexToSquadId(s.slotIndex));
+          bySq[s.squadId].push(s);
+          const tile = hmap.get(hexKey(s.q!, s.r!));
+          expect(tile).toBeDefined();
+          expect(tile!.kind).toBe('slot');
+          expect(isGroundPassableTile(tile)).toBe(true);
+          for (const tp of c.towerPositions) {
+            expect(Math.hypot(s.x - tp.x, s.z - tp.z)).toBeGreaterThanOrEqual(8);
+          }
+          for (const obs of map.obstacles) {
+            expect(Math.hypot(s.x - obs.x, s.z - obs.z)).toBeGreaterThanOrEqual(obs.radius + 1.2);
+          }
+        }
+        expect(bySq[1].length).toBe(5);
+        expect(bySq[2].length).toBe(5);
+        expect(bySq[3].length).toBe(5);
+
+        // Zones must be separated by at least 1 empty hex column (minHexDist >= 2)
+        for (const [a, b] of [
+          [1, 2],
+          [2, 3],
+          [1, 3],
+        ] as Array<[SquadId, SquadId]>) {
+          let minD = Infinity;
+          for (const sa of bySq[a]) {
+            for (const sb of bySq[b]) {
+              minD = Math.min(minD, hexDist(sa.q!, sa.r!, sb.q!, sb.r!));
+            }
+          }
+          expect(minD).toBeGreaterThanOrEqual(2);
+        }
+        req.push(hexKey(c.slots[0].q!, c.slots[0].r!));
+        req.push(hexKey(c.slots[5].q!, c.slots[5].r!));
+        req.push(hexKey(c.slots[10].q!, c.slots[10].r!));
+      }
+      expect(isGroundConnected(hmap, req)).toBe(true);
+    }
+  });
+
+  it('enforces shared command charge limits, normal 10s recharge, and sole-survivor 2s recharge + endBattleEarly', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      101,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    p0.heroes = [makeHero('h1', 'light_paladin', 0)];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0)];
+    const rng = new SeededRng(101);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+
+    expect(battle.controls.p0.commandCharges).toBe(2);
+    expect(battle.controls.p0.maxCommandCharges).toBe(2);
+
+    // Spend both charges
+    expect(issueSquadOrder(battle, 'p0', 1, 0, 20).ok).toBe(true);
+    expect(issueSquadOrder(battle, 'p0', 1, 5, 22).ok).toBe(true);
+    expect(battle.controls.p0.commandCharges).toBe(0);
+    // Third order rejected
+    expect(issueSquadOrder(battle, 'p0', 1, 10, 22).ok).toBe(false);
+
+    // Normal recharge is 10.0s while enemy lives
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.commandRechargeDuration).toBe(BALANCE.commandOrders.rechargeSec);
+    for (let i = 0; i < 198; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.commandCharges).toBe(0);
+    for (let i = 0; i < 5; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.commandCharges).toBe(1);
+
+    // While enemy lives, cannot endBattleEarly
+    expect(endBattleEarly(battle, 'p0').ok).toBe(false);
+
+    // Kill enemy -> sole survivor gets 2.0s recharge and can endBattleEarly
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    e1.alive = false;
+    e1.hp = 0;
+    battle.controls.p0.commandCharges = 0;
+    battle.controls.p0.commandRechargeTimer = 0;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.canEndRoundEarly).toBe(true);
+    expect(battle.controls.p0.commandRechargeDuration).toBe(BALANCE.commandOrders.soleSurvivorRechargeSec);
+    for (let i = 0; i < 42; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.p0.commandCharges).toBe(1);
+
+    expect(endBattleEarly(battle, 'p0').ok).toBe(true);
+    expect(battle.finished).toBe(true);
+    expect(battle.winnerSurvivorId).toBe('p0');
+  });
+
+  it('supports patrol ground hex snap, hold/leash, attack_unit +10% dmg -> idle, and retreat instant disengage', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      202,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    p0.heroes = [makeHero('h1', 'light_paladin', 0)];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0)];
+    const rng = new SeededRng(202);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const riverTile = engine.state.map.hexTiles.find((t) => t.kind === 'river')!;
+
+    // 1. Patrol ordered onto a river tile snaps ground squad onto passable ground
+    expect(issueSquadOrder(battle, 'p0', 1, riverTile.x, riverTile.z).ok).toBe(true);
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const sq1 = battle.squads.find((s) => s.playerId === 'p0' && s.squadId === 1)!;
+    expect(sq1.order.kind).toBe('patrol');
+    expect(Math.hypot(sq1.order.x - riverTile.x, sq1.order.z - riverTile.z)).toBeGreaterThan(0.1);
+
+    // 2. Retreat instantaneously clears target & grants +28% speed burst
+    h1.targetId = e1.id;
+    battle.controls.p0.commandCharges = 2;
+    const ownCastle = battle.castles.find((c) => c.playerId === 'p0')!;
+    expect(issueSquadOrder(battle, 'p0', 1, ownCastle.x, ownCastle.z, ownCastle.id, 'own_castle').ok).toBe(true);
+    expect(sq1.order.kind).toBe('retreat');
+    expect(h1.targetId).toBeNull();
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.frameMoveSpeedMult).toBeGreaterThanOrEqual(1 + BALANCE.commandOrders.retreatSpeedBonus - 0.01);
+    expect(h1.targetId).toBeNull();
+
+    // 3. attack_unit grants +10% dmg bonus and transitions to idle once target dies
+    h1.x = 0;
+    h1.z = 20;
+    e1.x = 0;
+    e1.z = 18.8;
+    e1.hp = 1000;
+    e1.maxHp = 1000;
+    e1.baseMaxHp = 1000;
+    e1.armor = 0;
+    e1.damage = 0;
+    h1.atkTimer = 0;
+    h1.critChance = 0;
+    battle.controls.p0.commandCharges = 2;
+    expect(issueSquadOrder(battle, 'p0', 1, e1.x, e1.z, e1.id, 'unit').ok).toBe(true);
+    expect(sq1.order.kind).toBe('attack_unit');
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    const expectedDmg =
+      h1.damage * (1 + BALANCE.commandOrders.attackDmgBonus) * (100 / (100 + Math.max(0, e1.armor + e1.frameArmorBonus)));
+    expect(1000 - e1.hp).toBeCloseTo(expectedDmg, 1);
+
+    e1.hp = 0;
+    e1.alive = false;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(sq1.status).toBe('idle');
+    expect(sq1.objectiveCompleted).toBe(true);
+  });
+
+  it('assist_squad reinforces ally in combat and continues together toward ally goal after fight', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      303,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    p0.heroes = [
+      makeHero('a1', 'light_paladin', 0),
+      makeHero('a2', 'light_archer', 5),
+    ];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0)];
+    p0.squadOrders[1] = { kind: 'obelisk' };
+    const rng = new SeededRng(303);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const a1 = battle.units.find((u) => u.heroUid === 'a1')!;
+    const a2 = battle.units.find((u) => u.heroUid === 'a2')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const sq2 = battle.squads.find((s) => s.playerId === 'p0' && s.squadId === 2)!;
+
+    a1.x = 0;
+    a1.z = 22;
+    e1.x = 1.5;
+    e1.z = 22;
+    a1.targetId = e1.id;
+    e1.targetId = a1.id;
+    a2.x = 10;
+    a2.z = 22;
+
+    expect(issueSquadOrder(battle, 'p0', 2, a1.x, a1.z, undefined, 'ally_squad', 1).ok).toBe(true);
+    expect(sq2.order.kind).toBe('assist_squad');
+    expect(sq2.order.targetSquadId).toBe(1);
+
+    // While ally is fighting, helper targets the enemy threatening ally
+    battle.elapsedSec = BALANCE.commandOrders.disengageGraceSec + 0.1;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(a2.targetId).toBe(e1.id);
+
+    // After enemy is slain, helper continues moving toward ally's goal (Obelisk at 0, 0)
+    e1.hp = 0;
+    e1.alive = false;
+    a1.targetId = null;
+    a2.targetId = null;
+    const zBefore = a2.z;
+    for (let i = 0; i < 20; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(a2.z).toBeLessThan(zBefore - 2);
+  });
+
+  it('recharges cooldown Citadel Magic (6s initial, 35s CD, Mage 5 -35% CDR & 2 max charges)', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'arc', name: 'Arcane', isBot: false, faction: 'arcane' },
+        { id: 'lgt', name: 'Light', isBot: false, faction: 'light' },
+      ],
+      404,
+    );
+    const arc = engine.getPlayer('arc')!;
+    const lgt = engine.getPlayer('lgt')!;
+    arc.heroes = [
+      makeHero('m1', 'light_cleric', 0),
+      makeHero('m2', 'undead_necro', 1),
+      makeHero('m3', 'dark_warlock', 2),
+      makeHero('m4', 'undead_lich', 3),
+    ];
+    lgt.heroes = [makeHero('p1', 'light_paladin', 0)];
+    const rng = new SeededRng(404);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+
+    expect(battle.controls.arc.spellChargesLeft).toBe(0);
+    expect(battle.controls.arc.spellMaxCharges).toBe(2);
+    expect(battle.controls.arc.spellCooldownTotal).toBeCloseTo(
+      BALANCE.citadelMagic.cooldownSec * (1 - BALANCE.citadelMagic.mageSynergyCdr),
+      2,
+    );
+    expect(battle.controls.lgt.spellMaxCharges).toBe(1);
+    expect(battle.controls.lgt.spellCooldownTotal).toBeCloseTo(BALANCE.citadelMagic.cooldownSec, 2);
+
+    // Advance 6.1s -> first charge becomes ready for both
+    for (let i = 0; i < 122; i++) stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(battle.controls.arc.spellChargesLeft).toBe(1);
+    expect(battle.controls.arc.spellReady).toBe(true);
+    expect(battle.controls.lgt.spellChargesLeft).toBe(1);
+
+    // Cast arcane spell -> drops back to 0 and starts 22.75s cooldown
+    expect(castGuildSpell(battle, arc, 0, 0).ok).toBe(true);
+    expect(battle.controls.arc.spellChargesLeft).toBe(0);
+    expect(battle.controls.arc.spellCooldownRemaining).toBeLessThanOrEqual(battle.controls.arc.spellCooldownTotal);
+    expect(battle.controls.arc.spellCooldownRemaining).toBeGreaterThanOrEqual(battle.controls.arc.spellCooldownTotal - 0.15);
+  });
+
+  it('completes deterministic 2p, 3p, and 4p bot matches without NaN or infinite loops', () => {
+    for (const count of [2, 3, 4]) {
+      const bots = Array.from({ length: count }, (_, idx) => ({
+        id: `bot_${idx}`,
+        name: `Bot ${idx + 1}`,
+        isBot: true,
+      }));
+      const engine = new MatchEngine(bots, 9000 + count);
+      let maxRound = 0;
+      while (engine.state.phase !== 'GAME_OVER' && maxRound < 30) {
+        maxRound = Math.max(maxRound, engine.state.round);
+        if (engine.state.phase === 'PLANNING') {
+          engine.runBotsPlanning();
+          engine.startBattleIfReady();
+        } else if (engine.state.phase === 'BATTLE') {
+          const frame = engine.tickBattle(0.05);
+          if (frame) {
+            for (const u of frame.units) {
+              expect(Number.isFinite(u.x)).toBe(true);
+              expect(Number.isFinite(u.z)).toBe(true);
+              expect(Number.isFinite(u.hp)).toBe(true);
+            }
+          }
+        } else if (engine.state.phase === 'ROUND_SUMMARY') {
+          engine.startNextPlanningRound();
+        }
+      }
+      expect(engine.state.phase).toBe('GAME_OVER');
+      expect(engine.state.winnerId).toBeTruthy();
+    }
+  });
+});

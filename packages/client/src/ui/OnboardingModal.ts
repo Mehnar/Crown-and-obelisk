@@ -12,8 +12,8 @@ export type GuideTab = 'map' | 'combat' | 'skills' | 'economy';
 
 const GUIDE_TABS: Array<{ id: GuideTab; label: string }> = [
   { id: 'map', label: '🗺 Карта и объекты' },
-  { id: 'combat', label: '⚔ Бой и ИИ' },
-  { id: 'skills', label: '🎺 Рог и магия' },
+  { id: 'combat', label: '⚔ Отряды и ИИ' },
+  { id: 'skills', label: '⚡ Приказы и магия' },
   { id: 'economy', label: '🪙 Экономика и клавиши' },
 ];
 
@@ -52,23 +52,23 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     cardPlacement: 'right-of-left',
   },
   {
-    title: 'Постоянные отряды (1–4), маршруты и ИИ в бою',
+    title: 'Три зоны отрядов (1–3) и стартовая цель',
     icon: '🧭',
     bullets: [
-      `<strong>Постоянные отряды 1–4:</strong> кликните на чип отряда над магазином (или нажмите <code>1–4</code>) — справа откроется состав с кнопками <strong>«+» / «✕»</strong> и общим маршрутом. Выделение рамкой или <code>Ctrl/⌘+ЛКМ</code> позволяет сохранить отряд через <code>Ctrl/⌘+1–4</code> или быстро добавить через <code>+</code> на чипе. <strong>ПКМ</strong> по чипу расформирует отряд.`,
-      `<strong>ПКМ</strong> ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или <strong>+ Точка</strong>) добавляет точки <strong>②–④</strong> (до ${BALANCE.maxWaypoints}). Если поменять маршрут одному герою, он открепляется от отряда. Все приказы <strong>бесплатны</strong>.`,
-      'После всех точек отряд идёт к <strong>ближайшему незащищённому замку</strong> (с дорожным агром и помощью союзникам), затем — к следующему замку.',
+      `Перед замком — <strong>3 отдельные цветные зоны на гексах</strong>: <strong>1 (Левый)</strong>, <strong>2 (Центр)</strong> и <strong>3 (Правый)</strong>, до <strong>${BALANCE.maxSquadSize} героев</strong> в каждой.`,
+      'Перетащите героя мышкой на нужную зону — он автоматически становится частью этого отряда. Никаких лишних хоткеев для сборки!',
+      'У каждого отряда в планировании ровно <strong>1 стартовая цель</strong> (по умолчанию — <strong>🔷 Обелиск</strong>). Поменять: нажмите <strong>1–3</strong> и кликните <strong>ПКМ по карте</strong> (или кнопку в панели).',
     ],
-    highlightSelectors: ['.bench-strip-panel'],
+    highlightSelectors: ['.squad-bar'],
     cardPlacement: 'top',
   },
   {
-    title: 'Боевой рог [1], магия [2] и клавиши',
+    title: 'Живые приказы [1–3 + ПКМ] и Магия [R]',
     icon: '⚔',
     bullets: [
-      `В бою (до ${BALANCE.battleDurationSec}с) жмите <code>[1] Боевой рог</code>: клик по <strong>объекту/Обелиску</strong> переключает отряд на захват до 100% с возвратом к маршруту; <strong>башня/замок</strong> — Прорыв (+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}% урон); <strong>враг</strong> — Фокус (+${Math.round(BALANCE.hornFocusDmgBonus * 100)}% урон); <strong>земля</strong> — Сбор.`,
-      `<code>[2] Глобальная магия</code> усиливается уровнем Гильдии и Башней магов (+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%). Доктрины — на раундах <strong>${BALANCE.doctrineDraftRounds.join(', ')}</strong>, предметы — на <strong>${BALANCE.itemDraftRounds.join(', ')}</strong>.`,
-      'Камера: <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>, поворот <strong>Q/E</strong>. Справочник правил всегда открывается на <code>H</code> или кнопку <strong>? Правила</strong>!',
+      `В бою (до ${BALANCE.battleDurationSec}с) у вас есть <strong>${BALANCE.commandOrders.maxCharges} общих заряда приказов</strong> (восстановление <strong>1 за ${BALANCE.commandOrders.rechargeSec}с</strong>). Выберите отряд <code>1–3</code> и нажмите <strong>ПКМ по карте</strong>: объект/Обелиск (захват и охрана), земля (патруль с кругом), враг (атака), свой отряд (подкрепление), башня/замок (штурм) или свой замок (отход домой).`,
+      `<code>[R] Магия Цитадели</code> работает по перезарядке (<strong>${BALANCE.citadelMagic.cooldownSec}с</strong>, первый заряд через <strong>${BALANCE.citadelMagic.initialCooldownSec}с</strong>). Синергия Магов (5) ускоряет КД на <strong>${Math.round(BALANCE.citadelMagic.mageSynergyCdr * 100)}%</strong> и даёт +1 заряд.`,
+      'Камера: <strong>WASD</strong> / стрелки / <strong>СКМ</strong> / <strong>ПКМ-драг</strong>, поворот <strong>Q/E</strong>. Справочник открывается на <code>H</code>!',
     ],
     highlightSelectors: ['.top-bar'],
     cardPlacement: 'center',
@@ -224,23 +224,20 @@ export class OnboardingModal {
     if (tab === 'combat') {
       return `
         <div class="guide-section">
-          <h4>🧭 Цикл раунда и бесплатные приказы</h4>
+          <h4>🧭 Три поля отрядов (1–3) и планирование</h4>
           <ul class="onb-list">
             <li><strong>${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой</strong> (итоги раунда: ${BALANCE.roundSummarySec}с).</li>
-            <li><strong>Ctrl/⌘ + ЛКМ</strong> (на macOS — <code>⌘</code> или <code>Ctrl</code>, также <code>Shift + ЛКМ</code>) или <strong>ЛКМ-рамка</strong> выделяют отряд. <strong>ПКМ</strong> по объекту/Обелиску/замку врага (или своему замку — <strong>🛡 Охрана</strong>) ставит <strong>точку ①</strong>, <strong>Shift + ПКМ</strong> (или кнопка <strong>+ Точка</strong>) последовательно добавляет точки <strong>②–④</strong> (до ${BALANCE.maxWaypoints}). В инспекторе любую точку можно удалить кнопкой <code>✕</code>.</li>
-            <li><strong>Постоянные отряды (<code>1–4</code> в планировании):</strong> выделение <strong>2+</strong> героев с приказом маршрута (<strong>ПКМ</strong> по карте) <strong>автоматически</strong> собирает их в свободный отряд! Также <code>1–4</code> открывает отряд, <code>Ctrl/⌘ + 1–4</code> перезаписывает его выделением, <code>Shift + 1–4</code> добавляет выделенных (при открытом отряде <code>Ctrl/⌘ + ЛКМ</code> меняет состав на лету), <strong>ПКМ</strong> по чипу расформирует отряд. Добавленный в непустой отряд герой автоматически перенимает его маршрут; изменение маршрута одному герою или уход на скамейку открепляет его от отряда; слияние <code>3-в-1</code> сохраняет отряд на поле.</li>
-            <li>Все перестановки и назначение маршрутов <strong>полностью бесплатны</strong>.</li>
+            <li>Перед замком расположены <strong>3 отдельные 5-гексовые зоны</strong>: <strong>Отряд 1 (Левый)</strong>, <strong>Отряд 2 (Центр)</strong> и <strong>Отряд 3 (Правый)</strong> (до <strong>${BALANCE.maxSquadSize} героев</strong> в каждой). Перетащили героя в зону — он в этом отряде!</li>
+            <li>У каждого отряда ровно <strong>1 стартовая цель</strong> (по умолчанию — <strong>🔷 Обелиск</strong>). Выберите отряд (<code>1–3</code> или клик) и нажмите <strong>ПКМ по карте</strong>, чтобы задать цель. Все перестановки и приказы бесплатны.</li>
           </ul>
         </div>
         <div class="guide-section">
-          <h4>⚔ Поведение юнитов в бою</h4>
+          <h4>⚔ 4 железных закона поведения отрядов</h4>
           <ul class="onb-list">
-            <li><strong>1. Строгий коридор и короткий поводок:</strong> на марше к точке юнит бьёт только врагов прямо на пути (<strong>5.5</strong> / <strong>7.0</strong>) или атакующих его лично и не гонится за проходящими дальше <strong>10 ед.</strong> После захвата точки отряд сначала добивает врагов в её кольце и синхронно идёт дальше.</li>
-            <li><strong>2. Бой в отряде и изоляция:</strong> пока у отряда активна точка маршрута, он защищает <strong>своих</strong> соотрядников (быстрые ждут медленных), но не сворачивает в драки чужих отрядов с другим маршрутом.</li>
-            <li><strong>3. Честный приказ по башням/замкам:</strong> авто-побег стрелков от башен убран — юнит всегда выполняет приказ (при наличии живого танка рядом стрелки мягко пропускают его вперёд).</li>
-            <li><strong>4. Приоритет достижимых целей:</strong> пешие бойцы ближнего боя не залипают на летунах над водой/скалами, пока есть достижимые цели.</li>
-            <li><strong>5. После точек:</strong> когда все точки выполнены, весь отряд выбирает <strong>один общий</strong> ближайший незащищённый вражеский замок (сначала башни, потом замок), затем — следующий; если все замки под щитом, добивает оставшихся врагов.</li>
-            <li><strong>6. 🛡 Охрана:</strong> юнит держит позицию перед своим замком (агро в радиусе <strong>15</strong>, поводок <strong>26</strong>). Если рядом с замком нет врагов, охрана автоматически снимается через <strong>14 сек</strong> боя или при захвате Обелиска противником — после чего юнит идёт к следующей точке или в атаку.</li>
+            <li><strong>1. Контакт на марше (${BALANCE.commandOrders.interceptRadius} ед.):</strong> отряд на пути честно сцепливается с врагом прямо на дороге, а после победы <strong>автоматически продолжает</strong> свой прежний приказ.</li>
+            <li><strong>2. Охрана и патруль с поводком:</strong> захватив объект/Обелиск или заняв точку патруля (круг <strong>R=${BALANCE.commandOrders.patrolRadius}</strong>), отряд <strong>остаётся охранять место</strong> и не гонится дальше поводка (<strong>R=${BALANCE.commandOrders.patrolLeashRadius}–${BALANCE.commandOrders.guardLeashRadius}</strong>). Никакого самовольного самоубийства об чужие башни!</li>
+            <li><strong>3. Отход и свежий приказ:</strong> <strong>ПКМ по своему замку</strong> мгновенно разрывает бой и уводит отряд домой под башни (+${Math.round(BALANCE.commandOrders.retreatSpeedBonus * 100)}% скор.). Любой новый приказ даёт окно выхода из драки (<strong>${BALANCE.commandOrders.disengageGraceSec}с</strong>) и рывок скорости.</li>
+            <li><strong>4. Давление Обелиска:</strong> кто держит Обелиск, получает +${Math.round(BALANCE.obeliskMaxGoldPerRound)}g, молнию -${BALANCE.obeliskStrikeDamage} HP каждые ${BALANCE.obeliskStrikeIntervalSec}с и выигрывает раунд по таймеру. Если вы остались единственным выжившим — доступно ускорение приказов и кнопка <strong>«Завершить раунд»</strong>.</li>
           </ul>
         </div>
       `;
@@ -249,29 +246,37 @@ export class OnboardingModal {
     if (tab === 'skills') {
       return `
         <div class="guide-section">
-          <h4>🎺 Боевой рог <code>[1]</code> (1 раз за раунд, до ${BALANCE.hornMaxHeroes} героев + призывы)</h4>
+          <h4>⚡ Общие заряды приказов (макс. ${BALANCE.commandOrders.maxCharges}, +1 за ${BALANCE.commandOrders.rechargeSec}с)</h4>
           <div class="guide-obj-grid">
             <div class="guide-obj-card" style="border-color:#fbbf2488;">
               <div class="guide-obj-head" style="color:#fbbf24;">🚩 Объект / Обелиск</div>
-              <div class="guide-obj-desc">+25% скорости, атака-марш. Переключает отряд на <strong>захват цели до 100%</strong>, после чего юниты автоматически возвращаются к прежнему маршруту!</div>
+              <div class="guide-obj-desc">Отряд захватывает точку и <strong>остаётся её охранять</strong> от попыток перезахвата.</div>
             </div>
-            <div class="guide-obj-card" style="border-color:#f9731688;">
-              <div class="guide-obj-head" style="color:#f97316;">🏰 Башня / Замок (Прорыв)</div>
-              <div class="guide-obj-desc">+30% скорости, <strong>+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}% урона</strong> по строениям на ${BALANCE.hornSiegeDurationSec}с, игнорирует отряды на пути.</div>
+            <div class="guide-obj-card" style="border-color:#38bdf888;">
+              <div class="guide-obj-head" style="color:#38bdf8;">📍 Земля (Патруль)</div>
+              <div class="guide-obj-desc">Отряд занимает позицию и держит видимый круг (<strong>R=${BALANCE.commandOrders.patrolRadius}</strong>).</div>
             </div>
             <div class="guide-obj-card" style="border-color:#ef444488;">
-              <div class="guide-obj-head" style="color:#ef4444;">🎯 Вражеский юнит (Фокус)</div>
-              <div class="guide-obj-desc">+30% скорости, <strong>+${Math.round(BALANCE.hornFocusDmgBonus * 100)}% урона</strong> по выбранной цели на ${BALANCE.hornFocusDurationSec}с.</div>
+              <div class="guide-obj-head" style="color:#ef4444;">⚔ Враг (Атака)</div>
+              <div class="guide-obj-desc">+${Math.round(BALANCE.commandOrders.attackDmgBonus * 100)}% урона по цели. Перебив врага, отряд держит позицию и ждёт приказа.</div>
             </div>
-            <div class="guide-obj-card" style="border-color:#94a3b888;">
-              <div class="guide-obj-head" style="color:#e2e8f0;">🚩 Земля (Сбор)</div>
-              <div class="guide-obj-desc">+25% скорости на ${BALANCE.hornDurationSec}с, атака-марш к точке с боем против встречных врагов.</div>
+            <div class="guide-obj-card" style="border-color:#34d39988;">
+              <div class="guide-obj-head" style="color:#34d399;">🤝 Свой отряд (Помощь)</div>
+              <div class="guide-obj-desc">Подбегает на выручку, помогает перебить врага и <strong>дальше идёт вместе с союзным отрядом</strong>.</div>
+            </div>
+            <div class="guide-obj-card" style="border-color:#f9731688;">
+              <div class="guide-obj-head" style="color:#f97316;">🏰 Башня / Замок (Штурм)</div>
+              <div class="guide-obj-desc">+${Math.round(BALANCE.commandOrders.siegeDmgBonus * 100)}% осадного урона. Сначала башни, потом замок до щита — после щита отряд останавливается.</div>
+            </div>
+            <div class="guide-obj-card" style="border-color:#60a5fa88;">
+              <div class="guide-obj-head" style="color:#60a5fa;">↩ Свой замок (Отход)</div>
+              <div class="guide-obj-desc">Мгновенно выходит из боя (+${Math.round(BALANCE.commandOrders.retreatSpeedBonus * 100)}% скорости) и встаёт в охрану под свои башни.</div>
             </div>
           </div>
         </div>
         <div class="guide-section">
           <h4>🏰 Цитадели (выбор стороны в лобби)</h4>
-          <p class="guide-note">Каждая из 4 Цитаделей даёт уникальную пассивку, эмблему <strong>+1</strong> (если на поле есть ≥1 подходящий герой) и привязанное заклинание <code>[2]</code>. Общий пул героев в магазине не ограничен:</p>
+          <p class="guide-note">Каждая из 4 Цитаделей даёт уникальную пассивку, эмблему <strong>+1</strong> (если на поле есть ≥1 подходящий герой) и привязанное заклинание <code>[R]</code>. Общий пул героев в магазине не ограничен:</p>
           <div class="guide-obj-grid">
             ${CITADELS.map(
               (c) => `
@@ -284,8 +289,8 @@ export class OnboardingModal {
           </div>
         </div>
         <div class="guide-section">
-          <h4>✨ Глобальная магия <code>[2]</code> (привязана к вашей Цитадели)</h4>
-          <p class="guide-note">Заклинание всегда определяется выбранной в лобби Цитаделью и усиливается уровнем <strong>Гильдии магов</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}), синергией <strong>Маг (3)/(5)</strong> и <strong>Башней магов</strong> (<strong>+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%</strong>):</p>
+          <h4>✨ Магия Цитадели <code>[R]</code> (перезарядка ${BALANCE.citadelMagic.cooldownSec}с)</h4>
+          <p class="guide-note">Первый заряд готов через <strong>${BALANCE.citadelMagic.initialCooldownSec}с</strong> после старта боя. Синергия <strong>Маг (5)</strong> ускоряет КД на ${Math.round(BALANCE.citadelMagic.mageSynergyCdr * 100)}% и даёт +1 заряд. Усиливается <strong>Гильдией</strong> (×${BALANCE.guild.spellPowerMult[1]} / ×${BALANCE.guild.spellPowerMult[2]} / ×${BALANCE.guild.spellPowerMult[3]}), Магами и <strong>Башней магов</strong> (+${Math.round(BALANCE.mageTowerGlobalSpellMult * 100)}%):</p>
           <div class="guide-obj-grid" style="grid-template-columns:1fr;">
             ${SPELLS.map(
               (sp) => `
@@ -316,15 +321,15 @@ export class OnboardingModal {
       <div class="guide-section">
         <h4>⌨ Горячие клавиши и управление</h4>
         <div class="guide-kbd-grid">
-          <div class="guide-kbd-row"><code>ЛКМ-драг</code><span>Выделить отряд рамкой (<code>Shift+ЛКМ</code> добавить)</span></div>
-          <div class="guide-kbd-row"><code>ПКМ / Shift+ПКМ</code><span>Точка ① / +Точка ②–④ (до ${BALANCE.maxWaypoints}, бесплатно)</span></div>
+          <div class="guide-kbd-row"><code>ЛКМ-драг</code><span>Перетащить героя в зону Отряда 1, 2 или 3 (макс. ${BALANCE.maxSquadSize})</span></div>
+          <div class="guide-kbd-row"><code>1 / 2 / 3</code><span>Выбрать отряд (в бою ×2 — фокус камеры)</span></div>
+          <div class="guide-kbd-row"><code>ПКМ по карте</code><span>Стартовая цель (план.) / живой приказ (бой)</span></div>
+          <div class="guide-kbd-row"><code>R</code><span>В план.: реролл • В бою: Магия Цитадели</span></div>
           <div class="guide-kbd-row"><code>ПКМ по герою / B</code><span>Убрать героя в резерв</span></div>
           <div class="guide-kbd-row"><code>WASD / ПКМ-драг / СКМ</code><span>Двигать камеру (<code>Q/E</code> — поворот)</span></div>
           <div class="guide-kbd-row"><code>C / Space</code><span>Фокус на замок / на Обелиск</span></div>
-          <div class="guide-kbd-row"><code>R / F / G</code><span>Реролл / Ратуша / Готов к бою</span></div>
-          <div class="guide-kbd-row"><code>X / Delete / Tab</code><span>Продать героя / след. эволюция</span></div>
-          <div class="guide-kbd-row"><code>1 / 2</code><span>В бою: Боевой рог / Глобальная магия</span></div>
-          <div class="guide-kbd-row"><code>H / Esc</code><span>Открыть/закрыть правила / отмена</span></div>
+          <div class="guide-kbd-row"><code>F / G / X / Tab</code><span>Ратуша / Готов / Продать / След. эволюция</span></div>
+          <div class="guide-kbd-row"><code>H / Esc</code><span>Правила / отмена</span></div>
         </div>
       </div>
     `;

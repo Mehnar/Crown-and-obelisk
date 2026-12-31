@@ -23,7 +23,7 @@ import type {
   PublicEnemyView,
   SquadId,
 } from '../clientTypes.js';
-import { SQUAD_COLORS, SQUAD_IDS, citadelAvatarHtml, classIcon, factionIcon, mergeStars } from './icons.js';
+import { SQUAD_COLORS, SQUAD_IDS, SQUAD_NAMES, citadelAvatarHtml, classIcon, factionIcon, mergeStars } from './icons.js';
 import type { HoverPopover } from './Popover.js';
 
 export interface PlanningCallbacks {
@@ -31,6 +31,7 @@ export interface PlanningCallbacks {
   onSelectHero: (uid: string | null) => void;
   onSelectHeroes?: (uids: string[]) => void;
   onSelectSquad?: (squadId: SquadId) => void;
+  onSetSquadOrder?: (squadId: SquadId, target: WaypointTarget) => void;
   onAssignSquad?: (squadId: SquadId, heroUids: string[], mode: 'set' | 'add' | 'remove', focusSquad?: boolean) => void;
   onClearSquad?: (squadId: SquadId) => void;
   onToggleSelectHero?: (uid: string) => void;
@@ -76,6 +77,7 @@ function sameWp(a: WaypointTarget | null | undefined, b: WaypointTarget | null |
 function formatShortWp(wp: WaypointTarget, snapshot: ClientSnapshot): string {
   if (wp.kind === 'obelisk') return '🔷';
   if (wp.kind === 'guard') return '🛡';
+  if (wp.kind === 'position') return '📍';
   if (wp.kind === 'map_object') {
     const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
     const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
@@ -87,6 +89,7 @@ function formatShortWp(wp: WaypointTarget, snapshot: ClientSnapshot): string {
 function formatWaypointLabel(wp: WaypointTarget, snapshot: ClientSnapshot): string {
   if (wp.kind === 'obelisk') return '🔷 Обелиск';
   if (wp.kind === 'guard') return '🛡 Охрана';
+  if (wp.kind === 'position') return '📍 Позиция';
   if (wp.kind === 'map_object') {
     const obj = snapshot.map.mapObjects.find((o) => o.id === wp.objectId);
     const def = obj ? MAP_OBJECT_MAP[obj.kind] : null;
@@ -1451,17 +1454,19 @@ export class PlanningHUD {
 
   private buildSquadPopoverHtml(snapshot: ClientSnapshot, squadId: SquadId): string {
     const color = SQUAD_COLORS[squadId];
+    const zoneName = SQUAD_NAMES[squadId];
     const members = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null && h.squadId === squadId)
       .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
+    const orderWp = snapshot.self.squadOrders?.[squadId] ?? { kind: 'obelisk' as const };
 
     if (members.length === 0) {
       return `
         <div class="pop-head">
-          <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${color}">${squadId}</span><strong style="color:${color};font-size:14px;">Отряд ${squadId} (пуст)</strong></span>
+          <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${color}">${squadId}</span><strong style="color:${color};font-size:14px;">Отряд ${squadId} • ${zoneName} (0/${BALANCE.maxSquadSize})</strong></span>
         </div>
-        <div class="pop-body">Объединяет героев с общим маршрутом между раундами. Новые герои автоматически перенимают маршрут отряда.</div>
-        <div class="pop-foot">ЛКМ: открыть и добавить героев • Ctrl+${squadId}: сохранить выделенных • Клавиша ${squadId}</div>
+        <div class="pop-body">Перетащите героев мышкой на гексы зоны «${zoneName}», чтобы собрать этот отряд (до ${BALANCE.maxSquadSize} героев).</div>
+        <div class="pop-foot">ЛКМ / клавиша ${squadId}: открыть и задать стартовую цель</div>
       `;
     }
 
@@ -1470,17 +1475,13 @@ export class PlanningHUD {
     );
     const flyCount = members.filter((h) => HERO_MAP[h.defId]?.movementType === 'flying' || ownsCarpet).length;
     const groundCount = members.length - flyCount;
-    const wps: WaypointTarget[] = members[0].waypoints?.length
-      ? members[0].waypoints.slice(0, BALANCE.maxWaypoints)
-      : [{ kind: 'obelisk' }];
-    const routeLine = wps.map((w, i) => `${wpNum(i)} ${formatWaypointLabel(w, snapshot)}`).join(' → ');
 
     return `
       <div class="pop-head">
-        <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${color}">${squadId}</span><strong style="color:${color};font-size:14px;">Отряд ${squadId} (${members.length})</strong></span>
+        <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${color}">${squadId}</span><strong style="color:${color};font-size:14px;">Отряд ${squadId} • ${zoneName} (${members.length}/${BALANCE.maxSquadSize})</strong></span>
         <span class="pop-chip">🪽 ${flyCount} • 🥾 ${groundCount}</span>
       </div>
-      <div class="squad-pop-route"><strong>Маршрут:</strong> ${routeLine}</div>
+      <div class="squad-pop-route"><strong>Старт:</strong> ${formatWaypointLabel(orderWp, snapshot)}</div>
       <div class="squad-pop-members">
         ${members
           .map((h) => {
@@ -1496,106 +1497,53 @@ export class PlanningHUD {
           })
           .join('')}
       </div>
-      <div class="pop-foot">ЛКМ: открыть состав и маршрут • ПКМ: расформировать • Shift+${squadId}: добавить выделенных</div>
+      <div class="pop-foot">Клавиша ${squadId}: выбрать • ПКМ по карте: задать цель</div>
     `;
   }
 
   private renderWaypointButtonsHtml(
     snapshot: ClientSnapshot,
     currentWps: WaypointTarget[],
-    opts?: { mixedByIndex?: boolean[]; maxLen?: number; title?: string },
+    opts?: { mixedByIndex?: boolean[]; maxLen?: number; title?: string; squadId?: SquadId },
   ): string {
-    const mixedByIndex = opts?.mixedByIndex ?? [];
-    const headerTitle = opts?.title ?? 'Приказы (бесплатно)';
-    const maxWps = BALANCE.maxWaypoints;
-    const displayLen = Math.min(maxWps, Math.max(currentWps.length, opts?.maxLen ?? currentWps.length, 1));
+    const headerTitle = opts?.title ?? 'Стартовая цель отряда';
     const wp1 = currentWps[0] ?? { kind: 'obelisk' };
     const enemies = snapshot.players.filter((pl) => pl.alive && pl.id !== snapshot.self.id);
     const objects = snapshot.map.mapObjects ?? [];
-
-    const activeRef: WaypointTarget | null = this.appendWaypointMode
-      ? null
-      : mixedByIndex[0]
-        ? null
-        : wp1;
-    const isTargetActive = (cand: WaypointTarget) => activeRef !== null && sameWp(activeRef, cand);
-
+    const isTargetActive = (cand: WaypointTarget) => sameWp(wp1, cand);
     const isOwnedObj = (objectId: string) =>
       (snapshot.mapObjectStates ?? []).some((s) => s.id === objectId && s.ownerPlayerId === snapshot.self.id);
-
-    const chipsHtml = Array.from({ length: displayLen }, (_, idx) => {
-      const wp = currentWps[idx];
-      const isMixed = Boolean(mixedByIndex[idx]);
-      const canRemove = displayLen > 1 && (idx > 0 || !isMixed);
-      const rmBtn = canRemove
-        ? ` <button class="wp-clear-btn" data-wp-remove="${idx}" title="Убрать точку ${wpNum(idx)}">✕</button>`
-        : '';
-      if (isMixed) {
-        return `<span class="wp-chip wp-${idx + 1} wp-mixed"><strong>${wpNum(idx)}</strong> Разные${rmBtn}</span>`;
-      }
-      if (!wp) return '';
-      const ownedBadge =
-        wp.kind === 'map_object' && isOwnedObj(wp.objectId)
-          ? `<span class="wp-owned-tag" title="Уже ваш — в бою отряд сразу перейдёт дальше">✓ ваш</span>`
-          : '';
-      return `<span class="wp-chip wp-${idx + 1}"><strong>${wpNum(idx)}</strong> ${formatWaypointLabel(wp, snapshot)}${ownedBadge}${rmBtn}</span>`;
-    }).join('');
-
-    const canAddMore = currentWps.length < maxWps;
 
     return `
       <div class="route-compass-box wp-box">
         <div class="side-title" style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
           <span>${headerTitle}</span>
-          <span style="font-size:9.5px;color:var(--text-muted);font-weight:700;">ПКМ ① • Shift+ПКМ +②..${wpNum(maxWps - 1)}</span>
-        </div>
-        <div class="wp-chips-row">
-          ${chipsHtml}
-          ${
-            canAddMore
-              ? `<button class="btn btn-sm wp-add-btn ${this.appendWaypointMode ? 'btn-active' : ''}" data-wp-toggle-add>
-                  ${this.appendWaypointMode ? `Кликните цель ${wpNum(currentWps.length)}...` : `+ Точка ${wpNum(currentWps.length)}`}
-                </button>`
-              : ''
-          }
+          <span style="font-size:9.5px;color:var(--text-muted);font-weight:700;">ПКМ по карте</span>
         </div>
         <div class="wp-quick-grid">
-          <button class="btn btn-sm wp-target-btn ${isTargetActive({ kind: 'obelisk' }) ? 'btn-active' : ''}" data-wp-kind="obelisk">🔷 Обелиск</button>
-          <button class="btn btn-sm wp-target-btn ${isTargetActive({ kind: 'guard' }) ? 'btn-active' : ''}" data-wp-kind="guard" title="Держит позицию перед своим замком (агро R=15). Если врагов рядом нет, снимается через 14с или при захвате Обелиска врагом (также: ПКМ по своему замку).">🛡 Охрана</button>
+          <button class="btn btn-sm wp-target-btn ${isTargetActive({ kind: 'obelisk' }) ? 'btn-active' : ''}" data-wp-kind="obelisk"${opts?.squadId ? ` data-wp-sq="${opts.squadId}"` : ''}>🔷 Обелиск</button>
+          <button class="btn btn-sm wp-target-btn ${isTargetActive({ kind: 'guard' }) ? 'btn-active' : ''}" data-wp-kind="guard"${opts?.squadId ? ` data-wp-sq="${opts.squadId}"` : ''} title="Отряд держит оборону перед своим замком">🛡 Охрана</button>
           ${objects
             .map((o) => {
               const def = MAP_OBJECT_MAP[o.kind];
               const active = isTargetActive({ kind: 'map_object', objectId: o.id });
               const owned = isOwnedObj(o.id);
-              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="map_object" data-wp-obj="${o.id}" title="${def?.description ?? ''}${owned ? ' (уже ваш)' : ''}">${def?.icon ?? '⚑'} ${def?.shortName ?? o.kind}${owned ? ' ✓' : ''}</button>`;
+              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="map_object" data-wp-obj="${o.id}"${opts?.squadId ? ` data-wp-sq="${opts.squadId}"` : ''} title="${def?.description ?? ''}${owned ? ' (уже ваш — будет охранять)' : ''}">${def?.icon ?? '⚑'} ${def?.shortName ?? o.kind}${owned ? ' ✓' : ''}</button>`;
             })
             .join('')}
           ${enemies
             .map((en) => {
               const active = isTargetActive({ kind: 'castle', playerIndex: en.playerIndex });
-              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="castle" data-wp-player="${en.playerIndex}" style="border-color:${en.color}88">🏰 ${en.name.slice(0, 8)}</button>`;
+              return `<button class="btn btn-sm wp-target-btn ${active ? 'btn-active' : ''}" data-wp-kind="castle" data-wp-player="${en.playerIndex}"${opts?.squadId ? ` data-wp-sq="${opts.squadId}"` : ''} style="border-color:${en.color}88">🏰 ${en.name.slice(0, 8)}</button>`;
             })
             .join('')}
         </div>
-        <div class="route-hint">${
-          this.appendWaypointMode
-            ? `Выберите точку ${wpNum(currentWps.length)} (кнопкой выше или ПКМ по карте)`
-            : `До ${maxWps} точек маршрута • После точек: отряд идёт к ближайшему незащищённому замку`
-        }</div>
+        <div class="route-hint">В бою: выберите отряд [1–3] и нажмите ПКМ по карте (общие заряды приказов).</div>
       </div>
     `;
   }
 
   private bindWaypointButtons(container: HTMLElement): void {
-    container.querySelector('[data-wp-toggle-add]')?.addEventListener('click', () => {
-      this.cb.onToggleAppendWaypoint?.(!this.appendWaypointMode);
-    });
-    container.querySelectorAll<HTMLButtonElement>('[data-wp-remove]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.wpRemove);
-        if (Number.isFinite(idx)) this.cb.onRemoveWaypointAt?.(idx);
-      });
-    });
     container.querySelectorAll<HTMLButtonElement>('[data-wp-kind]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const kind = btn.dataset.wpKind;
@@ -1605,7 +1553,12 @@ export class PlanningHUD {
         else if (kind === 'castle' && btn.dataset.wpPlayer !== undefined) {
           target = { kind: 'castle', playerIndex: Number(btn.dataset.wpPlayer) };
         }
-        this.cb.onAssignWaypoint?.(target, this.appendWaypointMode);
+        const sqAttr = btn.dataset.wpSq;
+        if (sqAttr && this.cb.onSetSquadOrder) {
+          this.cb.onSetSquadOrder(Number(sqAttr) as SquadId, target);
+        } else {
+          this.cb.onAssignWaypoint?.(target, false);
+        }
       });
     });
   }
@@ -1654,18 +1607,16 @@ export class PlanningHUD {
     );
 
     if (isPersistentSquad && squadId !== null) {
-      const otherFieldHeroes = fieldHeroes.filter((fh) => fh.squadId !== squadId);
-      const unassignedFieldHeroes = otherFieldHeroes.filter((fh) => !fh.squadId);
-
+      const orderWp = snapshot.self.squadOrders?.[squadId] ?? firstWps[0] ?? { kind: 'obelisk' as const };
       this.rightEl.innerHTML = `
         <div class="squad-tabs-row">
           ${SQUAD_IDS.map((id) => {
             const cnt = fieldHeroes.filter((h) => h.squadId === id).length;
             const c = SQUAD_COLORS[id];
             const active = id === squadId;
-            return `<button class="squad-tab-btn ${active ? 'active' : ''}" style="--sq-color:${c}" data-switch-squad="${id}" title="Открыть Отряд ${id} (клавиша ${id})">
+            return `<button class="squad-tab-btn ${active ? 'active' : ''}" style="--sq-color:${c}" data-switch-squad="${id}" title="Открыть Отряд ${id} • ${SQUAD_NAMES[id]} (клавиша ${id})">
               <span class="squad-chip-num" style="background:${cnt > 0 || active ? c : `${c}88`}">${id}</span>
-              <span>${cnt > 0 ? `×${cnt}` : 'пуст'}</span>
+              <span>${SQUAD_NAMES[id]} (${cnt}/${BALANCE.maxSquadSize})</span>
             </button>`;
           }).join('')}
         </div>
@@ -1674,26 +1625,16 @@ export class PlanningHUD {
           <div>
             <strong style="font-size:15px;color:${squadColor};display:flex;align-items:center;gap:6px;">
               <span class="squad-chip-num" style="background:${squadColor}">${squadId}</span>
-              <span>Отряд ${squadId} (${heroes.length})</span>
+              <span>Отряд ${squadId} • ${SQUAD_NAMES[squadId]} (${heroes.length}/${BALANCE.maxSquadSize})</span>
             </strong>
             <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
-              ${heroes.length > 0 ? `🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш. • Общий маршрут между раундами` : 'Пустой отряд • Добавьте героев ниже или с карты'}
+              ${heroes.length > 0 ? `🪽 ${flyCount} лет. • 🥾 ${groundCount} пеш.` : `Перетащите героев мышкой на гексы зоны «${SQUAD_NAMES[squadId]}»`}
             </div>
           </div>
-          <div style="display:flex;gap:4px;align-items:center;">
-            ${
-              heroes.length > 0
-                ? `<button id="co-clear-squad" class="btn btn-sm btn-danger" title="Расформировать отряд (маршруты героев сохранятся)">Расформ.</button>`
-                : ''
-            }
-            <button id="co-close-insp" class="btn btn-sm" title="Закрыть панель отряда (Esc)">✕</button>
-          </div>
+          <button id="co-close-insp" class="btn btn-sm" title="Закрыть (Esc)">✕</button>
         </div>
 
         <div class="squad-section">
-          <div class="squad-section-head">
-            <span class="side-title">Состав отряда (${heroes.length})</span>
-          </div>
           ${
             heroes.length > 0
               ? `<div class="squad-member-list">
@@ -1711,99 +1652,30 @@ export class PlanningHUD {
                             <span class="squad-member-sub">${mergeStars(h.star)} • ${isFly ? '🪽 Лет.' : '🥾 Пеш.'}</span>
                           </div>
                         </button>
-                        <button class="squad-member-remove" data-squad-remove-uid="${h.uid}" title="Убрать ${d.name} из Отряда ${squadId}">✕</button>
                       </div>`;
                     })
                     .join('')}
                 </div>`
-              : `<div class="squad-empty-callout"><strong>Как собрать Отряд ${squadId}:</strong><br/>1. Нажмите <strong>«+»</strong> у героев с поля ниже (или <code>Shift/Ctrl+ЛКМ</code> по ним на карте).<br/>2. Задайте общий маршрут ниже или <strong>ПКМ по карте</strong> — он сохранится на все следующие раунды.</div>`
+              : `<div class="squad-empty-callout">Перетащите героев из резерва или другого отряда на цветные гексы <strong>«${SQUAD_NAMES[squadId]}»</strong> на карте (макс. ${BALANCE.maxSquadSize}).</div>`
           }
         </div>
 
-        <div class="squad-add-section">
-          <div class="squad-section-head">
-            <span class="side-title">Добавить с поля</span>
-            ${
-              unassignedFieldHeroes.length >= 2
-                ? `<button id="co-squad-add-free" class="btn btn-sm squad-add-all-btn" style="--sq-color:${squadColor}" title="Добавить всех героев без отряда">+ Всех свободных (${unassignedFieldHeroes.length})</button>`
-                : ''
-            }
-          </div>
-          ${
-            fieldHeroes.length === 0
-              ? `<div class="muted-note">Поставьте героев на поле из магазина или резерва.</div>`
-              : otherFieldHeroes.length === 0
-                ? `<div class="muted-note">Все герои с поля уже в этом отряде.</div>`
-                : `<div class="squad-add-list">
-                    ${otherFieldHeroes
-                      .map((fh) => {
-                        const fd = HERO_MAP[fh.defId];
-                        if (!fd) return '';
-                        const isFly = fd.movementType === 'flying' || ownsCarpet;
-                        const fromBadge = fh.squadId
-                          ? `<span class="squad-add-from" style="background:${SQUAD_COLORS[fh.squadId]}" title="Сейчас в Отряде ${fh.squadId}">${fh.squadId}</span>`
-                          : '';
-                        return `<button class="squad-add-pill" style="--sq-color:${squadColor}" data-squad-add-uid="${fh.uid}" title="${fh.squadId ? `Перевести ${fd.name} из Отряда ${fh.squadId} в Отряд ${squadId}` : `Добавить ${fd.name} в Отряд ${squadId}`}${heroes.length > 0 ? ' (переймёт маршрут отряда)' : ''}">
-                          ${this.portraitHtml(fd.id, fd.faction, 'squad-add-portrait', 16)}
-                          <span class="squad-add-info">
-                            <span class="squad-add-name">${fd.name}</span>
-                            <span class="squad-add-sub">${mergeStars(fh.star)} ${isFly ? '🪽' : '🥾'}</span>
-                          </span>
-                          ${fromBadge}
-                          <span class="squad-add-plus">+</span>
-                        </button>`;
-                      })
-                      .join('')}
-                  </div>`
-          }
-        </div>
-
-        ${
-          heroes.length > 0
-            ? this.renderWaypointButtonsHtml(snapshot, firstWps, {
-                mixedByIndex,
-                maxLen: maxWpsLen,
-                title: `Общий маршрут Отряда ${squadId} (бесплатно)`,
-              })
-            : `<div class="muted-note" style="text-align:center;">Добавьте хотя бы одного героя, чтобы задать общий маршрут отряда.</div>`
-        }
-
-        <div class="muted-note" style="text-align:center;">Shift/Ctrl+ЛКМ по герою на поле: быстро добавить/убрать • Клик по портрету: карточка героя • Esc: выйти</div>
+        ${this.renderWaypointButtonsHtml(snapshot, [orderWp], {
+          title: `Стартовая цель Отряда ${squadId}`,
+          squadId,
+        })}
       `;
 
       this.rightEl.querySelector('#co-close-insp')?.addEventListener('click', () => this.cb.onSelectHero(null));
-      this.rightEl.querySelector('#co-clear-squad')?.addEventListener('click', () => {
-        this.cb.onClearSquad?.(squadId);
-      });
       this.rightEl.querySelectorAll<HTMLButtonElement>('[data-switch-squad]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const nextId = Number(btn.dataset.switchSquad) as SquadId;
-          this.cb.onSelectSquad?.(nextId);
+          this.cb.onSelectSquad?.(Number(btn.dataset.switchSquad) as SquadId);
         });
       });
       this.rightEl.querySelectorAll<HTMLButtonElement>('[data-pick-single]').forEach((btn) => {
-        this.bindHeroSelectButton(btn, btn.dataset.pickSingle!, true);
+        this.bindHeroSelectButton(btn, btn.dataset.pickSingle!, false);
       });
-      this.rightEl.querySelectorAll<HTMLButtonElement>('[data-squad-remove-uid]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const uid = btn.dataset.squadRemoveUid!;
-          this.cb.onAssignSquad?.(squadId, [uid], 'remove', false);
-        });
-      });
-      this.rightEl.querySelectorAll<HTMLButtonElement>('[data-squad-add-uid]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const uid = btn.dataset.squadAddUid!;
-          this.cb.onAssignSquad?.(squadId, [uid], 'add', true);
-        });
-      });
-      this.rightEl.querySelector('#co-squad-add-free')?.addEventListener('click', () => {
-        if (unassignedFieldHeroes.length > 0) {
-          this.cb.onAssignSquad?.(squadId, unassignedFieldHeroes.map((h) => h.uid), 'add', true);
-        }
-      });
-      if (heroes.length > 0) {
-        this.bindWaypointButtons(this.rightEl);
-      }
+      this.bindWaypointButtons(this.rightEl);
       return;
     }
 
@@ -2076,84 +1948,28 @@ export class PlanningHUD {
       }
 
       ${
-        hero.slotIndex !== null
+        hero.slotIndex !== null && hero.squadId
           ? (() => {
-              const curSq = hero.squadId ?? null;
-              const sqColor = curSq ? SQUAD_COLORS[curSq] : '';
-              const sqMembers = curSq ? fieldHeroes.filter((fh) => fh.squadId === curSq) : [];
-              const sqWpShort = heroWps.map((w) => formatShortWp(w, snapshot)).join('→');
-              if (curSq) {
-                return `<div class="hero-squad-box in-squad" style="--sq-color:${sqColor}">
-                  <div class="hero-squad-head">
-                    <span class="syn-title-wrap">
-                      <span class="squad-chip-num" style="background:${sqColor}">${curSq}</span>
-                      <strong style="color:${sqColor};font-size:12px;">В Отряде ${curSq}</strong>
-                      <span class="muted-note">(${sqMembers.length} • ${sqWpShort})</span>
-                    </span>
-                    <div class="hero-squad-actions">
-                      <button class="btn btn-sm" data-open-squad="${curSq}" title="Открыть состав и общий маршрут Отряда ${curSq}">Весь отряд [${curSq}]</button>
-                      <button class="squad-assign-btn detach" data-hero-squad-clear="1" title="Убрать ${def.name} из Отряда ${curSq}">✕</button>
-                    </div>
-                  </div>
-                  <div class="hero-squad-switch-row">
-                    <span class="squad-bar-label">Перевести:</span>
-                    <div class="hero-squad-grid" style="flex:1;">
-                      ${SQUAD_IDS.filter((id) => id !== curSq)
-                        .map((id) => {
-                          const members = fieldHeroes.filter((fh) => fh.squadId === id);
-                          const cnt = members.length;
-                          const wpIcon =
-                            cnt > 0
-                              ? formatShortWp(members[0].waypoints?.[0] ?? { kind: 'obelisk' }, snapshot)
-                              : '';
-                          return `<button class="hero-squad-btn" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="Перевести в Отряд ${id}${cnt > 0 ? ' (переймёт маршрут отряда)' : ''}">
-                            <span class="squad-chip-num" style="background:${SQUAD_COLORS[id]}">${id}</span>
-                            <span class="hero-squad-btn-lbl">${cnt > 0 ? `×${cnt}` : 'Создать'}</span>
-                            ${wpIcon ? `<small>${wpIcon}</small>` : ''}
-                          </button>`;
-                        })
-                        .join('')}
-                    </div>
-                  </div>
-                </div>`;
-              }
-              return `<div class="hero-squad-box">
+              const curSq = hero.squadId;
+              const sqColor = SQUAD_COLORS[curSq];
+              const sqOrder = snapshot.self.squadOrders?.[curSq] ?? heroWps[0] ?? { kind: 'obelisk' as const };
+              return `<div class="hero-squad-box in-squad" style="--sq-color:${sqColor}">
                 <div class="hero-squad-head">
                   <span class="syn-title-wrap">
-                    <span class="squad-bar-label">Отряд</span>
-                    <span class="hero-hover-nosquad" style="margin-left:0;">Без отряда</span>
+                    <span class="squad-chip-num" style="background:${sqColor}">${curSq}</span>
+                    <strong style="color:${sqColor};font-size:12px;">Отряд ${curSq} • ${SQUAD_NAMES[curSq]}</strong>
                   </span>
-                  <span class="kbd">Ctrl+1–4</span>
+                  <button class="btn btn-sm" data-open-squad="${curSq}">Открыть [${curSq}]</button>
                 </div>
-                <div class="hero-squad-sub">Общий маршрут сохраняется между раундами. Выберите слот:</div>
-                <div class="hero-squad-grid">
-                  ${SQUAD_IDS.map((id) => {
-                    const members = fieldHeroes.filter((fh) => fh.squadId === id);
-                    const cnt = members.length;
-                    const wpIcon =
-                      cnt > 0
-                        ? formatShortWp(members[0].waypoints?.[0] ?? { kind: 'obelisk' }, snapshot)
-                        : '';
-                    return `<button class="hero-squad-btn" style="--sq-color:${SQUAD_COLORS[id]}" data-hero-squad="${id}" title="${cnt > 0 ? `Добавить в Отряд ${id} (переймёт маршрут отряда)` : `Создать Отряд ${id} с этим героем`}">
-                      <span class="squad-chip-num" style="background:${SQUAD_COLORS[id]}">${id}</span>
-                      <span class="hero-squad-btn-lbl">${cnt > 0 ? '+ В отряд' : 'Создать'}</span>
-                      ${cnt > 0 ? `<small>×${cnt} ${wpIcon}</small>` : ''}
-                    </button>`;
-                  }).join('')}
-                </div>
-                <div class="hero-squad-tip">Выбрать несколько героев: Shift/Ctrl+ЛКМ или рамка</div>
-              </div>`;
+                <div class="hero-squad-tip">Перетащите героя на гексы другой зоны, чтобы сменить отряд</div>
+              </div>
+              ${this.renderWaypointButtonsHtml(snapshot, [sqOrder], {
+                title: `Стартовая цель Отряда ${curSq}`,
+                squadId: curSq,
+              })}`;
             })()
-          : `<div class="hero-bench-squad-note">📦 <strong>Герой в резерве</strong> — выставите на гексы 5×3 (клик по гексу или перетаскивание), чтобы задать маршрут и добавить в отряд.</div>`
+          : `<div class="hero-bench-squad-note">📦 <strong>В резерве</strong> — перетащите на гексы Отряда 1, 2 или 3.</div>`
       }
-
-      ${
-        hero.slotIndex !== null && hero.squadId
-          ? `<div class="hero-squad-detach-note">⚠ Приказ ниже изменит маршрут только для <strong>${def.name}</strong> и открепит его от Отряда ${hero.squadId}. Для общего пути нажмите <strong>«Весь отряд [${hero.squadId}]»</strong>.</div>`
-          : ''
-      }
-
-      ${this.renderWaypointButtonsHtml(snapshot, heroWps)}
 
       <div class="hero-item-box ${!equippedArt && snapshot.self.itemInventory.length > 0 ? 'has-available' : ''}">
         <div class="side-title" style="margin-bottom:2px;">Предмет героя${!equippedArt && snapshot.self.itemInventory.length > 0 ? ` • 🎒 Доступно: ${snapshot.self.itemInventory.length}` : ''}</div>
@@ -2294,11 +2110,8 @@ export class PlanningHUD {
     const maxUnits = getEffectiveMaxUnits(p.townHallLevel, p.doctrines);
     const hardCap = BALANCE.townHall.maxUnits[p.townHallLevel] ?? 3;
     const fieldCount = p.heroes.filter((h) => h.slotIndex !== null).length;
-    const benchCount = p.heroes.filter((h) => h.benchIndex !== null).length;
     const isFieldFull = fieldCount >= hardCap;
     const canUpgradeTh = thCost !== undefined && p.gold >= thCost;
-    const selHero = selectedHeroUid ? p.heroes.find((h) => h.uid === selectedHeroUid) ?? null : null;
-    const selDef = selHero ? HERO_MAP[selHero.defId] ?? null : null;
 
     const ownedByDef = new Map<
       string,
@@ -2330,87 +2143,9 @@ export class PlanningHUD {
       p.freeRerollsLeft > 0 ? `Обновить (БЕСПЛ. ×${p.freeRerollsLeft})` : `Обновить (${BALANCE.rerollCost}g)`;
     const rerollDisabled = p.freeRerollsLeft <= 0 && p.gold < BALANCE.rerollCost;
 
-    const selectedFieldUids = [...this.selectedHeroUids].filter((uid) =>
-      p.heroes.some((h) => h.uid === uid && h.slotIndex !== null),
-    );
-
-    const anySquadOccupied = p.heroes.some((h) => h.slotIndex !== null && h.squadId !== null);
-    let fieldCapBarHtml: string;
-    if (showFullWarning) {
-      fieldCapBarHtml = `<div class="panel field-cap-bar is-full-alert">
-          <span>🔒 <strong>Больше героев поставить нельзя (${fieldCount}/${hardCap})!</strong></span>
-          <span class="cap-sub">${benchCount > 0 ? 'Перетащите на героя для замены или улучшите Ратушу' : 'Улучшите Ратушу для нового слота'}</span>
-          ${
-            thCost !== undefined
-              ? `<button id="co-cap-up-th" class="btn btn-sm ${canUpgradeTh ? 'btn-gold' : ''}" ${canUpgradeTh ? '' : 'disabled'}>⬆ Ратуша [F] (${thCost}g → +1)</button>`
-              : `<span class="cap-max">МАКС</span>`
-          }
-        </div>`;
-    } else if (this.activeSquadId !== null) {
-      const sqId = this.activeSquadId;
-      const sqColor = SQUAD_COLORS[sqId];
-      const sqMembers = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === sqId);
-      fieldCapBarHtml = `<div class="panel field-cap-bar has-selected" style="border-color:${sqColor}">
-          <span class="syn-title-wrap"><span class="squad-chip-num" style="background:${sqColor}">${sqId}</span><strong>Отряд ${sqId} (${sqMembers.length})</strong></span>
-          <span class="cap-sub">• ${sqMembers.length > 0 ? 'ПКМ по карте — общий маршрут • Shift/Ctrl+ЛКМ по герою — добавить/убрать' : 'Добавьте героев кнопкой «+» справа или Shift/Ctrl+ЛКМ по карте'}</span>
-          <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-        </div>`;
-    } else if (selectedFieldUids.length >= 2) {
-      fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
-          <span>✦ Выбрано: <strong>${selectedFieldUids.length} ${pluralHero(selectedFieldUids.length)}</strong></span>
-          <span class="cap-sub">• Кликните по отряду выше или нажмите Ctrl+1–4, чтобы сохранить • ПКМ — общий маршрут</span>
-          <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-        </div>`;
-    } else if (selHero && selDef) {
-      if (selHero.slotIndex === null) {
-        const selHint = isFieldFull
-          ? 'Кликните на героя поля для замены'
-          : 'Кликните на свободный гекс 5×3 (в отряд — после выставления)';
-        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
-            <span>✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="cap-sub">(Резерв)</span></span>
-            <span class="cap-sub">• ${selHint}</span>
-            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-          </div>`;
-      } else if (selHero.squadId) {
-        const sqColor = SQUAD_COLORS[selHero.squadId];
-        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected" style="border-color:${sqColor}">
-            <span class="syn-title-wrap">✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="hero-hover-squad" style="background:${sqColor};margin-left:2px;">Отряд ${selHero.squadId}</span></span>
-            <span class="cap-sub">• Клавиша ${selHero.squadId} — весь отряд • ПКМ — личный путь (открепит)</span>
-            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-          </div>`;
-      } else {
-        fieldCapBarHtml = `<div class="panel field-cap-bar has-selected">
-            <span>✦ <strong>${selDef.name}</strong> ${mergeStars(selHero.star)} <span class="cap-sub">(без отряда)</span></span>
-            <span class="cap-sub">• В отряд: кликните 1–4 выше или Ctrl+1–4 • Ещё: Shift/Ctrl+ЛКМ</span>
-            <span class="cap-pill">⚔ ${fieldCount}/${hardCap}</span>
-          </div>`;
-      }
-    } else if (isFieldFull) {
-      fieldCapBarHtml = `<div class="panel field-cap-bar at-cap">
-          <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
-          <span class="cap-sub">• Улучшите Ратушу [F] для нового слота</span>
-        </div>`;
-    } else {
-      fieldCapBarHtml = `<div class="panel field-cap-bar has-room">
-          <span>⚔ На поле: <strong>${fieldCount} / ${hardCap}</strong></span>
-          <span class="cap-sub">• Можно поставить ещё ${hardCap - fieldCount}${maxUnits < hardCap ? ` (Элита ≤${maxUnits})` : ''}</span>
-        </div>`;
-    }
-
-    let squadBarCueHtml = '';
-    if (this.activeSquadId !== null) {
-      squadBarCueHtml = `<span class="squad-bar-cue" style="color:${SQUAD_COLORS[this.activeSquadId]}">Открыт Отряд ${this.activeSquadId}</span>`;
-    } else if (selectedFieldUids.length > 0) {
-      squadBarCueHtml = `<span class="squad-bar-cue is-action">Ctrl+1–4 или клик →</span>`;
-    } else if (selHero && selHero.slotIndex === null) {
-      squadBarCueHtml = `<span class="squad-bar-cue">Резерв: сначала на поле</span>`;
-    } else if (fieldCount > 0 && !anySquadOccupied) {
-      squadBarCueHtml = `<span class="squad-bar-cue">1–4 или клик — собрать</span>`;
-    }
-
     this.bottomEl.innerHTML = `
       <div class="panel dock-panel castle-upgrades">
-        <div class="side-title">Замок • Поле: ${fieldCount}/${hardCap}</div>
+        <div class="side-title">Замок • Поле: ${fieldCount}/${hardCap}${maxUnits < hardCap ? ` (Эл.≤${maxUnits})` : ''}</div>
         <button id="co-up-th" data-castle-pop="th" class="btn upgrade-btn ${showFullWarning && canUpgradeTh ? 'th-upgrade-pulse' : ''}" ${thCost === undefined || p.gold < thCost ? 'disabled' : ''}>
           <span class="btn-kbd-left"><span class="kbd">F</span><span>Ратуша Lv${p.townHallLevel}${isFieldFull && thCost !== undefined ? ' (+1)' : ''}</span></span>
           <span style="color:var(--gold)">${thCost !== undefined ? `${thCost}g` : 'MAX'}</span>
@@ -2423,57 +2158,38 @@ export class PlanningHUD {
           <span>Гильдия Lv${p.guildLevel} (×${BALANCE.guild.spellPowerMult[p.guildLevel]})</span>
           <span style="color:var(--gold)">${guildCost !== undefined ? `${guildCost}g` : 'MAX'}</span>
         </button>
-        <div class="dock-meta-line">Перестановка и приказы: <strong style="color:#4ade80">Бесплатно</strong></div>
+        <div class="dock-meta-line">Перестановка: <strong style="color:#4ade80">Бесплатно</strong></div>
       </div>
 
       <div class="dock-center">
         <div class="panel squad-bar">
           <span class="squad-bar-label">Отряды</span>
-          ${squadBarCueHtml}
           ${SQUAD_IDS.map((id) => {
             const members = p.heroes
               .filter((h) => h.slotIndex !== null && h.squadId === id)
               .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
             const isActive = this.activeSquadId === id;
             const color = SQUAD_COLORS[id];
-            const addableSelected = selectedFieldUids.filter(
-              (uid) => !members.some((m) => m.uid === uid),
-            );
-            if (members.length > 0) {
-              const firstWps = members[0].waypoints?.length ? members[0].waypoints : [{ kind: 'obelisk' as const }];
-              const wpShort = firstWps.map((w) => formatShortWp(w, snapshot)).join('→');
-              const shownMembers = members.slice(0, 4);
-              const extraCount = members.length - shownMembers.length;
-              const portraitsHtml = `<span class="squad-chip-portraits">${shownMembers
-                .map((m) => {
-                  const md = HERO_MAP[m.defId];
-                  return md ? this.portraitHtml(md.id, md.faction, 'squad-chip-avatar', 12) : '';
-                })
-                .join('')}${extraCount > 0 ? `<span class="squad-chip-more">+${extraCount}</span>` : ''}</span>`;
-              const quickAddHtml =
-                addableSelected.length > 0 && !isActive
-                  ? `<span class="squad-chip-add" role="button" tabindex="0" data-squad-quick-add="${id}" title="Добавить выбранных (${addableSelected.length}) в Отряд ${id} (переймут маршрут отряда)">+${addableSelected.length}</span>`
-                  : '';
-              return `<button class="squad-chip occupied ${isActive ? 'active' : ''}" style="--sq-color:${color}" data-squad-chip="${id}">
-                <span class="squad-chip-num" style="background:${color}">${id}</span>
-                ${portraitsHtml}
-                <span class="squad-chip-wp">${wpShort}</span>
-                <span class="squad-chip-cnt">×${members.length}</span>
-                ${quickAddHtml}
-              </button>`;
-            }
-            const hasSel = selectedFieldUids.length > 0;
-            const emptyTitle = hasSel
-              ? `Сохранить выбранных (${selectedFieldUids.length}) в Отряд ${id} (Ctrl+${id})`
-              : `Открыть Отряд ${id} (клавиша ${id}), чтобы собрать состав`;
-            return `<button class="squad-chip empty ${isActive ? 'active' : ''} ${hasSel ? 'can-save' : ''}" style="--sq-color:${color}" data-squad-chip="${id}" title="${emptyTitle}">
-              <span class="squad-chip-num" style="background:${isActive ? color : `${color}88`}">${id}</span>
-              <span class="squad-chip-plus">+</span>
-              <span class="squad-chip-empty-txt">${hasSel ? `В Отряд ${id}` : 'Пуст'}</span>
+            const orderWp = p.squadOrders?.[id] ?? { kind: 'obelisk' as const };
+            const wpShort = formatShortWp(orderWp, snapshot);
+            const shownMembers = members.slice(0, 4);
+            const portraitsHtml = members.length > 0
+              ? `<span class="squad-chip-portraits">${shownMembers
+                  .map((m) => {
+                    const md = HERO_MAP[m.defId];
+                    return md ? this.portraitHtml(md.id, md.faction, 'squad-chip-avatar', 12) : '';
+                  })
+                  .join('')}</span>`
+              : '';
+            return `<button class="squad-chip ${members.length > 0 ? 'occupied' : 'empty'} ${isActive ? 'active' : ''}" style="--sq-color:${color}" data-squad-chip="${id}">
+              <span class="squad-chip-num" style="background:${members.length > 0 || isActive ? color : `${color}88`}">${id}</span>
+              <span class="squad-chip-empty-txt" style="color:${color}">${SQUAD_NAMES[id]}</span>
+              ${portraitsHtml}
+              <span class="squad-chip-wp">${wpShort}</span>
+              <span class="squad-chip-cnt">${members.length}/${BALANCE.maxSquadSize}</span>
             </button>`;
           }).join('')}
         </div>
-        ${fieldCapBarHtml}
         <div class="panel bench-strip-panel">
           <div class="bench-strip-title">Резерв (${BALANCE.benchSlots})</div>
           <div class="bench-drop-hint">⬇ Перетащите сюда, чтобы убрать в резерв</div>
@@ -2661,57 +2377,11 @@ export class PlanningHUD {
     this.bottomEl.querySelector('#co-up-guild')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_guild' }));
     this.bottomEl.querySelector('#co-reroll')?.addEventListener('click', () => this.cb.onCommand({ type: 'reroll_shop' }));
 
-    this.bottomEl.querySelectorAll<HTMLElement>('[data-squad-quick-add]').forEach((plusBtn) => {
-      const id = Number(plusBtn.dataset.squadQuickAdd) as SquadId;
-      plusBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.popover.hide();
-        const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-        const addable = selectedFieldUids.filter((uid) => !members.some((m) => m.uid === uid));
-        if (addable.length > 0) {
-          this.cb.onAssignSquad?.(id, addable, 'add', true);
-        }
-      });
-    });
-
     this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-squad-chip]').forEach((btn) => {
       const id = Number(btn.dataset.squadChip) as SquadId;
-      let handledCtrlDown = false;
-      btn.addEventListener('mousedown', (e) => {
-        if ((e.button === 0 || (e.button === 2 && e.ctrlKey)) && e.ctrlKey && !e.shiftKey) {
-          e.preventDefault();
-          handledCtrlDown = true;
-          this.popover.hide();
-          if (selectedFieldUids.length > 0) {
-            this.cb.onAssignSquad?.(id, selectedFieldUids, 'set', true);
-          } else {
-            this.cb.onSelectSquad?.(id);
-          }
-        }
-      });
-      btn.addEventListener('click', (e) => {
-        if (handledCtrlDown) {
-          handledCtrlDown = false;
-          return;
-        }
+      btn.addEventListener('click', () => {
         this.popover.hide();
-        const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-        if (e.shiftKey && selectedFieldUids.length > 0) {
-          this.cb.onAssignSquad?.(id, selectedFieldUids, 'add', true);
-        } else if (members.length === 0 && selectedFieldUids.length > 0 && this.activeSquadId !== id) {
-          this.cb.onAssignSquad?.(id, selectedFieldUids, 'set', true);
-        } else {
-          this.cb.onSelectSquad?.(id);
-        }
-      });
-      btn.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (e.ctrlKey) return;
-        this.popover.hide();
-        const members = p.heroes.filter((h) => h.slotIndex !== null && h.squadId === id);
-        if (members.length > 0) {
-          this.cb.onClearSquad?.(id);
-        }
+        this.cb.onSelectSquad?.(id);
       });
       btn.addEventListener('mouseenter', () => {
         if (!this.lastSnapshot) return;

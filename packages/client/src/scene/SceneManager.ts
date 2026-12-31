@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MapObjectRuntimeState } from '../clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, MapObjectRuntimeState, SquadId } from '../clientTypes.js';
 import { CastleManager } from './CastleMesh.js';
 import { EffectsManager } from './EffectsManager.js';
 import { FloatingTextManager } from './FloatingTextManager.js';
@@ -22,6 +22,16 @@ import {
 export interface SceneCallbacks {
   onSelectHero: (heroUid: string | null) => void;
   onSelectHeroes: (heroUids: string[], additive: boolean) => void;
+  onSelectBattleSquad?: (squadId: SquadId) => void;
+  onRightClickBattleOrder?: (
+    x: number,
+    z: number,
+    target?: {
+      targetId?: string;
+      targetKind?: 'unit' | 'ally_squad' | 'tower' | 'castle' | 'map_object' | 'obelisk' | 'own_castle' | 'ground';
+      targetSquadId?: SquadId;
+    },
+  ) => void;
   onInspectUnit: (info: InspectedUnitInfo | null) => void;
   onPlaceHero: (heroUid: string, slotIndex: number) => void;
   onClickSlot: (slotIndex: number) => void;
@@ -82,8 +92,8 @@ export class SceneManager {
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private mouseNdc = new THREE.Vector2();
-  private targetingMode: { kind: 'horn' | 'spell'; radius: number; color: number } | null = null;
-  private appendWaypointMode = false;
+  private targetingMode: { kind: 'spell'; radius: number; color: number } | null = null;
+  private battleSelectedSquadId: SquadId | null = null;
   private lastSnapshot: ClientSnapshot | null = null;
   private lastBattleFrame: BattleFrame | null = null;
   private timeSec = 0;
@@ -191,11 +201,18 @@ export class SceneManager {
     this.loop();
   }
 
-  public setAppendWaypointMode(active: boolean): void {
-    this.appendWaypointMode = active;
+  public setBattleSelectedSquad(squadId: SquadId | null): void {
+    this.battleSelectedSquadId = squadId;
+    this.units.setBattleSelectedSquad(squadId);
+    this.mapMesh.updateBattleSquadVisuals(this.lastSnapshot, this.lastBattleFrame, squadId, this.timeSec);
   }
 
-  public setTargetingMode(mode: { kind: 'horn' | 'spell'; radius: number; color: number } | null): void {
+  public focusWorldPoint(x: number, z: number): void {
+    this.desiredTarget.set(x, 0, z);
+    this.clampTarget();
+  }
+
+  public setTargetingMode(mode: { kind: 'spell'; radius: number; color: number } | null): void {
     this.targetingMode = mode;
     if (!mode) {
       this.effects.setReticle(false);
@@ -203,180 +220,95 @@ export class SceneManager {
     }
   }
 
-  private resolveHornHover(clientX: number, clientY: number): {
-    mode: 'rally' | 'siege' | 'focus';
-    color: number;
-    radius: number;
+  private resolveBattleRightClickOrder(clientX: number, clientY: number): {
     x: number;
     z: number;
     targetId?: string;
-    targetKind?: 'unit' | 'tower' | 'castle' | 'map_object';
-    label: string;
-    sub: string;
+    targetKind?: 'unit' | 'ally_squad' | 'tower' | 'castle' | 'map_object' | 'obelisk' | 'own_castle' | 'ground';
+    targetSquadId?: SquadId;
   } | null {
+    if (!this.lastSnapshot || !this.lastBattleFrame) return null;
     this.updateMouseNdc(clientX, clientY);
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-    const selfIdx = this.lastSnapshot?.self.playerIndex ?? -1;
+    const selfIdx = this.lastSnapshot.self.playerIndex;
+    const selfSq = this.battleSelectedSquadId;
 
-    // 1) Raycast alive enemy unit first
+    // 1) Raycast alive battle units first (enemy -> attack_unit, friendly other squad -> assist_squad)
     const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
     if (bHits.length > 0) {
       const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
-      if (info && info.isEnemy && info.unitId) {
-        const liveU = this.lastBattleFrame?.units.find((u) => u.id === info.unitId && u.alive);
+      const hitSqId = bHits[0].object.userData.squadId as SquadId | null | undefined;
+      if (info && info.unitId) {
+        const liveU = this.lastBattleFrame.units.find((u) => u.id === info.unitId && u.alive);
         if (liveU) {
-          const heroName = HERO_MAP[liveU.heroDefId]?.name ?? 'враг';
-          return {
-            mode: 'focus',
-            color: 0xef4444,
-            radius: 2.4,
-            x: liveU.x,
-            z: liveU.z,
-            targetId: liveU.id,
-            targetKind: 'unit',
-            label: `🎯 ФОКУС: ${heroName}`,
-            sub: '+30% скор., +10% урон, игнор др. врагов',
-          };
+          if (info.isEnemy) {
+            return { x: liveU.x, z: liveU.z, targetId: liveU.id, targetKind: 'unit' };
+          }
+          if (hitSqId && hitSqId !== selfSq) {
+            return { x: liveU.x, z: liveU.z, targetKind: 'ally_squad', targetSquadId: hitSqId };
+          }
         }
+      }
+    }
+
+    // 2) Raycast map objects & Obelisk
+    const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
+    if (objHits.length > 0) {
+      const ud = objHits[0].object.userData as { isMapObject?: boolean; isObelisk?: boolean; objectId?: string };
+      if (ud.isMapObject && ud.objectId) {
+        const mo = this.lastSnapshot.map.mapObjects.find((o) => o.id === ud.objectId);
+        if (mo) return { x: mo.x, z: mo.z, targetId: mo.id, targetKind: 'map_object' };
+      }
+      if (ud.isObelisk) {
+        return {
+          x: this.lastSnapshot.map.obeliskPos.x,
+          z: this.lastSnapshot.map.obeliskPos.z,
+          targetKind: 'obelisk',
+        };
       }
     }
 
     const pt = this.raycastGround();
     if (!pt) return null;
 
-    if (this.lastBattleFrame && this.lastSnapshot) {
-      // 2) Enemy tower within snap radius
-      const nearTower = this.lastBattleFrame.towers
-        .filter((t) => t.alive && t.playerIndex !== selfIdx && Math.hypot(t.x - pt.x, t.z - pt.z) <= 4.5)
-        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
-      if (nearTower) {
-        return {
-          mode: 'siege',
-          color: 0xf97316,
-          radius: 3.6,
-          x: nearTower.x,
-          z: nearTower.z,
-          targetId: nearTower.id,
-          targetKind: 'tower',
-          label: '🏰 ПРОРЫВ: Осада башни',
-          sub: '+30% скор., +15% урон, игнор боя',
-        };
-      }
-
-      // 3) Enemy castle within snap radius
-      const nearCastle = this.lastBattleFrame.castles
-        .filter((c) => c.alive && c.playerIndex !== selfIdx && Math.hypot(c.x - pt.x, c.z - pt.z) <= 7.5)
-        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
-      if (nearCastle) {
-        if (!nearCastle.shieldActive) {
-          const guardTower = this.lastBattleFrame.towers
-            .filter((t) => t.alive && t.playerIndex === nearCastle.playerIndex)
-            .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
-          if (guardTower) {
-            return {
-              mode: 'siege',
-              color: 0xf97316,
-              radius: 3.6,
-              x: guardTower.x,
-              z: guardTower.z,
-              targetId: guardTower.id,
-              targetKind: 'tower',
-              label: '🗼 Сначала башня: Прорыв',
-              sub: 'Замок защищён башней • +30% скор., +15% урон',
-            };
-          }
-          return {
-            mode: 'siege',
-            color: 0xf97316,
-            radius: 6.2,
-            x: nearCastle.x,
-            z: nearCastle.z,
-            targetId: nearCastle.id,
-            targetKind: 'castle',
-            label: '🏰 ПРОРЫВ: Осада замка',
-            sub: '+30% скор., +15% урон, игнор боя',
-          };
-        }
-        return {
-          mode: 'rally',
-          color: 0xfbbf24,
-          radius: 6.0,
-          x: pt.x,
-          z: pt.z,
-          label: '🛡 Замок под щитом → 🚩 СБОР',
-          sub: 'Атака-марш (+25% скор., бой по пути)',
-        };
-      }
-
-      // 4) Nearby enemy hero near ground click
-      const nearHero = this.lastBattleFrame.units
-        .filter(
-          (u) =>
-            u.alive &&
-            u.playerIndex !== selfIdx &&
-            u.role === 'hero' &&
-            Math.hypot(u.x - pt.x, u.z - pt.z) <= 3.0,
-        )
-        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
-      if (nearHero) {
-        const heroName = HERO_MAP[nearHero.heroDefId]?.name ?? 'враг';
-        return {
-          mode: 'focus',
-          color: 0xef4444,
-          radius: 2.4,
-          x: nearHero.x,
-          z: nearHero.z,
-          targetId: nearHero.id,
-          targetKind: 'unit',
-          label: `🎯 ФОКУС: ${heroName}`,
-          sub: '+30% скор., +10% урон, игнор др. врагов',
-        };
-      }
-
-      // 5) Neutral map object snap
-      const nearObj = this.lastSnapshot.map.mapObjects
-        .filter((o) => Math.hypot(o.x - pt.x, o.z - pt.z) <= o.captureRadius + 2.0)
-        .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
-      if (nearObj) {
-        const def = MAP_OBJECT_MAP[nearObj.kind];
-        return {
-          mode: 'rally',
-          color: 0xfbbf24,
-          radius: nearObj.captureRadius,
-          x: nearObj.x,
-          z: nearObj.z,
-          targetId: nearObj.id,
-          targetKind: 'map_object',
-          label: `🚩 СБОР: ${def?.shortName ?? 'Объект'}`,
-          sub: '+25% скор., захват до 100% → возврат к маршруту',
-        };
-      }
-
-      // 6) Central Obelisk capture snap
-      const ob = this.lastSnapshot.map.obeliskPos;
-      const obR = this.lastSnapshot.map.obeliskCaptureRadius;
-      if (Math.hypot(pt.x - ob.x, pt.z - ob.z) <= obR) {
-        return {
-          mode: 'rally',
-          color: 0x38bdf8,
-          radius: obR,
-          x: ob.x,
-          z: ob.z,
-          label: '🚩 СБОР: Обелиск',
-          sub: '+25% скор., захват до 100% → возврат к маршруту',
-        };
-      }
+    // 3) Own castle -> retreat & guard
+    const ownCastle = this.lastBattleFrame.castles.find((c) => c.alive && c.playerIndex === selfIdx);
+    if (ownCastle && Math.hypot(ownCastle.x - pt.x, ownCastle.z - pt.z) <= 9.0) {
+      return { x: ownCastle.x, z: ownCastle.z, targetId: ownCastle.id, targetKind: 'own_castle' };
     }
 
-    return {
-      mode: 'rally',
-      color: 0xfbbf24,
-      radius: 6.0,
-      x: pt.x,
-      z: pt.z,
-      label: '🚩 СБОР: Атака-марш',
-      sub: '+25% скор., дерутся с врагами по пути',
-    };
+    // 4) Enemy tower -> siege
+    const nearTower = this.lastBattleFrame.towers
+      .filter((t) => t.alive && t.playerIndex !== selfIdx && Math.hypot(t.x - pt.x, t.z - pt.z) <= 4.8)
+      .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+    if (nearTower) {
+      return { x: nearTower.x, z: nearTower.z, targetId: nearTower.id, targetKind: 'tower' };
+    }
+
+    // 5) Enemy castle -> siege (auto-redirects to tower if still alive)
+    const nearCastle = this.lastBattleFrame.castles
+      .filter((c) => c.alive && c.playerIndex !== selfIdx && Math.hypot(c.x - pt.x, c.z - pt.z) <= 8.0)
+      .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+    if (nearCastle) {
+      return { x: nearCastle.x, z: nearCastle.z, targetId: nearCastle.id, targetKind: 'castle' };
+    }
+
+    // 6) Neutral map object proximity snap
+    const nearObj = this.lastSnapshot.map.mapObjects
+      .filter((o) => Math.hypot(o.x - pt.x, o.z - pt.z) <= o.captureRadius + 1.5)
+      .sort((a, b) => Math.hypot(a.x - pt.x, a.z - pt.z) - Math.hypot(b.x - pt.x, b.z - pt.z))[0];
+    if (nearObj) {
+      return { x: nearObj.x, z: nearObj.z, targetId: nearObj.id, targetKind: 'map_object' };
+    }
+
+    // 7) Obelisk proximity snap
+    const ob = this.lastSnapshot.map.obeliskPos;
+    if (Math.hypot(ob.x - pt.x, ob.z - pt.z) <= this.lastSnapshot.map.obeliskCaptureRadius + 1.5) {
+      return { x: ob.x, z: ob.z, targetKind: 'obelisk' };
+    }
+
+    // 8) Empty ground -> patrol
+    return { x: pt.x, z: pt.z, targetKind: 'ground' };
   }
 
   public triggerEmoteDance(playerIndex: number, danceIndex: number, phrase: string): void {
@@ -470,12 +402,14 @@ export class SceneManager {
     }
   }
 
-  public applyBattleFrame(frame: BattleFrame): void {
+  public applyBattleFrame(frame: BattleFrame, selectedSquadId?: SquadId | null): void {
+    if (selectedSquadId !== undefined) this.battleSelectedSquadId = selectedSquadId;
     this.lastBattleFrame = frame;
     this.castles.syncFromBattleFrame(frame);
     this.newYear?.syncFromBattleFrame(frame);
-    this.units.syncBattleFrame(frame);
+    this.units.syncBattleFrame(frame, this.battleSelectedSquadId);
     this.effects.syncBattleFrame(frame);
+    this.mapMesh.updateBattleSquadVisuals(this.lastSnapshot, frame, this.battleSelectedSquadId, this.timeSec);
     this.mapMesh.updateSuddenDeath(frame.suddenDeathActive, frame.suddenDeathRadius);
 
     this.obeliskState = {
@@ -800,7 +734,7 @@ export class SceneManager {
     this.lastSnapshot = null;
     this.lastBattleFrame = null;
     this.selectedHeroUids.clear();
-    this.appendWaypointMode = false;
+    this.battleSelectedSquadId = null;
     this.isBoxSelecting = false;
     this.boxSelectEl.style.display = 'none';
     this.dragHeroUid = null;
@@ -808,6 +742,7 @@ export class SceneManager {
     this.effects.clearAll();
     this.floatingText.clear();
     this.mapMesh.setSlotsVisible(false, null);
+    this.mapMesh.updateBattleSquadVisuals(null, null, null, 0);
     this.mapMesh.updateSuddenDeath(false, 52);
     this.callbacks.onHoverUnit?.(null, 0, 0);
     this.callbacks.onHoverMapObject?.(null, 0, 0);
@@ -888,19 +823,6 @@ export class SceneManager {
 
       if (isPrimaryClick) {
         if (this.targetingMode) {
-          if (this.targetingMode.kind === 'horn') {
-            const res = this.resolveHornHover(e.clientX, e.clientY);
-            if (res) {
-              this.callbacks.onClickGround(
-                res.x,
-                res.z,
-                res.targetId && res.targetKind
-                  ? { targetId: res.targetId, targetKind: res.targetKind }
-                  : undefined,
-              );
-            }
-            return;
-          }
           const pt = this.raycastGround();
           if (pt) this.callbacks.onClickGround(pt.x, pt.z);
           return;
@@ -1017,26 +939,37 @@ export class SceneManager {
         return;
       }
 
-      // Short RMB in Planning: assign WP1 (or Shift+RMB / appendMode -> WP2) OR right-click own hero to bench
+      // Short RMB in Planning: set starting order for selected squad OR right-click own hero to bench
       if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'PLANNING' && this.lastSnapshot) {
-        const wantAppend = e.shiftKey || this.appendWaypointMode;
-        if (!wantAppend) {
-          this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-          const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
-          if (ownHits.length > 0) {
-            const data = ownHits[0].object.userData as { heroUid?: string };
-            if (data.heroUid) {
-              this.callbacks.onRightClickHero?.(data.heroUid);
-              this.isPanDragging = false;
-              return;
-            }
+        this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+        const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
+        if (ownHits.length > 0) {
+          const data = ownHits[0].object.userData as { heroUid?: string };
+          if (data.heroUid) {
+            this.callbacks.onRightClickHero?.(data.heroUid);
+            this.isPanDragging = false;
+            return;
           }
         }
         if (this.selectedHeroUids.size > 0) {
           const target = this.resolveWaypointUnderCursor();
           if (target) {
-            this.callbacks.onRightClickWaypoint?.(target, wantAppend);
+            this.callbacks.onRightClickWaypoint?.(target, false);
           }
+        }
+        this.isPanDragging = false;
+        return;
+      }
+
+      // Short RMB in Battle: contextual order for selected squad
+      if (this.isPanDragging && !this.dragMoved && e.button === 2 && !this.targetingMode && this.currentPhase === 'BATTLE' && this.lastSnapshot && this.battleSelectedSquadId) {
+        const order = this.resolveBattleRightClickOrder(e.clientX, e.clientY);
+        if (order) {
+          this.callbacks.onRightClickBattleOrder?.(order.x, order.z, {
+            targetId: order.targetId,
+            targetKind: order.targetKind,
+            targetSquadId: order.targetSquadId,
+          });
         }
         this.isPanDragging = false;
         return;
@@ -1048,6 +981,10 @@ export class SceneManager {
           const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
           if (bHits.length > 0) {
             const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+            const hitSqId = bHits[0].object.userData.squadId as SquadId | null | undefined;
+            if (info && !info.isEnemy && hitSqId) {
+              this.callbacks.onSelectBattleSquad?.(hitSqId);
+            }
             this.callbacks.onInspectUnit(info ?? null);
           } else {
             this.callbacks.onInspectUnit(null);
@@ -1126,23 +1063,6 @@ export class SceneManager {
         this.callbacks.onHoverUnit?.(null, 0, 0);
         this.callbacks.onHoverMapObject?.(null, 0, 0);
         dom.style.cursor = 'crosshair';
-        if (this.targetingMode.kind === 'horn') {
-          const res = this.resolveHornHover(e.clientX, e.clientY);
-          if (res) {
-            this.effects.setReticle(true, res.x, res.z, res.radius, res.color);
-            this.callbacks.onTargetingPreview?.({
-              mode: res.mode,
-              label: res.label,
-              sub: res.sub,
-              x: e.clientX,
-              y: e.clientY,
-            });
-          } else {
-            this.effects.setReticle(false);
-            this.callbacks.onTargetingPreview?.(null);
-          }
-          return;
-        }
         this.callbacks.onTargetingPreview?.(null);
         const pt = this.raycastGround();
         if (pt) this.effects.setReticle(true, pt.x, pt.z, this.targetingMode.radius, this.targetingMode.color);
@@ -1275,21 +1195,12 @@ export class SceneManager {
 
     if (best) return (best as { target: WaypointTarget }).target;
 
-    // Fallback: closest major landmark
-    consider({ kind: 'obelisk' }, obDist * 0.9);
-    for (const o of this.lastSnapshot.map.mapObjects) {
-      consider({ kind: 'map_object', objectId: o.id }, Math.hypot(pt.x - o.x, pt.z - o.z));
-    }
-    for (const c of this.lastSnapshot.map.corners) {
-      const pl = this.lastSnapshot.players.find((p) => p.playerIndex === c.playerIndex);
-      if (pl && !pl.alive) continue;
-      const d = Math.hypot(pt.x - c.castlePos.x, pt.z - c.castlePos.z);
-      consider(
-        c.playerIndex === selfIdx ? { kind: 'guard' } : { kind: 'castle', playerIndex: c.playerIndex },
-        d,
-      );
-    }
-    return best ? (best as { target: WaypointTarget }).target : { kind: 'obelisk' };
+    // Empty ground -> patrol position for the squad
+    return {
+      kind: 'position',
+      x: Math.round(pt.x * 100) / 100,
+      z: Math.round(pt.z * 100) / 100,
+    };
   }
 
   private updateMouseNdc(clientX: number, clientY: number): void {
@@ -1379,6 +1290,12 @@ export class SceneManager {
       this.currentYaw,
       this.mapObjectStatesLive,
       this.playerIndexById,
+    );
+    this.mapMesh.updateBattleSquadVisuals(
+      this.lastSnapshot,
+      this.lastBattleFrame,
+      this.battleSelectedSquadId,
+      this.timeSec,
     );
     this.units.interpolate(dt, this.timeSec, this.camera.quaternion, this.currentYaw);
     this.castles.update(dt, this.timeSec, this.camera.quaternion, this.currentYaw);

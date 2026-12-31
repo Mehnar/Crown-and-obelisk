@@ -1,7 +1,8 @@
 import { BALANCE, HEROES, HERO_MAP } from '@crown/data';
 import type { BranchKey, HeroTier, StarLevel } from '@crown/data';
+import { slotIndexToSquadId } from './map.js';
 import type { SeededRng } from './rng.js';
-import type { CommandResult, HeroInstance, MatchState, PlayerState } from './types.js';
+import type { CommandResult, HeroInstance, MatchState, PlayerState, SquadId } from './types.js';
 
 export function createInitialPool(): Record<string, number> {
   const pool: Record<string, number> = {};
@@ -113,13 +114,19 @@ export function buyHeroFromShop(
   let targetBench: number | null = null;
 
   if (fieldCount < maxField) {
-    targetSlot = findFreeFieldSlot(player);
+    targetSlot = findFreeFieldSlot(player, undefined, def.stats.range <= 3.5);
   } else {
     targetBench = findFreeBenchSlot(player);
     if (targetBench === null && !willMergeImmediately) {
       return { ok: false, error: 'Нет свободного места на поле и в резерве (7).' };
     }
   }
+
+  const assignedSquad = targetSlot !== null ? slotIndexToSquadId(targetSlot) : null;
+  const startOrder =
+    assignedSquad !== null
+      ? player.squadOrders?.[assignedSquad] ?? { kind: 'obelisk' as const }
+      : { kind: 'obelisk' as const };
 
   state.uidCounter += 1;
   const hero: HeroInstance = {
@@ -129,8 +136,8 @@ export function buyHeroFromShop(
     slotIndex: targetSlot,
     benchIndex: targetBench,
     route: 'center',
-    waypoints: [{ kind: 'obelisk' }],
-    squadId: null,
+    waypoints: [{ ...startOrder }],
+    squadId: assignedSquad,
     tier2Branch: null,
     tier3Branch: null,
     artifactId: null,
@@ -227,6 +234,11 @@ export function resolveAutoMerges(player: PlayerState): string[] {
       if (survivor.slotIndex === null) {
         survivor.squadId = null;
         survivor.purchasedThisRound = true;
+      } else {
+        const sqId = slotIndexToSquadId(survivor.slotIndex);
+        survivor.squadId = sqId;
+        const order = player.squadOrders?.[sqId] ?? { kind: 'obelisk' };
+        survivor.waypoints = [{ ...order }];
       }
 
       player.lastMergedUid = survivor.uid;
@@ -267,10 +279,23 @@ export function sellPlayerHero(
   return { ok: true };
 }
 
-export function findFreeFieldSlot(player: PlayerState): number | null {
+export function findFreeFieldSlot(
+  player: PlayerState,
+  preferredSquadId?: SquadId,
+  preferFront = true,
+): number | null {
   const used = new Set(player.heroes.filter((h) => h.slotIndex !== null).map((h) => h.slotIndex!));
-  for (let i = 0; i < BALANCE.fieldSlotsCount; i++) {
-    if (!used.has(i)) return i;
+  const squadOrder: SquadId[] = preferredSquadId
+    ? [preferredSquadId, ...([2, 1, 3] as SquadId[]).filter((s) => s !== preferredSquadId)]
+    : [2, 1, 3];
+  for (const sq of squadOrder) {
+    const base = (sq - 1) * 5;
+    const front = [base, base + 1];
+    const back = [base + 2, base + 3, base + 4];
+    const slots = preferFront ? [...front, ...back] : [...back, ...front];
+    for (const s of slots) {
+      if (!used.has(s)) return s;
+    }
   }
   return null;
 }

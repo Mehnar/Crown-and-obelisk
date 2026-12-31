@@ -1,12 +1,16 @@
 import type { CitadelFactionId, ClassId } from '@crown/data';
 import type { SquadId } from '../clientTypes.js';
 
-export const SQUAD_IDS: SquadId[] = [1, 2, 3, 4];
+export const SQUAD_IDS: SquadId[] = [1, 2, 3];
+export const SQUAD_NAMES: Record<SquadId, string> = {
+  1: 'Левый',
+  2: 'Центр',
+  3: 'Правый',
+};
 export const SQUAD_COLORS: Record<SquadId, string> = {
   1: '#38bdf8',
-  2: '#f59e0b',
+  2: '#fbbf24',
   3: '#c084fc',
-  4: '#4ade80',
 };
 
 export function factionIcon(faction: CitadelFactionId, size = 14): string {

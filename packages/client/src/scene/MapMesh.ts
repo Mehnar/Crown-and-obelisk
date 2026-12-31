@@ -1,20 +1,48 @@
 import * as THREE from 'three';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
-import type { ArenaMap, ClientSnapshot, MapObjectRuntimeState, Vec2 } from '../clientTypes.js';
+import type { ArenaMap, BattleFrame, ClientSnapshot, MapObjectRuntimeState, SquadId, Vec2 } from '../clientTypes.js';
 type ArenaHexTile = ArenaMap['hexTiles'][number];
 import { clearAndDisposeGroup } from './dispose.js';
-import { LAYER_OVERLAY } from './SpriteRig.js';
+import { LAYER_OVERLAY, LAYER_WORLD } from './SpriteRig.js';
 import { computeClientPreviewPath } from './hexPathPreview.js';
 import { buildHexBridges } from './BridgeBuilder.js';
 import { NEW_YEAR_EVENT_ENABLED } from './newYear/config.js';
 import {
   createPerimeterFillGeometry,
   createPerimeterOutlineGeometry,
+  getHexClusterPerimeter,
   getNineteenHexPerimeter,
   getSevenHexPerimeter,
   getSingleHexPerimeter,
 } from './hexPerimeter.js';
+
+const SQUAD_COLORS_NUM: Record<SquadId, number> = {
+  1: 0x38bdf8,
+  2: 0xfbbf24,
+  3: 0xc084fc,
+};
+const SQUAD_COLORS_CSS: Record<SquadId, string> = {
+  1: '#38bdf8',
+  2: '#fbbf24',
+  3: '#c084fc',
+};
+const SQUAD_ZONE_NAMES: Record<SquadId, string> = {
+  1: 'Отряд 1',
+  2: 'Отряд 2',
+  3: 'Отряд 3',
+};
+
+interface BattleSquadVisual {
+  line: THREE.Line;
+  lineGeo: THREE.BufferGeometry;
+  lineMat: THREE.LineBasicMaterial;
+  flagSprite: THREE.Sprite;
+  holdRing: THREE.Mesh;
+  holdMat: THREE.MeshBasicMaterial;
+  idleRing: THREE.Mesh;
+  idleMat: THREE.MeshBasicMaterial;
+}
 
 const ENV_SPRITE_VERSION = 'hex3';
 
@@ -771,8 +799,11 @@ export class MapMesh {
   private slotsGroup = new THREE.Group();
   private arrowsGroup = new THREE.Group();
   private movePreviewGroup = new THREE.Group();
+  private battleSquadsGroup = new THREE.Group();
   private cloudsGroup = new THREE.Group();
-  private slotMeshes: Array<{ slotIndex: number; mesh: THREE.Mesh; ring: THREE.Mesh }> = [];
+  private slotMeshes: Array<{ slotIndex: number; squadId: SquadId; mesh: THREE.Mesh; ring: THREE.Mesh }> = [];
+  private squadZoneLabels = new Map<SquadId, { sprite: THREE.Sprite; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; lastText: string }>();
+  private battleSquadVisuals = new Map<SquadId, BattleSquadVisual>();
   private selectedSlotIndex: number | null = null;
   private hoveredSlotIndex: number | null = null;
   private placementReady = false;
@@ -803,7 +834,78 @@ export class MapMesh {
     this.group.add(this.slotsGroup);
     this.group.add(this.arrowsGroup);
     this.group.add(this.movePreviewGroup);
+    this.group.add(this.battleSquadsGroup);
     this.group.add(this.cloudsGroup);
+
+    // Pre-allocate O(1) reusable battle visuals for squads 1..3
+    const sharedHoldRingGeo = new THREE.RingGeometry(0.94, 1.0, 48);
+    sharedHoldRingGeo.rotateX(-Math.PI / 2);
+    const sharedIdleRingGeo = new THREE.RingGeometry(1.15, 1.75, 32);
+    sharedIdleRingGeo.rotateX(-Math.PI / 2);
+    for (const sqId of [1, 2, 3] as SquadId[]) {
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      const lineMat = new THREE.LineBasicMaterial({
+        color: SQUAD_COLORS_NUM[sqId],
+        transparent: true,
+        opacity: 0.72,
+        depthTest: false,
+      });
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.layers.set(LAYER_OVERLAY);
+      line.visible = false;
+      this.battleSquadsGroup.add(line);
+
+      const flagSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: getBadgeTexture(String(sqId), SQUAD_COLORS_CSS[sqId]),
+          transparent: true,
+          depthTest: false,
+        }),
+      );
+      flagSprite.scale.set(2.3, 2.3, 1);
+      flagSprite.layers.set(LAYER_OVERLAY);
+      flagSprite.visible = false;
+      this.battleSquadsGroup.add(flagSprite);
+
+      const holdMat = new THREE.MeshBasicMaterial({
+        color: SQUAD_COLORS_NUM[sqId],
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const holdRing = new THREE.Mesh(sharedHoldRingGeo, holdMat);
+      holdRing.position.y = 0.15;
+      holdRing.layers.set(LAYER_WORLD);
+      holdRing.visible = false;
+      this.battleSquadsGroup.add(holdRing);
+
+      const idleMat = new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const idleRing = new THREE.Mesh(sharedIdleRingGeo, idleMat);
+      idleRing.position.y = 0.24;
+      idleRing.layers.set(LAYER_OVERLAY);
+      idleRing.visible = false;
+      this.battleSquadsGroup.add(idleRing);
+
+      this.battleSquadVisuals.set(sqId, {
+        line,
+        lineGeo,
+        lineMat,
+        flagSprite,
+        holdRing,
+        holdMat,
+        idleRing,
+        idleMat,
+      });
+    }
+    this.battleSquadsGroup.visible = false;
 
     // Overcast twilight sky dome
     const skyGeo = new THREE.SphereGeometry(280, 24, 16);
@@ -1311,6 +1413,7 @@ export class MapMesh {
   private rebuildSlots(map: ArenaMap, selfPlayerIndex: number): void {
     clearAndDisposeGroup(this.slotsGroup);
     this.slotMeshes = [];
+    this.squadZoneLabels.clear();
     const corner = map.corners[selfPlayerIndex];
     if (!corner) return;
 
@@ -1318,27 +1421,71 @@ export class MapMesh {
     const innerRingR = map.hexRadius * 0.81;
     const outerRingR = map.hexRadius * 0.92;
 
-    for (const slot of corner.slots) {
-      const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(fillR, 6),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, side: THREE.DoubleSide }),
-      );
-      disc.rotation.x = -Math.PI / 2;
-      disc.rotation.z = Math.PI / 6;
-      disc.position.set(slot.x, 0.09, slot.z);
-      disc.userData = { isSlot: true, slotIndex: slot.slotIndex };
-      this.slotsGroup.add(disc);
+    for (const sqId of [1, 2, 3] as SquadId[]) {
+      const sqSlots = corner.slots.filter((s) => s.squadId === sqId);
+      if (sqSlots.length === 0) continue;
+      const sqColor = SQUAD_COLORS_NUM[sqId];
+      const sqCss = SQUAD_COLORS_CSS[sqId];
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(innerRingR, outerRingR, 6),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.rotation.z = Math.PI / 6;
-      ring.position.set(slot.x, 0.11, slot.z);
-      this.slotsGroup.add(ring);
+      // Colored hex discs & rings per slot
+      for (const slot of sqSlots) {
+        const disc = new THREE.Mesh(
+          new THREE.CircleGeometry(fillR, 6),
+          new THREE.MeshBasicMaterial({ color: sqColor, transparent: true, opacity: 0.14, side: THREE.DoubleSide }),
+        );
+        disc.rotation.x = -Math.PI / 2;
+        disc.rotation.z = Math.PI / 6;
+        disc.position.set(slot.x, 0.09, slot.z);
+        disc.userData = { isSlot: true, slotIndex: slot.slotIndex, squadId: sqId };
+        this.slotsGroup.add(disc);
 
-      this.slotMeshes.push({ slotIndex: slot.slotIndex, mesh: disc, ring });
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(innerRingR, outerRingR, 6),
+          new THREE.MeshBasicMaterial({ color: sqColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.rotation.z = Math.PI / 6;
+        ring.position.set(slot.x, 0.11, slot.z);
+        this.slotsGroup.add(ring);
+
+        this.slotMeshes.push({ slotIndex: slot.slotIndex, squadId: sqId, mesh: disc, ring });
+      }
+
+      // Outer 5-hex cluster perimeter outline — centered around centroid BEFORE scaling!
+      const cx = sqSlots.reduce((a, s) => a + s.x, 0) / sqSlots.length;
+      const cz = sqSlots.reduce((a, s) => a + s.z, 0) / sqSlots.length;
+      const axialCoords = sqSlots.map((s) => [s.q ?? 0, s.r ?? 0] as const);
+      const rawPerim = getHexClusterPerimeter(axialCoords, map.hexRadius);
+      if (rawPerim.length >= 3) {
+        const centeredPts = rawPerim.map(([px, pz]) => [px - cx, pz - cz] as [number, number]);
+        const outline = new THREE.Mesh(
+          createPerimeterOutlineGeometry(centeredPts, 1.03, 0.96),
+          new THREE.MeshBasicMaterial({
+            color: sqColor,
+            transparent: true,
+            opacity: 0.85,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        outline.position.set(cx, 0.125, cz);
+        this.slotsGroup.add(outline);
+      }
+
+      // Floating squad zone label sprite above the zone
+      const labelText = `${SQUAD_ZONE_NAMES[sqId]} • 0/${BALANCE.maxSquadSize}`;
+      const labelSprite = createObjectLabelSprite(labelText, sqCss);
+      labelSprite.scale.set(7.4, 1.42, 1);
+      labelSprite.position.set(cx, 0.9, cz - map.hexRadius * 1.65);
+      labelSprite.layers.set(LAYER_OVERLAY);
+      this.slotsGroup.add(labelSprite);
+      const mat = labelSprite.material as THREE.SpriteMaterial;
+      this.squadZoneLabels.set(sqId, {
+        sprite: labelSprite,
+        canvas: mat.userData.labelCanvas as HTMLCanvasElement,
+        tex: mat.userData.ownedTexture as THREE.CanvasTexture,
+        lastText: labelText,
+      });
     }
     this.refreshSlotVisuals();
   }
@@ -1379,6 +1526,7 @@ export class MapMesh {
       const isSelected = s.slotIndex === this.selectedSlotIndex;
       const isHovered = s.slotIndex === this.hoveredSlotIndex;
       const isOccupied = this.occupiedSlots.has(s.slotIndex);
+      const sqColor = SQUAD_COLORS_NUM[s.squadId];
       const fMat = s.mesh.material as THREE.MeshBasicMaterial;
       const rMat = s.ring.material as THREE.MeshBasicMaterial;
       if (isHovered && this.placementReady) {
@@ -1399,15 +1547,15 @@ export class MapMesh {
           rMat.opacity = 1.0;
         }
       } else if (isSelected) {
-        fMat.color.setHex(0x38bdf8);
+        fMat.color.setHex(sqColor);
         fMat.opacity = 0.42;
         rMat.color.setHex(0xfde047);
         rMat.opacity = 1.0;
       } else if (this.fieldIsFull) {
         if (this.benchPlacementActive && isOccupied) {
-          fMat.color.setHex(0x38bdf8);
-          fMat.opacity = 0.14;
-          rMat.color.setHex(0x38bdf8);
+          fMat.color.setHex(sqColor);
+          fMat.opacity = 0.16;
+          rMat.color.setHex(sqColor);
           rMat.opacity = 0.72;
         } else if (!isOccupied) {
           fMat.color.setHex(0x94a3b8);
@@ -1415,25 +1563,25 @@ export class MapMesh {
           rMat.color.setHex(0x94a3b8);
           rMat.opacity = 0.32;
         } else {
-          fMat.color.setHex(0x94a3b8);
-          fMat.opacity = 0.08;
-          rMat.color.setHex(0x94a3b8);
+          fMat.color.setHex(sqColor);
+          fMat.opacity = 0.09;
+          rMat.color.setHex(sqColor);
           rMat.opacity = 0.45;
         }
       } else if (this.placementReady) {
-        fMat.color.setHex(0xfbbf24);
+        fMat.color.setHex(sqColor);
         fMat.opacity = 0.24;
-        rMat.color.setHex(0xfde047);
+        rMat.color.setHex(sqColor);
         rMat.opacity = 0.85;
       } else if (isHovered) {
-        fMat.color.setHex(0xfbbf24);
-        fMat.opacity = 0.22;
+        fMat.color.setHex(sqColor);
+        fMat.opacity = 0.24;
         rMat.color.setHex(0xfde68a);
-        rMat.opacity = 0.8;
+        rMat.opacity = 0.86;
       } else {
-        fMat.color.setHex(0xfbbf24);
+        fMat.color.setHex(sqColor);
         fMat.opacity = 0.12;
-        rMat.color.setHex(0xfbbf24);
+        rMat.color.setHex(sqColor);
         rMat.opacity = 0.56;
       }
     }
@@ -1496,6 +1644,9 @@ export class MapMesh {
     if (wp.kind === 'castle') {
       const c = snapshot.map.corners[wp.playerIndex];
       if (c) return { x: c.castlePos.x, z: c.castlePos.z, ringR: 4.5 };
+    }
+    if (wp.kind === 'position') {
+      return { x: wp.x, z: wp.z, ringR: BALANCE.commandOrders.patrolRadius };
     }
     return { x: 0, z: 0, ringR: snapshot.map.obeliskCaptureRadius };
   }
@@ -1565,11 +1716,12 @@ export class MapMesh {
       (o) => o.kind === 'magic_carpet' && o.ownerPlayerId === snapshot.self.id,
     );
     const selKey = [...selectedHeroUids].sort().join(',');
+    const squadOrdersKey = JSON.stringify(snapshot.self.squadOrders ?? {});
     const newKey =
-      `${snapshot.map.seed}|${snapshot.round}|${snapshot.self.playerIndex}|${ownsCarpet ? 1 : 0}|${selKey}|` +
+      `${snapshot.map.seed}|${snapshot.round}|${snapshot.self.playerIndex}|${ownsCarpet ? 1 : 0}|${selKey}|${squadOrdersKey}|` +
       snapshot.self.heroes
         .filter((s) => s.slotIndex !== null)
-        .map((s) => `${s.uid}:${s.slotIndex}:${s.purchasedThisRound ? 1 : 0}:${JSON.stringify(s.waypoints ?? [])}`)
+        .map((s) => `${s.uid}:${s.slotIndex}:${s.squadId ?? ''}`)
         .join(',');
     if (newKey === this.routesKey) return;
     this.routesKey = newKey;
@@ -1580,171 +1732,218 @@ export class MapMesh {
     const corner = snapshot.map.corners[snapshot.self.playerIndex];
     if (!corner) return;
 
-    const drawnBadges = new Set<string>();
-    const drawnNewRings = new Set<string>();
+    // 1 clean tactical arrow + numbered flag per occupied squad zone (1..3)
+    for (const sqId of [1, 2, 3] as SquadId[]) {
+      const sqSlots = corner.slots.filter((s) => s.squadId === sqId);
+      const members = snapshot.self.heroes.filter(
+        (h) => h.slotIndex !== null && (h.squadId ?? (h.slotIndex < 5 ? 1 : h.slotIndex < 10 ? 2 : 3)) === sqId,
+      );
 
-    for (const h of snapshot.self.heroes) {
-      if (h.slotIndex === null) continue;
-      const slot = corner.slots[h.slotIndex];
-      const def = HERO_MAP[h.defId];
-      if (!slot || !def) continue;
-
-      const isSelected = selectedHeroUids.has(h.uid);
-      const isNewUnit = Boolean(h.purchasedThisRound);
-      const isFlying = def.movementType === 'flying' || ownsCarpet;
-      const wps: WaypointTarget[] =
-        h.waypoints && h.waypoints.length > 0 ? h.waypoints.slice(0, BALANCE.maxWaypoints) : [{ kind: 'obelisk' }];
-
-      const WP_COLORS = [0xfbbf24, 0xe879f9, 0x38bdf8, 0x4ade80] as const;
-      const WP_HEX = ['#fbbf24', '#e879f9', '#38bdf8', '#4ade80'] as const;
-
-      let curX = slot.x;
-      let curZ = slot.z;
-
-      for (let wi = 0; wi < wps.length; wi++) {
-        const wp = wps[wi];
-        const target = this.resolveWpPos(snapshot, wp);
-        const color = isNewUnit
-          ? wi === 0
-            ? 0xff5e1a
-            : 0xff9f1c
-          : wi === 0
-            ? isFlying
-              ? 0x38bdf8
-              : WP_COLORS[0]
-            : WP_COLORS[wi % WP_COLORS.length];
-        const opacity = isNewUnit ? 0.98 : isSelected ? 0.96 : 0.48;
-
-        const pts: Vec2[] = isFlying
-          ? [{ x: curX, z: curZ }, { x: target.x, z: target.z }]
-          : computeClientPreviewPath(snapshot.map, curX, curZ, target.x, target.z);
-
-        const segMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-        if (isNewUnit) {
-          segMat.userData.baseOpacity = 0.98;
-          this.newUnitArrowMats.push(segMat);
+      // Keep floating zone header count in sync
+      const lbl = this.squadZoneLabels.get(sqId);
+      if (lbl) {
+        const nextText = `${SQUAD_ZONE_NAMES[sqId]} • ${members.length}/${BALANCE.maxSquadSize}`;
+        if (nextText !== lbl.lastText) {
+          lbl.lastText = nextText;
+          drawObjLabelCanvas(lbl.canvas, nextText, SQUAD_COLORS_CSS[sqId]);
+          lbl.tex.needsUpdate = true;
         }
-        const segLenTotal = pts.reduce(
-          (acc, p, idx) => (idx === 0 ? 0 : acc + Math.hypot(p.x - pts[idx - 1].x, p.z - pts[idx - 1].z)),
-          0,
+      }
+
+      if (members.length === 0 || sqSlots.length === 0) continue;
+
+      const isSelected = members.some((m) => selectedHeroUids.has(m.uid));
+      const allFlying =
+        ownsCarpet || members.every((m) => HERO_MAP[m.defId]?.movementType === 'flying');
+      const cx = sqSlots.reduce((a, s) => a + s.x, 0) / sqSlots.length;
+      const cz = sqSlots.reduce((a, s) => a + s.z, 0) / sqSlots.length;
+      const order: WaypointTarget = snapshot.self.squadOrders?.[sqId] ?? { kind: 'obelisk' };
+      const target = this.resolveWpPos(snapshot, order);
+      const color = SQUAD_COLORS_NUM[sqId];
+      const cssColor = SQUAD_COLORS_CSS[sqId];
+      const opacity = isSelected ? 0.96 : 0.38;
+
+      const pts: Vec2[] = allFlying
+        ? [{ x: cx, z: cz }, { x: target.x, z: target.z }]
+        : computeClientPreviewPath(snapshot.map, cx, cz, target.x, target.z);
+
+      const segMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
+      if (isSelected) {
+        segMat.userData.baseOpacity = 0.96;
+        this.newUnitArrowMats.push(segMat);
+      }
+
+      const segLenTotal = pts.reduce(
+        (acc, p, idx) => (idx === 0 ? 0 : acc + Math.hypot(p.x - pts[idx - 1].x, p.z - pts[idx - 1].z)),
+        0,
+      );
+
+      if (isSelected && pts.length >= 2 && segLenTotal > 1.2) {
+        const ribbonMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        ribbonMat.userData.baseOpacity = 0.45;
+        this.newUnitArrowMats.push(ribbonMat);
+        const ribbon = new THREE.Mesh(
+          this.buildRouteRibbonGeo(pts, allFlying, 0.2, 0.28),
+          ribbonMat,
         );
+        this.arrowsGroup.add(ribbon);
+      }
 
-        if (isNewUnit && pts.length >= 2 && segLenTotal > 1.2) {
-          const ribbonMat = new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.62,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          });
-          ribbonMat.userData.baseOpacity = 0.62;
-          this.newUnitArrowMats.push(ribbonMat);
-          const ribbon = new THREE.Mesh(
-            this.buildRouteRibbonGeo(pts, isFlying, wi === 0 ? 0.2 : 0.24, 0.24),
-            ribbonMat,
-          );
-          this.arrowsGroup.add(ribbon);
-        }
-
-        if (segLenTotal > 2.2) {
-          const stepDist = isNewUnit ? 2.2 : isSelected ? 2.7 : 4.2;
-          let accum = stepDist * 0.6;
-          for (let si = 1; si < pts.length; si++) {
-            const a = pts[si - 1];
-            const b = pts[si];
-            const slen = Math.hypot(b.x - a.x, b.z - a.z);
-            if (slen < 0.1) continue;
-            const ang = Math.atan2(b.x - a.x, b.z - a.z);
-            let along = accum;
-            while (along < slen - 0.8) {
-              const t = along / slen;
-              const px = a.x + (b.x - a.x) * t;
-              const pz = a.z + (b.z - a.z) * t;
-              const py = isFlying
-                ? 0.9 + Math.sin(Math.min(1, t) * Math.PI) * 1.45
-                : wi === 0 ? 0.28 : 0.34;
-              const cone = new THREE.Mesh(
-                new THREE.ConeGeometry(
-                  isNewUnit ? 0.54 : isSelected ? 0.44 : 0.32,
-                  isNewUnit ? 1.24 : isSelected ? 1.0 : 0.72,
-                  3,
-                ),
-                segMat,
-              );
-              cone.scale.set(1.0, 1.0, 0.32);
-              cone.rotation.x = Math.PI / 2;
-              cone.rotation.z = -ang;
-              cone.position.set(px, py, pz);
-              this.arrowsGroup.add(cone);
-              along += stepDist;
-            }
-            accum = Math.max(0.4, along - slen);
-          }
-        }
-
-        // Bright glowing target ring for new units even when unselected
-        if (isNewUnit && !isSelected) {
-          const nk = `${wi}:${Math.round(target.x)}:${Math.round(target.z)}`;
-          if (!drawnNewRings.has(nk)) {
-            drawnNewRings.add(nk);
-            const newRingMat = new THREE.MeshBasicMaterial({
-              color: 0xff6b1a,
-              transparent: true,
-              opacity: 0.88,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            });
-            newRingMat.userData.baseOpacity = 0.88;
-            this.newUnitArrowMats.push(newRingMat);
-            const newRing = new THREE.Mesh(
-              new THREE.RingGeometry(Math.max(1.25, target.ringR - 0.45), Math.max(1.75, target.ringR + 0.22), 32),
-              newRingMat,
+      if (segLenTotal > 2.2) {
+        const stepDist = isSelected ? 2.4 : 4.2;
+        let accum = stepDist * 0.5;
+        for (let si = 1; si < pts.length; si++) {
+          const a = pts[si - 1];
+          const b = pts[si];
+          const slen = Math.hypot(b.x - a.x, b.z - a.z);
+          if (slen < 0.1) continue;
+          const ang = Math.atan2(b.x - a.x, b.z - a.z);
+          let along = accum;
+          while (along < slen - 0.8) {
+            const t = along / slen;
+            const px = a.x + (b.x - a.x) * t;
+            const pz = a.z + (b.z - a.z) * t;
+            const py = allFlying ? 0.95 + Math.sin(Math.min(1, t) * Math.PI) * 1.4 : 0.3;
+            const cone = new THREE.Mesh(
+              new THREE.ConeGeometry(isSelected ? 0.52 : 0.36, isSelected ? 1.2 : 0.82, 3),
+              segMat,
             );
-            newRing.rotation.x = -Math.PI / 2;
-            newRing.position.set(target.x, 0.18 + wi * 0.04, target.z);
-            this.arrowsGroup.add(newRing);
+            cone.scale.set(1.0, 1.0, 0.34);
+            cone.rotation.x = Math.PI / 2;
+            cone.rotation.z = -ang;
+            cone.position.set(px, py, pz);
+            this.arrowsGroup.add(cone);
+            along += stepDist;
           }
+          accum = Math.max(0.4, along - slen);
         }
+      }
 
-        // Numbered ①..④ waypoint ring & sprite badge for selected heroes
-        if (isSelected) {
-          const bk = `${wi}:${Math.round(target.x)}:${Math.round(target.z)}`;
-          if (!drawnBadges.has(bk)) {
-            drawnBadges.add(bk);
-            const ringMat = new THREE.MeshBasicMaterial({
-              color,
-              transparent: true,
-              opacity: isNewUnit ? 0.92 : 0.78,
-              side: THREE.DoubleSide,
-            });
-            if (isNewUnit) {
-              ringMat.userData.baseOpacity = 0.92;
-              this.newUnitArrowMats.push(ringMat);
-            }
-            const ring = new THREE.Mesh(
-              new THREE.RingGeometry(Math.max(1.2, target.ringR - 0.5), Math.max(1.6, target.ringR + 0.1), 32),
-              ringMat,
-            );
-            ring.rotation.x = -Math.PI / 2;
-            ring.position.set(target.x, 0.16 + wi * 0.04, target.z);
-            this.arrowsGroup.add(ring);
+      // Target ring & numbered squad flag sprite
+      const ringMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: isSelected ? 0.9 : 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      if (isSelected) {
+        ringMat.userData.baseOpacity = 0.9;
+        this.newUnitArrowMats.push(ringMat);
+      }
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(Math.max(1.25, target.ringR - 0.45), Math.max(1.7, target.ringR + 0.15), 32),
+        ringMat,
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(target.x, 0.16 + sqId * 0.02, target.z);
+      this.arrowsGroup.add(ring);
 
-            const badge = new THREE.Sprite(
-              new THREE.SpriteMaterial({
-                map: getBadgeTexture(String(wi + 1), isNewUnit ? '#ff6b1a' : WP_HEX[wi % WP_HEX.length]),
-                transparent: true,
-                depthTest: false,
-              }),
-            );
-            badge.scale.set(2.2, 2.2, 1);
-            badge.position.set(target.x + (wi % 2 === 1 ? 1.6 : wi >= 2 ? -1.6 : 0), 3.4 + (wi >= 2 ? 0.5 : 0), target.z);
-            badge.layers.set(LAYER_OVERLAY);
-            this.arrowsGroup.add(badge);
-          }
-        }
+      const badge = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: getBadgeTexture(String(sqId), cssColor),
+          transparent: true,
+          opacity: isSelected ? 1.0 : 0.7,
+          depthTest: false,
+        }),
+      );
+      badge.scale.set(2.3, 2.3, 1);
+      badge.position.set(
+        target.x + (sqId === 1 ? -1.9 : sqId === 3 ? 1.9 : 0),
+        3.3 + (isSelected ? 0.35 : 0),
+        target.z,
+      );
+      badge.layers.set(LAYER_OVERLAY);
+      this.arrowsGroup.add(badge);
+    }
+  }
 
-        curX = target.x;
-        curZ = target.z;
+  public updateBattleSquadVisuals(
+    snapshot: ClientSnapshot | null,
+    frame: BattleFrame | null,
+    selectedSquadId: SquadId | null,
+    timeSec: number,
+  ): void {
+    if (!snapshot || !frame || snapshot.phase !== 'BATTLE') {
+      this.battleSquadsGroup.visible = false;
+      return;
+    }
+    this.battleSquadsGroup.visible = true;
+    const selfId = snapshot.self.id;
+    const squadsById = new Map<SquadId, NonNullable<BattleFrame['squads']>[number]>();
+    for (const s of frame.squads ?? []) {
+      if (s.playerId === selfId && s.aliveUnitCount > 0) squadsById.set(s.squadId, s);
+    }
+
+    for (const sqId of [1, 2, 3] as SquadId[]) {
+      const vis = this.battleSquadVisuals.get(sqId);
+      if (!vis) continue;
+      const sq = squadsById.get(sqId);
+      if (!sq) {
+        vis.line.visible = false;
+        vis.flagSprite.visible = false;
+        vis.holdRing.visible = false;
+        vis.idleRing.visible = false;
+        continue;
+      }
+
+      const isSelected = selectedSquadId === sqId;
+      const isAssist = sq.orderKind === 'assist_squad';
+      const colorHex = isAssist ? 0x34d399 : SQUAD_COLORS_NUM[sqId];
+      const tx = sq.holdX ?? sq.targetX;
+      const tz = sq.holdZ ?? sq.targetZ;
+      const dToOrder = Math.hypot(sq.targetX - sq.x, sq.targetZ - sq.z);
+
+      // Live order tether line (emerald for assist_squad)
+      const showLine = dToOrder > 1.8 && (isSelected || isAssist || sq.status === 'marching' || sq.status === 'retreating');
+      vis.line.visible = showLine;
+      if (showLine) {
+        const attr = vis.lineGeo.getAttribute('position') as THREE.BufferAttribute;
+        attr.setXYZ(0, sq.x, 0.35, sq.z);
+        attr.setXYZ(1, sq.targetX, 0.35, sq.targetZ);
+        attr.needsUpdate = true;
+        vis.lineMat.color.setHex(colorHex);
+        vis.lineMat.opacity = isSelected ? 0.92 : isAssist ? 0.72 : 0.34;
+      }
+
+      // Target flag sprite (hidden when standing right on top of holding anchor)
+      const showFlag = dToOrder > 2.4 || sq.status === 'marching' || sq.status === 'retreating';
+      vis.flagSprite.visible = showFlag;
+      if (showFlag) {
+        vis.flagSprite.position.set(sq.targetX, 3.0 + Math.sin(timeSec * 3.5 + sqId) * 0.14, sq.targetZ);
+        (vis.flagSprite.material as THREE.SpriteMaterial).opacity = isSelected ? 1.0 : 0.6;
+      }
+
+      // Patrol / Guard / Hold perimeter ring
+      const showHold =
+        sq.orderKind === 'patrol' ||
+        sq.orderKind === 'retreat' ||
+        sq.status === 'holding' ||
+        sq.status === 'idle';
+      vis.holdRing.visible = showHold;
+      if (showHold) {
+        const r = Math.max(2.5, sq.holdRadius || BALANCE.commandOrders.patrolRadius);
+        vis.holdRing.position.set(tx, 0.15, tz);
+        vis.holdRing.scale.set(r, r, 1);
+        vis.holdMat.color.setHex(colorHex);
+        const pulse = isSelected ? 0.62 + 0.24 * (0.5 + 0.5 * Math.sin(timeSec * 4.0)) : 0.28;
+        vis.holdMat.opacity = pulse;
+      }
+
+      // Gentle idle pulse ring at squad centroid
+      const showIdle = sq.status === 'idle';
+      vis.idleRing.visible = showIdle;
+      if (showIdle) {
+        const s = 1.0 + 0.6 * ((timeSec * 0.9 + sqId * 0.33) % 1);
+        vis.idleRing.position.set(sq.x, 0.24, sq.z);
+        vis.idleRing.scale.set(s, s, 1);
+        vis.idleMat.opacity = (1 - ((timeSec * 0.9 + sqId * 0.33) % 1)) * 0.72;
       }
     }
   }

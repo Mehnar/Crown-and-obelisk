@@ -110,13 +110,13 @@ describe('Unique-Hero Synergies, Doctrines, Auras & Routes', () => {
       202,
     );
     const p0 = engine.getPlayer('p0')!;
-    // Place on rightmost front slot (slotIndex 3, x > 0) but assign 'left' route!
+    // Place on right squad zone (slotIndex 10, x > 0) and order Squad 3 toward left neighbor castle!
     p0.heroes = [
       {
         uid: 'flanker',
         defId: 'light_griffin',
         star: 1,
-        slotIndex: 3,
+        slotIndex: 10,
         benchIndex: null,
         route: 'left',
         tier2Branch: null,
@@ -126,7 +126,8 @@ describe('Unique-Hero Synergies, Doctrines, Auras & Routes', () => {
         purchasedThisRound: false,
       },
     ];
-    expect(engine.state.map.corners[0].slots[3].x).toBeGreaterThan(0);
+    p0.squadOrders[3] = { kind: 'castle', playerIndex: left };
+    expect(engine.state.map.corners[0].slots[10].x).toBeGreaterThan(0);
 
     const rng = new SeededRng(202);
     const battle = createBattleState(1, engine.state.players, engine.state.map, rng);

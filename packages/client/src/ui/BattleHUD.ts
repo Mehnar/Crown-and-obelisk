@@ -1,10 +1,13 @@
 import { BALANCE, CITADEL_MAP, HERO_MAP, MAP_OBJECT_MAP, PLAYER_COLORS, SPELL_BY_FACTION, SYNERGY_MAP } from '@crown/data';
 import type { CitadelFactionId, ClassId, FactionId } from '@crown/data';
-import type { BattleFrame, ClientSnapshot, HeroDamageStat, LobbyState } from '../clientTypes.js';
-import { classIcon, factionIcon, mergeStars } from './icons.js';
+import type { BattleFrame, BattlePlayerControls, ClientSnapshot, CompactSquadFrame, HeroDamageStat, LobbyState, SquadId } from '../clientTypes.js';
+import { SQUAD_COLORS, SQUAD_IDS, classIcon, factionIcon, mergeStars } from './icons.js';
 
 export interface BattleHudCallbacks {
-  onSelectTargeting: (mode: 'horn' | 'spell' | null) => void;
+  onSelectSquad: (squadId: SquadId) => void;
+  onFocusSquad: (squadId: SquadId) => void;
+  onToggleSpell: () => void;
+  onEndBattleEarly: () => void;
   onRestart: () => void;
   onLeaveMatch?: () => void;
 }
@@ -19,9 +22,12 @@ export class BattleHUD {
   private cb: BattleHudCallbacks;
   private portraits: Record<string, string>;
   private logs: string[] = [];
-  private activeMode: 'horn' | 'spell' | null = null;
+  private activeSpellMode = false;
+  private selectedSquadId: SquadId | null = null;
   private lastControlsKey = '';
   private lastHudRefreshMs = 0;
+  private lastSquadClickMs = 0;
+  private lastSquadClickId: SquadId | null = null;
   private meterSuppressed = false;
 
   constructor(cb: BattleHudCallbacks, portraits: Record<string, string>) {
@@ -57,8 +63,12 @@ export class BattleHUD {
     return [this.obeliskEl, this.meterEl, this.barEl, this.logEl, this.summaryEl, this.gameoverEl];
   }
 
-  public setActiveMode(mode: 'horn' | 'spell' | null): void {
-    this.activeMode = mode;
+  public setActiveMode(mode: 'spell' | null): void {
+    this.activeSpellMode = mode === 'spell';
+  }
+
+  public setSelectedSquad(squadId: SquadId | null): void {
+    this.selectedSquadId = squadId;
   }
 
   public setMeterSuppressed(suppressed: boolean): void {
@@ -84,7 +94,8 @@ export class BattleHUD {
     this.logEl.style.display = 'none';
     this.summaryEl.style.display = 'none';
     this.gameoverEl.style.display = 'none';
-    this.activeMode = null;
+    this.activeSpellMode = false;
+    this.selectedSquadId = null;
     this.lastControlsKey = '';
     this.lastHudRefreshMs = 0;
     this.clearLogs();
@@ -104,17 +115,17 @@ export class BattleHUD {
       this.logEl.style.display = this.logs.length > 0 ? 'flex' : 'none';
       if (snapshot.self.alive) {
         this.barEl.style.display = 'flex';
-        this.renderControls(snapshot, snapshot.battleControls?.[snapshot.self.id] ?? null);
+        this.renderControls(snapshot, snapshot.battleControls?.[snapshot.self.id] ?? null, []);
       } else {
         this.barEl.style.display = 'none';
-        this.activeMode = null;
+        this.activeSpellMode = false;
       }
     } else {
       this.barEl.style.display = 'none';
       this.obeliskEl.style.display = 'none';
       this.meterEl.style.display = 'none';
       this.logEl.style.display = 'none';
-      this.activeMode = null;
+      this.activeSpellMode = false;
       this.lastControlsKey = '';
       this.lastHudRefreshMs = 0;
     }
@@ -237,7 +248,7 @@ export class BattleHUD {
     if (snapshot.phase !== 'BATTLE') return;
     if (snapshot.self.alive) {
       const ctrl = frame.controls[snapshot.self.id] ?? null;
-      this.renderControls(snapshot, ctrl);
+      this.renderControls(snapshot, ctrl, frame.squads ?? []);
     }
 
     // Throttle Obelisk & Damage Meter DOM updates to 4 Hz (250ms)
@@ -291,7 +302,10 @@ export class BattleHUD {
       }
       ${
         owner
-          ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;">⚡ Бафф: +${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон • +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада • +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор.</div>`
+          ? `<div style="font-size:10px;font-weight:700;color:#bae6fd;margin-top:2px;letter-spacing:0.02em;display:flex;justify-content:space-between;gap:8px;">
+              <span>⚡ +${Math.round(BALANCE.obeliskDmgBonus * 100)}% урон • +${Math.round(BALANCE.obeliskSiegeBonus * 100)}% осада • +${Math.round(BALANCE.obeliskSpeedBonus * 100)}% скор.</span>
+              <span style="color:#fde047;white-space:nowrap;">⚡ через ${Math.ceil(frame.obelisk.strikeTimer ?? 0)}с</span>
+            </div>`
           : ''
       }
       ${
@@ -362,40 +376,142 @@ export class BattleHUD {
       .join('');
   }
 
+  private formatSquadStatus(sq: CompactSquadFrame): { text: string; cls: string } {
+    switch (sq.status) {
+      case 'wiped':
+        return { text: '☠ Погиб', cls: 'st-wiped' };
+      case 'fighting':
+        return { text: `⚔ Бой (${sq.label})`, cls: 'st-fighting' };
+      case 'capturing':
+        return { text: `⚑ Захват: ${sq.label}`, cls: 'st-capturing' };
+      case 'holding':
+        return { text: `🛡 ${sq.label}`, cls: 'st-holding' };
+      case 'retreating':
+        return { text: '↩ Отход домой', cls: 'st-retreating' };
+      case 'assisting':
+        return { text: `🤝 ${sq.label}`, cls: 'st-assisting' };
+      case 'idle':
+        return { text: '✦ Свободен!', cls: 'st-idle' };
+      default:
+        return { text: `➡ ${sq.label}`, cls: 'st-marching' };
+    }
+  }
+
   private renderControls(
     snapshot: ClientSnapshot,
-    ctrl: { hornUsed: boolean; spellChargesLeft: number; spellFaction: CitadelFactionId } | null,
+    ctrl: BattlePlayerControls | null,
+    allSquads: CompactSquadFrame[],
   ): void {
+    const mySquads = new Map<SquadId, CompactSquadFrame>();
+    for (const s of allSquads) {
+      if (s.playerId === snapshot.self.id) mySquads.set(s.squadId, s);
+    }
     const citadelId: CitadelFactionId = snapshot.self.citadelFaction ?? snapshot.self.synergies.spellFaction ?? 'light';
     const spellFaction = ctrl?.spellFaction ?? citadelId;
-    const key = `${ctrl?.hornUsed ? 1 : 0}|${ctrl?.spellChargesLeft ?? 0}|${spellFaction}|${this.activeMode ?? ''}`;
+    const sqSig = SQUAD_IDS.map((id) => {
+      const s = mySquads.get(id);
+      return s ? `${id}:${s.aliveHeroCount}/${s.initialHeroCount}:${Math.round((s.hp / Math.max(1, s.maxHp)) * 100)}:${s.status}:${s.label}` : `${id}:empty`;
+    }).join('|');
+    const rechargeTick = ctrl ? Math.ceil(ctrl.commandRechargeTimer) : 0;
+    const spellCdTick = ctrl ? Math.ceil(ctrl.spellCooldownRemaining) : 0;
+    const key =
+      `${this.selectedSquadId ?? ''}|${this.activeSpellMode ? 1 : 0}|${ctrl?.commandCharges ?? 0}/${ctrl?.maxCommandCharges ?? 2}|${rechargeTick}|` +
+      `${ctrl?.spellChargesLeft ?? 0}/${ctrl?.spellMaxCharges ?? 1}|${spellCdTick}|${ctrl?.canEndRoundEarly ? 1 : 0}|${spellFaction}|${sqSig}`;
     if (key === this.lastControlsKey) return;
     this.lastControlsKey = key;
 
     const spell = SPELL_BY_FACTION[spellFaction];
-    const hornDisabled = !ctrl || ctrl.hornUsed;
-    const spellDisabled = !ctrl || ctrl.spellChargesLeft <= 0;
+    const charges = ctrl?.commandCharges ?? 0;
+    const maxCharges = ctrl?.maxCommandCharges ?? BALANCE.commandOrders.maxCharges;
+    const rechargePct =
+      ctrl && ctrl.commandRechargeDuration > 0 && charges < maxCharges
+        ? Math.max(0, Math.min(100, Math.round(((ctrl.commandRechargeDuration - ctrl.commandRechargeTimer) / ctrl.commandRechargeDuration) * 100)))
+        : charges >= maxCharges
+          ? 100
+          : 0;
+    const spellCharges = ctrl?.spellChargesLeft ?? 0;
+    const spellDisabled = !ctrl || spellCharges <= 0;
+    const spellCdPct =
+      ctrl && ctrl.spellCooldownTotal > 0 && spellCharges < ctrl.spellMaxCharges
+        ? Math.max(0, Math.min(100, Math.round(((ctrl.spellCooldownTotal - ctrl.spellCooldownRemaining) / ctrl.spellCooldownTotal) * 100)))
+        : 100;
 
     this.barEl.innerHTML = `
-      <button id="co-horn" class="btn action-btn ${this.activeMode === 'horn' ? 'btn-active' : ''}" ${hornDisabled ? 'disabled' : ''}>
-        <strong style="display:flex;align-items:center;gap:6px;"><span class="kbd">1</span> Боевой рог ${ctrl?.hornUsed ? '(исп.)' : '(1)'}</strong>
-        <span class="sub">Объект/Обелиск: Захват → возврат • Замок/Башня: Прорыв (+${Math.round(BALANCE.hornSiegeDmgBonus * 100)}%) • Враг: Фокус • Земля: Сбор</span>
+      <div class="cmd-squads">
+        ${SQUAD_IDS.map((id) => {
+          const sq = mySquads.get(id);
+          const color = SQUAD_COLORS[id];
+          const isSelected = this.selectedSquadId === id && Boolean(sq && sq.aliveUnitCount > 0);
+          if (!sq) {
+            return `<button class="cmd-squad-btn is-empty" style="--sq-color:${color}" disabled>
+              <span class="cmd-sq-top"><span class="kbd">${id}</span><span class="cmd-sq-name">Пуст</span></span>
+            </button>`;
+          }
+          const wiped = sq.aliveUnitCount <= 0;
+          const st = this.formatSquadStatus(sq);
+          const hpPct = Math.max(0, Math.min(100, Math.round((sq.hp / Math.max(1, sq.maxHp)) * 100)));
+          const portraits = sq.heroDefIds.slice(0, 4).map((defId) => {
+            const src = this.portraits[defId];
+            return src ? `<img class="cmd-sq-avatar" src="${src}" alt="" draggable="false" />` : '';
+          }).join('');
+          return `<button class="cmd-squad-btn ${isSelected ? 'is-selected' : ''} ${wiped ? 'is-wiped' : ''} ${sq.status === 'idle' ? 'is-idle-pulse' : ''}"
+            style="--sq-color:${color}" data-cmd-sq="${id}" ${wiped ? 'disabled' : ''}>
+            <span class="cmd-sq-top">
+              <span class="squad-chip-num" style="background:${color}">${id}</span>
+              <span class="cmd-sq-avatars">${portraits}</span>
+              <span class="cmd-sq-cnt">${sq.aliveHeroCount}/${sq.initialHeroCount}</span>
+            </span>
+            <span class="cmd-sq-hp"><span class="cmd-sq-hp-fill" style="width:${hpPct}%;background:${color};"></span></span>
+            <span class="cmd-sq-status ${st.cls}">${st.text}</span>
+          </button>`;
+        }).join('')}
+      </div>
+
+      <div class="cmd-charges" title="Общие заряды приказов отрядам. Выберите отряд [1–3] и нажмите ПКМ по карте.">
+        <div class="cmd-charges-title">Приказы (ПКМ)</div>
+        <div class="cmd-charge-pips">
+          ${Array.from({ length: maxCharges }, (_, i) => `<span class="cmd-pip ${i < charges ? 'is-full' : ''}">⚡</span>`).join('')}
+        </div>
+        <div class="cmd-recharge-track"><div class="cmd-recharge-fill" style="width:${rechargePct}%;"></div></div>
+        <div class="cmd-recharge-sub">${charges < maxCharges ? `+1 через ${rechargeTick}с` : 'Макс.'}</div>
+      </div>
+
+      <button id="co-spell" class="btn cmd-spell-btn ${this.activeSpellMode ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
+        <strong style="color:${spell.color};display:flex;align-items:center;gap:5px;white-space:nowrap;">
+          <span class="kbd">R</span> ${factionIcon(spell.faction, 15)} ${spell.name}
+        </strong>
+        <span class="cmd-spell-sub">${spellCharges > 0 ? `Готово (×${spellCharges})` : `КД: ${spellCdTick}с`}</span>
+        <span class="cmd-recharge-track"><span class="cmd-recharge-fill" style="width:${spellCdPct}%;background:${spell.color};display:block;height:100%;"></span></span>
       </button>
-      <button id="co-spell" class="btn action-btn ${this.activeMode === 'spell' ? 'btn-active' : ''}" ${spellDisabled ? 'disabled' : ''}>
-        <strong style="color:${spell.color};display:flex;align-items:center;gap:6px;"><span class="kbd">2</span> ${factionIcon(spell.faction, 15)} ${spell.name} (${ctrl?.spellChargesLeft ?? 0})</strong>
-        <span class="sub">${spell.description}</span>
-      </button>
+
+      ${
+        ctrl?.canEndRoundEarly
+          ? `<button id="co-end-early" class="btn btn-gold cmd-end-btn" title="Остались только ваши юниты — можно досрочно завершить раунд">⏭ Завершить</button>`
+          : ''
+      }
     `;
 
-    this.barEl.querySelector('#co-horn')?.addEventListener('click', () => {
-      if (hornDisabled) return;
-      this.activeMode = this.activeMode === 'horn' ? null : 'horn';
-      this.cb.onSelectTargeting(this.activeMode);
+    this.barEl.querySelectorAll<HTMLButtonElement>('[data-cmd-sq]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sqId = Number(btn.dataset.cmdSq) as SquadId;
+        const now = performance.now();
+        if (this.lastSquadClickId === sqId && now - this.lastSquadClickMs < 350) {
+          this.cb.onFocusSquad(sqId);
+        } else {
+          this.cb.onSelectSquad(sqId);
+        }
+        this.lastSquadClickId = sqId;
+        this.lastSquadClickMs = now;
+      });
     });
+
     this.barEl.querySelector('#co-spell')?.addEventListener('click', () => {
       if (spellDisabled) return;
-      this.activeMode = this.activeMode === 'spell' ? null : 'spell';
-      this.cb.onSelectTargeting(this.activeMode);
+      this.cb.onToggleSpell();
+    });
+
+    this.barEl.querySelector('#co-end-early')?.addEventListener('click', () => {
+      this.cb.onEndBattleEarly();
     });
   }
 }
