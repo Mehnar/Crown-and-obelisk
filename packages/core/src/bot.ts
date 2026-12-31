@@ -1090,14 +1090,16 @@ function trySmartSquadOrders(battle: BattleState, bot: PlayerState): void {
     }
   }
 
-  // 4. Send an idle squad to capture an unowned/enemy high-value neutral object
+  // 4. Send an idle squad to capture an unowned/enemy neutral object
+  // (when sole survivor, capture ALL unowned objects and allow leaving the already-owned Obelisk)
   if (idleSquads.length > 0 && battle.elapsedSec >= 6.0) {
+    const canLeaveObelisk = ctrl.canEndRoundEarly && battle.obelisk.ownerPlayerId === bot.id;
     const targets = battle.mapObjects
-      .filter((o) => o.ownerPlayerId !== bot.id && HIGH_VALUE_OBJECTS.has(o.kind))
+      .filter((o) => o.ownerPlayerId !== bot.id && (ctrl.canEndRoundEarly || HIGH_VALUE_OBJECTS.has(o.kind)))
       .filter((o) => !mySquads.some((s) => s.order.kind === 'map_object' && s.order.objectId === o.id));
     if (targets.length > 0) {
       const sq = pickClosest(
-        idleSquads.filter((s) => s.order.kind !== 'obelisk'),
+        canLeaveObelisk ? idleSquads : idleSquads.filter((s) => s.order.kind !== 'obelisk'),
         targets[0].x,
         targets[0].z,
       );
@@ -1113,6 +1115,17 @@ function trySmartSquadOrders(battle: BattleState, bot: PlayerState): void {
     const openCastles = battle.castles.filter((c) => c.alive && c.playerId !== bot.id && !c.shieldActive);
     if (openCastles.length > 0) {
       const target = openCastles.sort((a, b) => a.hp - b.hp)[0];
+      if (battle.obelisk.ownerPlayerId === bot.id && ctrl.canEndRoundEarly) {
+        const enemyTowerHp = battle.towers
+          .filter((t) => t.alive && t.playerId === target.playerId)
+          .reduce((acc, t) => acc + t.hp, 0);
+        const myAliveHeroes = battle.units.filter((u) => u.alive && u.playerId === bot.id && u.role === 'hero');
+        const myHeroHp = myAliveHeroes.reduce((acc, u) => acc + u.hp, 0);
+        const hasSiege = myAliveHeroes.some((u) => u.classes.includes('siege') || u.siegeBonus > 0);
+        if (enemyTowerHp > 0 && myHeroHp + (hasSiege ? 1500 : 0) < enemyTowerHp * 0.65) {
+          return;
+        }
+      }
       const sq = pickClosest(idleSquads, target.x, target.z);
       if (sq && battle.elapsedSec - sq.order.issuedAtSec >= 4.0) {
         const guardTower = battle.towers
@@ -1125,7 +1138,11 @@ function trySmartSquadOrders(battle: BattleState, bot: PlayerState): void {
         }
         return;
       }
-    } else if (ctrl.canEndRoundEarly) {
+    } else if (
+      ctrl.canEndRoundEarly &&
+      battle.obelisk.ownerPlayerId === bot.id &&
+      battle.mapObjects.every((o) => o.ownerPlayerId === bot.id)
+    ) {
       endBattleEarly(battle, bot.id);
     }
   }

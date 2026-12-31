@@ -245,7 +245,7 @@ describe('Tactical Squad-RTS System', () => {
     expect(battle2.winnerSurvivorId).toBe('p0');
   });
 
-  it('supports patrol ground hex snap, hold/leash, attack_unit +10% dmg -> idle, and retreat instant disengage', () => {
+  it('supports patrol ground hex snap, hold/leash, attack_unit without dmg bonus -> idle, and retreat instant disengage', () => {
     const engine = new MatchEngine(
       [
         { id: 'p0', name: 'A', isBot: false },
@@ -281,7 +281,9 @@ describe('Tactical Squad-RTS System', () => {
     expect(h1.frameMoveSpeedMult).toBeGreaterThanOrEqual(1 + BALANCE.commandOrders.retreatSpeedBonus - 0.01);
     expect(h1.targetId).toBeNull();
 
-    // 3. attack_unit grants +10% dmg bonus and transitions to idle once target dies
+    // 3. attack_unit deals base damage (no extra order dmg bonus) and transitions to idle once target dies
+    expect(BALANCE.commandOrders.attackDmgBonus).toBe(0);
+    expect(BALANCE.commandOrders.siegeDmgBonus).toBe(0);
     h1.x = 0;
     h1.z = 20;
     e1.x = 0;
@@ -447,6 +449,155 @@ describe('Tactical Squad-RTS System', () => {
     expect(Math.hypot(capturer.x - obj.x, capturer.z - obj.z)).toBeLessThanOrEqual(
       BALANCE.mapObjectCaptureRadius + 2.0,
     );
+  });
+
+  it('siege switches from tower to arriving defender, then resumes tower once defender dies', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'Sieger', isBot: false },
+        { id: 'p1', name: 'Defender', isBot: false },
+      ],
+      707,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    p0.heroes = [makeHero('h1', 'light_paladin', 0)];
+    p1.heroes = [makeHero('e1', 'dark_orc', 0)];
+    const rng = new SeededRng(707);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const h1 = battle.units.find((u) => u.heroUid === 'h1')!;
+    const e1 = battle.units.find((u) => u.heroUid === 'e1')!;
+    const tower = battle.towers.find((t) => t.playerId === 'p1' && t.alive)!;
+
+    // Start next to tower with defender far away -> hits tower first
+    h1.x = tower.x + 2.2;
+    h1.z = tower.z;
+    h1.hp = h1.maxHp = h1.baseMaxHp = 5000;
+    h1.atkTimer = 0;
+    h1.critChance = 0;
+    e1.x = -35;
+    e1.z = -35;
+    e1.hp = e1.maxHp = e1.baseMaxHp = 500;
+    e1.damage = 0;
+    tower.atkTimer = 999;
+
+    expect(issueSquadOrder(battle, 'p0', 1, tower.x, tower.z, tower.id, 'tower').ok).toBe(true);
+    const towerHpBefore = tower.hp;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(tower.hp).toBeLessThan(towerHpBefore);
+
+    // Arriving defender enters contact range -> switches target to defender
+    e1.x = h1.x + 2.0;
+    e1.z = h1.z;
+    h1.atkTimer = 0;
+    const defHpBefore = e1.hp;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.targetId).toBe(e1.id);
+    expect(e1.hp).toBeLessThan(defHpBefore);
+
+    // Defender dies -> resumes hitting tower
+    e1.alive = false;
+    e1.hp = 0;
+    const towerHpMid = tower.hp;
+    h1.atkTimer = 0;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(h1.targetId).toBe(tower.id);
+    expect(tower.hp).toBeLessThan(towerHpMid);
+  });
+
+  it('assist_squad and long-range attack_unit fight road interceptors before continuing to distant target', () => {
+    // 1. assist_squad with distant ally fight & nearby interceptor
+    const eng1 = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      808,
+    );
+    const aP0 = eng1.getPlayer('p0')!;
+    const aP1 = eng1.getPlayer('p1')!;
+    aP0.heroes = [
+      makeHero('a1', 'light_paladin', 0),
+      makeHero('a2', 'light_griffin', 5),
+    ];
+    aP1.heroes = [
+      makeHero('e1', 'dark_orc', 0),
+      makeHero('e2', 'dark_orc', 5),
+    ];
+    const rng1 = new SeededRng(808);
+    const b1 = createBattleState(1, eng1.state.players, eng1.state.map, rng1);
+    const a1 = b1.units.find((u) => u.heroUid === 'a1')!;
+    const a2 = b1.units.find((u) => u.heroUid === 'a2')!;
+    const e1 = b1.units.find((u) => u.heroUid === 'e1')!;
+    const e2 = b1.units.find((u) => u.heroUid === 'e2')!;
+    const c0s0 = eng1.state.map.corners[0].slots[0];
+    const c0s1 = eng1.state.map.corners[0].slots[1];
+    const c1s0 = eng1.state.map.corners[1].slots[0];
+    a1.x = c1s0.x;
+    a1.z = c1s0.z;
+    e1.x = c1s0.x + 1.5;
+    e1.z = c1s0.z;
+    a1.targetId = e1.id;
+    e1.targetId = a1.id;
+    a2.x = c0s0.x;
+    a2.z = c0s0.z;
+    e2.x = c0s1.x;
+    e2.z = c0s1.z;
+    a2.hp = a2.maxHp = a2.baseMaxHp = 5000;
+    e2.hp = e2.maxHp = e2.baseMaxHp = 500;
+    e2.damage = 0;
+
+    expect(issueSquadOrder(b1, 'p0', 2, a1.x, a1.z, undefined, 'ally_squad', 1).ok).toBe(true);
+    b1.elapsedSec = BALANCE.commandOrders.disengageGraceSec + 0.1;
+    stepBattle(b1, eng1.state.players, eng1.state.map, rng1, 0.05);
+    expect(a2.targetId).toBe(e2.id);
+
+    e2.alive = false;
+    e2.hp = 0;
+    stepBattle(b1, eng1.state.players, eng1.state.map, rng1, 0.05);
+    expect(a2.targetId).toBe(e1.id);
+
+    // 2. attack_unit with distant locked target & nearby interceptor
+    const eng2 = new MatchEngine(
+      [
+        { id: 'p0', name: 'A', isBot: false },
+        { id: 'p1', name: 'B', isBot: false },
+      ],
+      809,
+    );
+    const bP0 = eng2.getPlayer('p0')!;
+    const bP1 = eng2.getPlayer('p1')!;
+    bP0.heroes = [makeHero('h1', 'light_paladin', 0)];
+    bP1.heroes = [
+      makeHero('t1', 'dark_orc', 0),
+      makeHero('t2', 'dark_orc', 5),
+    ];
+    const rng2 = new SeededRng(809);
+    const b2 = createBattleState(1, eng2.state.players, eng2.state.map, rng2);
+    const h1 = b2.units.find((u) => u.heroUid === 'h1')!;
+    const t1 = b2.units.find((u) => u.heroUid === 't1')!;
+    const t2 = b2.units.find((u) => u.heroUid === 't2')!;
+    const b0s0 = eng2.state.map.corners[0].slots[0];
+    const b0s1 = eng2.state.map.corners[0].slots[1];
+    const b1s0 = eng2.state.map.corners[1].slots[0];
+    h1.x = b0s0.x;
+    h1.z = b0s0.z;
+    t1.x = b1s0.x;
+    t1.z = b1s0.z;
+    t2.x = b0s1.x;
+    t2.z = b0s1.z;
+    h1.hp = h1.maxHp = h1.baseMaxHp = 5000;
+    t2.hp = t2.maxHp = t2.baseMaxHp = 500;
+    t2.damage = 0;
+
+    expect(issueSquadOrder(b2, 'p0', 1, t1.x, t1.z, t1.id, 'unit').ok).toBe(true);
+    stepBattle(b2, eng2.state.players, eng2.state.map, rng2, 0.05);
+    expect(h1.targetId).toBe(t2.id);
+
+    t2.alive = false;
+    t2.hp = 0;
+    stepBattle(b2, eng2.state.players, eng2.state.map, rng2, 0.05);
+    expect(h1.targetId).toBe(t1.id);
   });
 
   it('completes deterministic 2p, 3p, and 4p bot matches without NaN or infinite loops', () => {
