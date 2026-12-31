@@ -58,7 +58,7 @@ export class LobbyUI {
       <div class="faction-picker-wrap">
         <div class="faction-picker-label">
           <span>Выберите Цитадель</span>
-          <span class="faction-picker-note">пассивка Цитадели + эмблема +1 + магия [2] • магазин общий</span>
+          <span class="faction-picker-note">пассивка Цитадели + эмблема +1 + магия [R] • магазин общий</span>
         </div>
         <div class="faction-picker">
           ${CITADELS.map((c) => {
@@ -117,7 +117,7 @@ export class LobbyUI {
 
         <div class="rules-box">
           <strong>Как играть:</strong> ${BALANCE.planningDurationSec}с планирование → ${BALANCE.battleDurationSec}с бой. У каждого <strong>Замок (${BALANCE.startingHp} HP)</strong>, <strong>Башни</strong> (×2.5 по призывам), <strong>Обелиск</strong> (+${BALANCE.obeliskStrikeGold}g, бафф и -${BALANCE.obeliskStrikeDamage} HP молния) и <strong>случайные объекты</strong> на реке (по 2 малых моста к объекту, по 1 большому к Обелиску). <strong>🥾 Пешие</strong> идут по мостам, <strong>🪽 Летающие</strong> — над водой и скалами.<br/>
-          <strong>Управление:</strong> <code>Ctrl/⌘+ЛКМ</code> или <code>рамка</code> — отряд, <code>ПКМ</code> / <code>Shift+ПКМ</code> — 2 точки бесплатно (в пути — бой до смерти и помощь союзникам). Камера: <code>WASD / ПКМ-драг / СКМ</code>, поворот <code>Q/E</code>. В бою: <code>[1] Рог</code> (объект/Обелиск — захват с возвратом, башня/замок — прорыв, враг — фокус) и <code>[2] Магия</code>.
+          <strong>Управление:</strong> Перетащите героев в <strong>3 зоны отрядов (1–3, до 5 героев)</strong>; <code>ПКМ по карте</code> — цель отряда. Камера: <code>WASD / ПКМ-драг / СКМ</code>, поворот <code>Q/E</code>. В бою: <code>1–3</code> выбор отряда (<code>×2</code> фокус) + <code>ПКМ</code> приказ (общие заряды) и <code>[R]</code> Магия Цитадели.
         </div>
         <button id="co-lobby-rules" type="button" class="btn btn-sm btn-help" style="width:100%;">📖 Подробные правила, объекты и управление (H)</button>
       </div>

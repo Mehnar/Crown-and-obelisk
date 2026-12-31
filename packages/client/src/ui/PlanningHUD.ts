@@ -1247,7 +1247,7 @@ export class PlanningHUD {
               <div style="margin-bottom:4px;"><strong>Эмблема:</strong> ${citadel.emblemSummary}</div>
               <div><strong>Пассивка:</strong> ${citadel.passiveSummary}</div>
             </div>
-            <div class="pop-foot"><strong>Магия [2]:</strong> <span style="color:${dominantSpell.color}">${dominantSpell.name}</span> — ${dominantSpell.description}</div>
+            <div class="pop-foot"><strong>Магия [R]:</strong> <span style="color:${dominantSpell.color}">${dominantSpell.name}</span> — ${dominantSpell.description}</div>
           `,
         );
       });
@@ -2506,10 +2506,10 @@ export class PlanningHUD {
           const guildDisc = citadel?.guildDiscount ?? 0;
           const spellBonusPct = Math.round((citadel?.globalSpellPowerBonus ?? 0) * 100);
           title = `Гильдия (Lv${p.guildLevel})`;
-          body = `Усиливает глобальную магию [2] в бою (урон, лечение, DoT и срез брони): Lv1 ×1.0 → Lv2 (${Math.max(1, BALANCE.guild.upgradeCosts[2] - guildDisc)}g) ×1.45 → Lv3 (${Math.max(1, BALANCE.guild.upgradeCosts[3] - guildDisc)}g) ×1.95.`;
+          body = `Усиливает глобальную магию [R] в бою (урон, лечение, DoT и срез брони): Lv1 ×1.0 → Lv2 (${Math.max(1, BALANCE.guild.upgradeCosts[2] - guildDisc)}g) ×1.45 → Lv3 (${Math.max(1, BALANCE.guild.upgradeCosts[3] - guildDisc)}g) ×1.95.`;
           const extras: string[] = [];
           if (guildDisc > 0) extras.push(`Скидка Цитадели: <strong>-${guildDisc}g</strong>.`);
-          if (spellBonusPct > 0) extras.push(`Бонус Цитадели: <strong>+${spellBonusPct}%</strong> к силе магии [2].`);
+          if (spellBonusPct > 0) extras.push(`Бонус Цитадели: <strong>+${spellBonusPct}%</strong> к силе магии [R].`);
           extra = extras.join(' ');
         }
         this.popover.show(
