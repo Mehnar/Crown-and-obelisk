@@ -295,6 +295,54 @@ describe('Tactical Squad-RTS System', () => {
     expect(battle.controls.arc.spellCooldownRemaining).toBeGreaterThanOrEqual(battle.controls.arc.spellCooldownTotal - 0.15);
   });
 
+  it('capturing squad drops chase once retreating enemy leaves captureRadius + 3.5 and finishes capturing', () => {
+    const engine = new MatchEngine(
+      [
+        { id: 'p0', name: 'Capturer', isBot: false },
+        { id: 'p1', name: 'Runner', isBot: false },
+      ],
+      505,
+    );
+    const p0 = engine.getPlayer('p0')!;
+    const p1 = engine.getPlayer('p1')!;
+    const obj = engine.state.map.mapObjects[0];
+    const otherObj = engine.state.map.mapObjects[1];
+    p0.squadOrders[1] = { kind: 'map_object', objectId: obj.id };
+    p1.squadOrders[1] = { kind: 'map_object', objectId: obj.id };
+    p0.heroes = [makeHero('c1', 'light_paladin', 0)];
+    p1.heroes = [makeHero('r1', 'light_griffin', 0)];
+
+    const rng = new SeededRng(505);
+    const battle = createBattleState(1, engine.state.players, engine.state.map, rng);
+    const capturer = battle.units.find((u) => u.heroUid === 'c1')!;
+    const runner = battle.units.find((u) => u.heroUid === 'r1')!;
+    capturer.hp = capturer.maxHp = capturer.baseMaxHp = 5000;
+    runner.hp = runner.maxHp = runner.baseMaxHp = 5000;
+
+    // Place both units inside the unowned object ring fighting each other
+    capturer.x = obj.x - 1.5;
+    capturer.z = obj.z;
+    runner.x = obj.x + 1.5;
+    runner.z = obj.z;
+    stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+    expect(capturer.targetId).toBe(runner.id);
+
+    // Enemy retreats to another objective — capturer must drop chase past captureRadius + 3.5 and capture obj!
+    expect(issueSquadOrder(battle, 'p1', 1, otherObj.x, otherObj.z, otherObj.id, 'map_object').ok).toBe(true);
+    const objState = battle.mapObjects.find((o) => o.id === obj.id)!;
+    for (let i = 0; i < 240 && objState.ownerPlayerId !== 'p0'; i++) {
+      stepBattle(battle, engine.state.players, engine.state.map, rng, 0.05);
+      const runnerDistFromObj = Math.hypot(runner.x - obj.x, runner.z - obj.z);
+      if (runnerDistFromObj > BALANCE.mapObjectCaptureRadius + 3.5) {
+        expect(capturer.targetId).toBeNull();
+      }
+    }
+    expect(objState.ownerPlayerId).toBe('p0');
+    expect(Math.hypot(capturer.x - obj.x, capturer.z - obj.z)).toBeLessThanOrEqual(
+      BALANCE.mapObjectCaptureRadius + 2.0,
+    );
+  });
+
   it('completes deterministic 2p, 3p, and 4p bot matches without NaN or infinite loops', () => {
     for (const count of [2, 3, 4]) {
       const bots = Array.from({ length: count }, (_, idx) => ({
