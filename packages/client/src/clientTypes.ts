@@ -550,12 +550,25 @@ export type BattleCommand =
   | { type: 'cast_spell'; x: number; z: number }
   | { type: 'end_battle_early' };
 
+export interface PauseState {
+  status: 'running' | 'counting_down' | 'paused' | 'resuming';
+  mode: 'solo' | 'online';
+  pausedByPlayerId: string | null;
+  pausedByName: string | null;
+  countdownSec: number;
+  pausedElapsedSec: number;
+  unpauseLockedSec: number;
+  maxPauseRemainingSec: number;
+  hasDisconnectedHuman: boolean;
+}
+
 export type S2CMessage =
   | { type: 'joined'; roomCode: string; playerId: string; sessionToken: string; lobby: LobbyState }
   | { type: 'lobby_update'; lobby: LobbyState }
   | { type: 'snapshot'; snapshot: ClientSnapshot }
   | { type: 'battle_frame'; frame: BattleFrame }
   | { type: 'emote_dance'; playerId: string; playerIndex: number; playerName: string; danceIndex: number; phrase: string }
+  | { type: 'pause_state'; pause: PauseState }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'reconnect_expired' }
   | { type: 'pong' };

@@ -173,4 +173,8 @@ export class NetClient {
   public sendEmoteDance(): void {
     this.send({ type: 'emote_dance' });
   }
+
+  public togglePause(): void {
+    this.send({ type: 'toggle_pause' });
+  }
 }

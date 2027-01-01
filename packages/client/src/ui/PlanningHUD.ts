@@ -19,6 +19,7 @@ import type {
   ClientSnapshot,
   HeroInstance,
   InspectedUnitInfo,
+  PauseState,
   PlanningCommand,
   PublicEnemyView,
   SquadId,
@@ -45,6 +46,7 @@ export interface PlanningCallbacks {
   onClickPlayerPill?: (playerId: string, playerIndex: number) => void;
   onEmoteDance?: () => void;
   onOpenOnboarding?: () => void;
+  onTogglePause?: () => void;
   onLeaveMatch?: () => void;
   onBenchDragMove?: (heroUid: string | null, clientX: number, clientY: number) => { slotIndex: number | null; occupied: boolean; blocked: boolean };
   onBenchDragDrop?: (heroUid: string, slotIndex: number) => void;
@@ -365,6 +367,7 @@ export class PlanningHUD {
   private activeSquadId: SquadId | null = null;
   private appendWaypointMode = false;
   private spectatePlayerId: string | null = null;
+  private pauseState: PauseState | null = null;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -514,6 +517,11 @@ export class PlanningHUD {
     this.lastCountdownRendered = '';
   }
 
+  public setPauseState(pause: PauseState | null): void {
+    this.pauseState = pause;
+    this.topKey = '';
+  }
+
   public hideAll(): void {
     this.topEl.style.display = 'none';
     this.leftEl.style.display = 'none';
@@ -602,15 +610,14 @@ export class PlanningHUD {
     if (isPlanning) {
       this.bottomEl.style.display = 'flex';
       this.renderBottomDock(snapshot, singleUid);
-      if (activeSquadId !== null || selectedHeroUids.size > 1) {
+      if (activeSquadId !== null) {
         this.renderSquadInspector(snapshot, selectedHeroUids);
       } else if (singleUid) {
         this.renderInspector(snapshot, singleUid);
       } else if (inspectedUnit) {
         this.renderReadonlyInspector(snapshot, inspectedUnit);
       } else {
-        this.inspectorKey = '';
-        this.rightEl.style.display = 'none';
+        this.renderPlanningOverview(snapshot);
       }
     } else {
       this.bottomEl.style.display = 'none';
@@ -806,8 +813,9 @@ export class PlanningHUD {
     const watchedId = watched?.id ?? '';
     const isCountdown = snapshot.phase === 'PLANNING' && snapshot.phaseTimerSec <= 10 && snapshot.phaseTimerSec >= 1;
     const isCritical = isCountdown && snapshot.phaseTimerSec <= 3;
+    const isPausedOrPending = Boolean(this.pauseState && this.pauseState.status !== 'running');
     const newKey =
-      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|${watchedId}|` +
+      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${isPausedOrPending ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|${watchedId}|` +
       snapshot.players
         .map(
           (p) =>
@@ -865,6 +873,11 @@ export class PlanningHUD {
             : ''
         }
         <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
+        ${
+          snapshot.self.alive && snapshot.phase !== 'GAME_OVER'
+            ? `<button id="co-pause-btn" class="btn btn-icon-kbd ${isPausedOrPending ? 'btn-active' : ''}" title="Пауза (F9 / P)"><span>${isPausedOrPending ? '▶' : '⏸'}</span><span class="kbd">F9</span></button>`
+            : ''
+        }
         <button id="co-help" class="btn btn-icon-kbd btn-help" title="Правила и обучение (H)"><span style="font-weight:900;font-size:12px;">? Правила</span></button>
         <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню"><span style="font-size:11px;font-weight:800;">Выход</span></button>
       </div>
@@ -897,6 +910,7 @@ export class PlanningHUD {
     `;
 
     this.topEl.querySelector('#co-mute')?.addEventListener('click', () => this.cb.onToggleMute());
+    this.topEl.querySelector('#co-pause-btn')?.addEventListener('click', () => this.cb.onTogglePause?.());
     this.topEl.querySelector('#co-help')?.addEventListener('click', () => this.cb.onOpenOnboarding?.());
     this.topEl.querySelector('#co-leave')?.addEventListener('click', () => this.cb.onLeaveMatch?.());
     this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance?.());
@@ -1013,13 +1027,13 @@ export class PlanningHUD {
                   const def = MAP_OBJECT_MAP[mo.kind];
                   const owner = mo.ownerPlayerId ? snapshot.players.find((pl) => pl.id === mo.ownerPlayerId) : null;
                   const dotColor = owner?.color ?? '#475569';
-                  const canAssign = !isSpectator && this.selectedHeroUids.size > 0 && snapshot.phase === 'PLANNING';
+                  const canAssign = !isSpectator && (this.activeSquadId !== null || this.selectedHeroUids.size > 0) && snapshot.phase === 'PLANNING';
                   return `<button class="obj-row ${canAssign ? 'clickable' : ''}" data-obj-assign="${mo.id}" title="${def?.description ?? ''}">
                     <span class="obj-ico">${def?.icon ?? '⚑'}</span>
                     <span class="obj-name">${def?.shortName ?? mo.kind}</span>
                     <span class="obj-owner" style="color:${owner ? owner.color : '#94a3b8'}">
                       <span class="color-dot" style="background:${dotColor};margin-right:0;width:7px;height:7px;"></span>
-                      ${owner ? (!isSpectator && owner.id === p.id ? 'Ваш' : owner.name.slice(0, 8)) : 'Нейтр.'}
+                      ${owner ? (!isSpectator && owner.id === p.id ? 'Ваш' : owner.name.slice(0, 12)) : 'Нейтр.'}
                     </span>
                   </button>`;
                 })
@@ -1168,8 +1182,12 @@ export class PlanningHUD {
     this.leftEl.querySelectorAll<HTMLButtonElement>('[data-obj-assign]').forEach((btn) => {
       const objId = btn.dataset.objAssign!;
       btn.addEventListener('click', () => {
-        if (isSpectator || this.selectedHeroUids.size === 0 || snapshot.phase !== 'PLANNING') return;
-        this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: objId }, this.appendWaypointMode);
+        if (isSpectator || (this.activeSquadId === null && this.selectedHeroUids.size === 0) || snapshot.phase !== 'PLANNING') return;
+        if (this.activeSquadId !== null && this.cb.onSetSquadOrder) {
+          this.cb.onSetSquadOrder(this.activeSquadId, { kind: 'map_object', objectId: objId });
+        } else {
+          this.cb.onAssignWaypoint?.({ kind: 'map_object', objectId: objId }, false);
+        }
       });
       btn.addEventListener('mouseenter', () => {
         if (!this.lastSnapshot) return;
@@ -1563,26 +1581,161 @@ export class PlanningHUD {
     });
   }
 
+  private renderPlanningOverview(snapshot: ClientSnapshot): void {
+    const p = snapshot.self;
+    const fieldHeroes = p.heroes
+      .filter((h) => h.slotIndex !== null)
+      .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
+    const enemies = snapshot.players.filter((pl) => pl.alive && pl.id !== p.id);
+    const ownsCarpet = (snapshot.mapObjectStates ?? []).some(
+      (o) => o.kind === 'magic_carpet' && o.ownerPlayerId === p.id,
+    );
+    const lastSummary = snapshot.lastSummary;
+    const topDmg = lastSummary?.damageStats?.slice(0, 4) ?? [];
+    const objSig = (snapshot.mapObjectStates ?? []).map((o) => `${o.id}:${o.ownerPlayerId ?? ''}`).join(',');
+    const sqSig = SQUAD_IDS.map((id) => {
+      const ord = p.squadOrders?.[id] ?? { kind: 'obelisk' };
+      const members = fieldHeroes
+        .filter((h) => h.squadId === id)
+        .map((h) => `${h.uid}:${h.star}:${needsEvolutionChoice(h) ? 1 : 0}`)
+        .join(',');
+      return `${id}=${JSON.stringify(ord)}[${members}]`;
+    }).join('|');
+    const enSig = enemies
+      .map((e) => `${e.id}:${e.hp}:${e.gold}:${e.heroCountOnField}:${e.townHallLevel}:${e.fortificationsLevel}:${e.guildLevel}`)
+      .join(',');
+    const newKey = `overview|${snapshot.round}|${sqSig}|${ownsCarpet ? 1 : 0}|${objSig}|${enSig}|${lastSummary?.round ?? 0}`;
+    this.rightEl.style.display = 'flex';
+    if (newKey === this.inspectorKey) return;
+    this.inspectorKey = newKey;
+    this.popover.hide();
+
+    const maxDmg = Math.max(1, ...topDmg.map((d) => d.damage));
+    const squadCardsHtml = SQUAD_IDS.map((id) => {
+      const color = SQUAD_COLORS[id];
+      const members = fieldHeroes.filter((h) => h.squadId === id);
+      const orderWp = p.squadOrders?.[id] ?? { kind: 'obelisk' as const };
+      const orderText = formatWaypointLabel(orderWp, snapshot);
+      const portraitsHtml =
+        members.length > 0
+          ? members
+              .map((h) => {
+                const d = HERO_MAP[h.defId];
+                if (!d) return '';
+                const evo = needsEvolutionChoice(h) ? '<span class="plan-sq-evo" title="Доступна эволюция">⚡</span>' : '';
+                return `<div class="plan-sq-unit" title="${d.name} ${mergeStars(h.star)}">
+                  ${this.portraitHtml(d.id, d.faction, 'plan-sq-avatar', 16)}
+                  <span class="plan-sq-star">${mergeStars(h.star)}</span>
+                  ${evo}
+                </div>`;
+              })
+              .join('')
+          : `<span class="plan-sq-empty">Перетащите героев в зону ${id}</span>`;
+
+      return `<button type="button" class="plan-sq-card" style="--sq-color:${color}" data-overview-sq="${id}" title="Открыть Отряд ${id} • ${SQUAD_NAMES[id]} (клавиша ${id})">
+        <div class="plan-sq-head">
+          <span class="syn-title-wrap">
+            <span class="squad-chip-num" style="background:${color}">${id}</span>
+            <strong style="color:${color};font-size:12px;">${SQUAD_NAMES[id]}</strong>
+          </span>
+          <span class="plan-sq-count">${members.length}/${BALANCE.maxSquadSize}</span>
+        </div>
+        <div class="plan-sq-target">${orderText}</div>
+        <div class="plan-sq-roster">${portraitsHtml}</div>
+      </button>`;
+    }).join('');
+
+    const dmgSectionHtml =
+      topDmg.length > 0 && lastSummary
+        ? `<div class="plan-overview-section">
+            <div class="side-title">📊 Прошлый бой (Р${lastSummary.round})</div>
+            <div class="plan-mini-dmg">
+              ${topDmg
+                .map((st) => {
+                  const def = HERO_MAP[st.defId];
+                  const owner = snapshot.players.find((pl) => pl.playerIndex === st.playerIndex);
+                  const barColor = owner?.color ?? '#3b82f6';
+                  const pct = Math.max(4, Math.round((st.damage / maxDmg) * 100));
+                  return `<div class="dmg-row">
+                    <div class="dmg-head">
+                      <span class="dmg-name">${def ? this.portraitHtml(def.id, def.faction, 'dmg-portrait', 12) : ''} <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${def?.name ?? st.defId}</span> ${mergeStars(st.star)}</span>
+                      <span style="white-space:nowrap;">${st.damage}${st.kills > 0 ? ` <span style="color:#fca5a5">(${st.kills}☠)</span>` : ''}</span>
+                    </div>
+                    <div class="dmg-track"><div class="dmg-fill" style="width:${pct}%;background:${barColor};"></div></div>
+                  </div>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    const scoutsHtml =
+      enemies.length > 0
+        ? `<div class="plan-overview-section">
+            <div class="side-title">👁 Соперники</div>
+            <div class="plan-scout-list">
+              ${enemies
+                .map((en) => {
+                  const cid = en.citadelFaction ?? en.cosmeticFaction ?? 'light';
+                  return `<button type="button" class="plan-scout-row" data-scout-pid="${en.id}" data-scout-idx="${en.playerIndex}" title="Клик — камера на замок">
+                    ${citadelAvatarHtml(cid, 'plan-scout-avatar', en.color)}
+                    <div class="plan-scout-meta">
+                      <span class="plan-scout-name" style="color:${en.color}">${en.name}${en.isBot ? ' <span class="pill-bot-tag">ИИ</span>' : ''}</span>
+                      <span class="plan-scout-stats">❤ ${en.hp} • 🪙 ${en.gold} • ⚔ ${en.heroCountOnField} • Р${en.townHallLevel}/У${en.fortificationsLevel}/Г${en.guildLevel}</span>
+                    </div>
+                  </button>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    this.rightEl.innerHTML = `
+      <div class="plan-overview-head">
+        <div class="side-title" style="color:var(--gold);margin:0;">🧭 План отрядов (1–3)</div>
+        <div class="plan-overview-sub">Кликните отряд или <code>1–3</code> • ПКМ по карте — цель</div>
+      </div>
+      <div class="plan-overview-list">${squadCardsHtml}</div>
+      ${dmgSectionHtml}
+      ${scoutsHtml}
+    `;
+
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-overview-sq]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onSelectSquad?.(Number(btn.dataset.overviewSq) as SquadId);
+      });
+    });
+
+    this.rightEl.querySelectorAll<HTMLButtonElement>('[data-scout-pid]').forEach((btn) => {
+      const pid = btn.dataset.scoutPid!;
+      const pIdx = Number(btn.dataset.scoutIdx);
+      btn.addEventListener('click', () => {
+        this.popover.hide();
+        this.cb.onClickPlayerPill?.(pid, pIdx);
+      });
+      btn.addEventListener('mouseenter', () => {
+        if (!this.lastSnapshot) return;
+        const html = this.buildPlayerPopoverHtml(this.lastSnapshot, pid);
+        if (html) this.popover.show(btn, html);
+      });
+      btn.addEventListener('mouseleave', () => this.popover.hide());
+    });
+  }
+
   private renderSquadInspector(snapshot: ClientSnapshot, selectedUids: Set<string>): void {
     const isPersistentSquad = this.activeSquadId !== null;
     const squadId = this.activeSquadId;
+    if (!isPersistentSquad || squadId === null) {
+      if (selectedUids.size === 1) this.renderInspector(snapshot, [...selectedUids][0]);
+      else this.renderPlanningOverview(snapshot);
+      return;
+    }
     const fieldHeroes = snapshot.self.heroes
       .filter((h) => h.slotIndex !== null)
       .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
-    const heroes = isPersistentSquad
-      ? fieldHeroes.filter((h) => h.squadId === squadId)
-      : fieldHeroes.filter((h) => selectedUids.has(h.uid));
+    const heroes = fieldHeroes.filter((h) => h.squadId === squadId);
 
-    if (!isPersistentSquad && heroes.length <= 1) {
-      if (heroes.length === 1) this.renderInspector(snapshot, heroes[0].uid);
-      else {
-        this.inspectorKey = '';
-        this.rightEl.style.display = 'none';
-      }
-      return;
-    }
-
-    const squadColor = squadId ? SQUAD_COLORS[squadId] : 'var(--gold)';
+    const squadColor = SQUAD_COLORS[squadId];
     const ownsCarpet = (snapshot.mapObjectStates ?? []).some(
       (o) => o.kind === 'magic_carpet' && o.ownerPlayerId === snapshot.self.id,
     );

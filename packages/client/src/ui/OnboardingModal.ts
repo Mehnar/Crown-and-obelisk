@@ -326,9 +326,10 @@ export class OnboardingModal {
           <div class="guide-kbd-row"><code>ПКМ по карте</code><span>Стартовая цель (план.) / живой приказ (бой)</span></div>
           <div class="guide-kbd-row"><code>R</code><span>В план.: реролл • В бою: Магия Цитадели</span></div>
           <div class="guide-kbd-row"><code>ПКМ по герою / B</code><span>Убрать героя в резерв</span></div>
-          <div class="guide-kbd-row"><code>WASD / ПКМ-драг / СКМ</code><span>Двигать камеру (<code>Q/E</code> — поворот)</span></div>
+          <div class="guide-kbd-row"><code>WASD / ЛКМ / ПКМ / СКМ</code><span>Двигать камеру по карте (<code>Q/E</code> — поворот)</span></div>
           <div class="guide-kbd-row"><code>C / Space</code><span>Фокус на замок / на Обелиск</span></div>
           <div class="guide-kbd-row"><code>F / G / X / Tab</code><span>Ратуша / Готов / Продать / След. эволюция</span></div>
+          <div class="guide-kbd-row"><code>F9 / P</code><span>Пауза (мгновенная в соло, 3–2–1 в онлайне)</span></div>
           <div class="guide-kbd-row"><code>H / Esc</code><span>Правила / отмена</span></div>
         </div>
       </div>
