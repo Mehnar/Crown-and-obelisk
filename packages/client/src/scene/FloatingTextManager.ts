@@ -12,6 +12,11 @@ export class FloatingTextManager {
   private container: HTMLElement;
   private entries: FloatingEntry[] = [];
   private tmpVec = new THREE.Vector3();
+  private battleMode = false;
+
+  public setBattleMode(active: boolean): void {
+    this.battleMode = active;
+  }
 
   constructor() {
     this.container = document.createElement('div');
@@ -73,9 +78,15 @@ export class FloatingTextManager {
       }
 
       const sx = (this.tmpVec.x * 0.5 + 0.5) * w;
-      const sy = (-this.tmpVec.y * 0.5 + 0.5) * h;
+      let sy = (-this.tmpVec.y * 0.5 + 0.5) * h;
       const pop = t < 0.16 ? 0.6 + (t / 0.16) * 0.6 : 1.0 + (1 - t) * 0.1;
-      const opacity = t > 0.65 ? (1 - t) / 0.35 : 1;
+      let opacity = t > 0.65 ? (1 - t) / 0.35 : 1;
+
+      // Keep floating combat numbers clear of the top-center Obelisk banner
+      if (this.battleMode && sy < 134 && sx >= w * 0.33 && sx <= w * 0.67) {
+        sy = 134;
+        opacity *= 0.85;
+      }
 
       e.el.style.transform = `translate(-50%, -50%) translate(${sx}px, ${sy}px) scale(${pop.toFixed(2)})`;
       e.el.style.opacity = opacity.toFixed(2);

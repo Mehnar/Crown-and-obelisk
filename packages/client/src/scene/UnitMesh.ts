@@ -46,6 +46,7 @@ interface UnitVisual {
   hitStopTimer: number;
   hitPoseTimer: number;
   hitFlashTimer: number;
+  critFlash?: boolean;
   recoilTimer: number;
   recoilDirX: number;
   recoilDirZ: number;
@@ -422,16 +423,69 @@ export class UnitManager {
     }
   }
 
+  private hoveredSquadKey: string | null = null;
+  private hoveredSquadMode: 'attack' | 'assist' | null = null;
+
+  private applySquadRingVisual(vis: UnitVisual): void {
+    if (!vis.squadSelectRing) return;
+    const mat = vis.squadSelectRing.material as THREE.MeshBasicMaterial;
+    const isSelected =
+      this.battleSelectedSquadId !== null &&
+      vis.playerId === this.selfPlayerId &&
+      vis.squadId === this.battleSelectedSquadId;
+    if (isSelected && vis.squadId) {
+      vis.squadSelectRing.visible = true;
+      mat.color.setHex(SQUAD_COLOR_HEX[vis.squadId]);
+      mat.opacity = 0.9;
+      return;
+    }
+    const isHovered =
+      this.hoveredSquadKey !== null &&
+      vis.squadId !== null &&
+      `${vis.playerId}:${vis.squadId}` === this.hoveredSquadKey;
+    if (isHovered) {
+      vis.squadSelectRing.visible = true;
+      mat.color.setHex(this.hoveredSquadMode === 'attack' ? 0xef4444 : 0x34d399);
+      mat.opacity = 0.95;
+      return;
+    }
+    vis.squadSelectRing.visible = false;
+  }
+
   public setBattleSelectedSquad(squadId: SquadId | null): void {
     this.battleSelectedSquadId = squadId;
     for (const vis of this.battleUnits.values()) {
-      if (!vis.squadSelectRing) continue;
-      const isSelected =
-        squadId !== null && vis.playerId === this.selfPlayerId && vis.squadId === squadId;
-      vis.squadSelectRing.visible = isSelected;
-      if (isSelected && vis.squadId) {
-        (vis.squadSelectRing.material as THREE.MeshBasicMaterial).color.setHex(SQUAD_COLOR_HEX[vis.squadId]);
+      this.applySquadRingVisual(vis);
+    }
+  }
+
+  public setBattleHoveredSquad(
+    playerId: string | null,
+    squadId: SquadId | null,
+    mode: 'attack' | 'assist' | null,
+  ): void {
+    const nextKey = playerId && squadId && mode ? `${playerId}:${squadId}` : null;
+    if (nextKey === this.hoveredSquadKey && mode === this.hoveredSquadMode) return;
+    this.hoveredSquadKey = nextKey;
+    this.hoveredSquadMode = nextKey ? mode : null;
+    for (const vis of this.battleUnits.values()) {
+      this.applySquadRingVisual(vis);
+    }
+  }
+
+  public triggerCritFlash(x: number, z: number): void {
+    let best: UnitVisual | null = null;
+    let bestD = 3.6;
+    for (const vis of this.battleUnits.values()) {
+      const d = Math.hypot(vis.targetPos.x - x, vis.targetPos.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = vis;
       }
+    }
+    if (best) {
+      best.hitFlashTimer = 0.16;
+      best.critFlash = true;
     }
   }
 
@@ -556,6 +610,7 @@ export class UnitManager {
           moveAmount: 0,
         };
         this.battleUnits.set(u.id, vis);
+        this.applySquadRingVisual(vis);
       }
 
       if (u.hp < vis.lastHp - 1) {
@@ -823,17 +878,23 @@ export class UnitManager {
         vis.danceTimer > 0
           ? Math.sin(timeSec * 12 + vis.dancePhase) * 0.16
           : walkTilt - attackLean;
+      const critPunch = vis.critFlash && vis.hitFlashTimer > 0 ? 1.12 : 1;
       rig.spriteMesh.scale.set(
-        rig.baseHeight * scalePunch,
-        rig.baseHeight * scalePunch * (1 + breath * 0.012),
+        rig.baseHeight * scalePunch * critPunch,
+        rig.baseHeight * scalePunch * critPunch * (1 + breath * 0.012),
         1,
       );
 
       if (vis.hitFlashTimer > 0) {
         vis.hitFlashTimer = Math.max(0, vis.hitFlashTimer - dt);
         if (vis.hitFlashTimer > 0) {
-          setSpriteEmissive(rig, 0xffdfb5, 0.55);
+          if (vis.critFlash) {
+            setSpriteEmissive(rig, 0xffffff, 0.9);
+          } else {
+            setSpriteEmissive(rig, 0xffdfb5, 0.55);
+          }
         } else {
+          vis.critFlash = false;
           setSpriteEmissive(rig, 0x000000, 0);
         }
       }
@@ -894,6 +955,8 @@ export class UnitManager {
       (arc.mesh.material as THREE.Material).dispose();
     }
     this.slashArcs = [];
+    this.hoveredSquadKey = null;
+    this.hoveredSquadMode = null;
     this.planningGroup.visible = true;
   }
 }
