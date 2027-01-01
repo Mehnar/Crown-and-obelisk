@@ -29,6 +29,7 @@ export class BattleHUD {
   private lastSquadClickMs = 0;
   private lastSquadClickId: SquadId | null = null;
   private meterSuppressed = false;
+  private chargeFlashTimer: number | null = null;
 
   constructor(cb: BattleHudCallbacks, portraits: Record<string, string>) {
     this.cb = cb;
@@ -74,6 +75,19 @@ export class BattleHUD {
   public setMeterSuppressed(suppressed: boolean): void {
     this.meterSuppressed = suppressed;
     if (suppressed) this.meterEl.style.display = 'none';
+  }
+
+  public flashChargeGain(): void {
+    const el = this.barEl.querySelector<HTMLElement>('.cmd-charges');
+    if (!el) return;
+    el.classList.remove('is-charge-flash');
+    void el.offsetWidth;
+    el.classList.add('is-charge-flash');
+    if (this.chargeFlashTimer !== null) window.clearTimeout(this.chargeFlashTimer);
+    this.chargeFlashTimer = window.setTimeout(() => {
+      this.chargeFlashTimer = null;
+      this.barEl.querySelector('.cmd-charges')?.classList.remove('is-charge-flash');
+    }, 900);
   }
 
   public pushLog(text: string): void {
@@ -135,10 +149,30 @@ export class BattleHUD {
       const s = snapshot.lastSummary;
       const topStats = (s.damageStats ?? []).slice(0, 6);
       const maxDmg = Math.max(1, ...topStats.map((d) => d.damage));
+      const mvp = topStats.length > 0 && topStats[0].damage > 0 ? topStats[0] : null;
+      const mvpDef = mvp ? HERO_MAP[mvp.defId] : null;
+      const mvpOwner = mvp ? snapshot.players.find((pl) => pl.playerIndex === mvp.playerIndex) : null;
+      const mvpHtml =
+        mvp && mvpDef
+          ? `<div class="summary-mvp-card" style="border-color:${mvpOwner?.color ?? 'var(--gold)'}88;">
+              <div class="summary-mvp-badge">🏆 MVP РАУНДА</div>
+              <div class="summary-mvp-main">
+                ${this.portraits[mvpDef.id] ? `<img class="summary-mvp-portrait" src="${this.portraits[mvpDef.id]}" alt="" draggable="false" />` : factionIcon(mvpDef.faction, 28)}
+                <div class="summary-mvp-meta">
+                  <div class="summary-mvp-name">${mvpDef.name} ${mergeStars(mvp.star)}</div>
+                  <div class="summary-mvp-owner" style="color:${mvpOwner?.color ?? 'var(--text-muted)'}">${mvpOwner?.name ?? ''}</div>
+                </div>
+                <div class="summary-mvp-stats">
+                  <strong>${mvp.damage}</strong><span>урона${mvp.kills > 0 ? ` • ${mvp.kills}☠` : ''}</span>
+                </div>
+              </div>
+            </div>`
+          : '';
 
       this.summaryEl.innerHTML = `
         <div class="panel modal-card" style="width:min(620px,100%)">
           <h2 style="text-align:center;color:var(--gold);">Итоги раунда ${s.round}</h2>
+          ${mvpHtml}
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${s.playerDeltas
               .map((d) => {

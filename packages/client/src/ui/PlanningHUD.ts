@@ -47,6 +47,8 @@ export interface PlanningCallbacks {
   onEmoteDance?: () => void;
   onOpenOnboarding?: () => void;
   onTogglePause?: () => void;
+  onToggleEdgePan?: () => void;
+  isEdgePanEnabled?: () => boolean;
   onLeaveMatch?: () => void;
   onBenchDragMove?: (heroUid: string | null, clientX: number, clientY: number) => { slotIndex: number | null; occupied: boolean; blocked: boolean };
   onBenchDragDrop?: (heroUid: string, slotIndex: number) => void;
@@ -368,6 +370,8 @@ export class PlanningHUD {
   private appendWaypointMode = false;
   private spectatePlayerId: string | null = null;
   private pauseState: PauseState | null = null;
+  private liveBattleRemainingSec: number | null = null;
+  private menuOpen = false;
   private topKey = '';
   private leftKey = '';
   private bottomKey = '';
@@ -433,6 +437,34 @@ export class PlanningHUD {
 
     window.addEventListener('resize', () => {
       this.syncInspectorLayout();
+    });
+
+    window.addEventListener('click', (e) => {
+      if (!this.menuOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.top-menu-wrap')) {
+        this.menuOpen = false;
+        this.topKey = '';
+        if (this.lastSnapshot) {
+          const watched = !this.lastSnapshot.self.alive
+            ? resolveSpectatedPlayer(this.lastSnapshot, this.spectatePlayerId)
+            : null;
+          this.renderTopBar(this.lastSnapshot, watched);
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.menuOpen) {
+        this.menuOpen = false;
+        this.topKey = '';
+        if (this.lastSnapshot) {
+          const watched = !this.lastSnapshot.self.alive
+            ? resolveSpectatedPlayer(this.lastSnapshot, this.spectatePlayerId)
+            : null;
+          this.renderTopBar(this.lastSnapshot, watched);
+        }
+      }
     });
   }
 
@@ -522,6 +554,10 @@ export class PlanningHUD {
     this.topKey = '';
   }
 
+  public clearLiveBattleTimer(): void {
+    this.liveBattleRemainingSec = null;
+  }
+
   public hideAll(): void {
     this.topEl.style.display = 'none';
     this.leftEl.style.display = 'none';
@@ -575,6 +611,10 @@ export class PlanningHUD {
   ): void {
     const isPlanning = snapshot.phase === 'PLANNING';
     const isSpectator = !snapshot.self.alive;
+    if (snapshot.phase !== 'BATTLE') {
+      this.liveBattleRemainingSec = null;
+    }
+    this.leftEl.classList.toggle('is-battle-phase', snapshot.phase === 'BATTLE');
     this.lastSnapshot = snapshot;
     this.selectedHeroUids = new Set(selectedHeroUids);
     this.activeSquadId = activeSquadId;
@@ -632,9 +672,10 @@ export class PlanningHUD {
   }
 
   public updateLiveBattleStats(frame: BattleFrame): void {
+    const rem = Math.max(0, Math.ceil(BALANCE.battleDurationSec - frame.elapsedSec));
+    this.liveBattleRemainingSec = rem;
     const timerEl = this.topEl.querySelector('.phase-timer');
     if (timerEl) {
-      const rem = Math.max(0, Math.ceil(BALANCE.battleDurationSec - frame.elapsedSec));
       timerEl.textContent = `${rem}с`;
     }
     for (const c of frame.castles) {
@@ -814,8 +855,13 @@ export class PlanningHUD {
     const isCountdown = snapshot.phase === 'PLANNING' && snapshot.phaseTimerSec <= 10 && snapshot.phaseTimerSec >= 1;
     const isCritical = isCountdown && snapshot.phaseTimerSec <= 3;
     const isPausedOrPending = Boolean(this.pauseState && this.pauseState.status !== 'running');
+    const edgePanOn = Boolean(this.cb.isEdgePanEnabled?.());
+    const displayTimer =
+      snapshot.phase === 'BATTLE' && this.liveBattleRemainingSec !== null
+        ? this.liveBattleRemainingSec
+        : snapshot.phaseTimerSec;
     const newKey =
-      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${isPausedOrPending ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|${watchedId}|` +
+      `${snapshot.round}|${snapshot.phase}|${this.cb.isMuted() ? 1 : 0}|${edgePanOn ? 1 : 0}|${this.menuOpen ? 1 : 0}|${isPausedOrPending ? 1 : 0}|${snapshot.self.ready ? 1 : 0}|${snapshot.self.alive ? 1 : 0}|${watchedId}|` +
       snapshot.players
         .map(
           (p) =>
@@ -828,7 +874,7 @@ export class PlanningHUD {
       badgeEl?.classList.toggle('is-critical', isCritical);
       const timerEl = this.topEl.querySelector('.phase-timer');
       if (timerEl) {
-        timerEl.textContent = `${snapshot.phaseTimerSec}с`;
+        timerEl.textContent = `${displayTimer}с`;
         timerEl.classList.toggle('is-critical', isCritical);
       }
       return;
@@ -860,26 +906,49 @@ export class PlanningHUD {
           <span>Р${snapshot.round}</span>
           <span style="color:var(--text-muted)">•</span>
           <span>${phaseLabel}</span>
-          <span class="phase-timer ${isCritical ? 'is-critical' : ''}">${snapshot.phaseTimerSec}с</span>
+          <span class="phase-timer ${isCritical ? 'is-critical' : ''}">${displayTimer}с</span>
         </div>
         ${
           !isSpectator
             ? `<button id="co-cam-home" class="btn btn-icon-kbd" title="К моему замку (C)">
                 <span>🏰</span><span class="kbd">C</span>
-              </button>
-              <button id="co-emote-dance" class="btn btn-icon-kbd" title="Порофлить / Танец (T)">
-                <span>🕺</span><span class="kbd">T</span>
               </button>`
             : ''
         }
-        <button id="co-mute" class="btn btn-icon-kbd" title="Звук">${this.cb.isMuted() ? '🔇' : '🔊'}</button>
         ${
           snapshot.self.alive && snapshot.phase !== 'GAME_OVER'
             ? `<button id="co-pause-btn" class="btn btn-icon-kbd ${isPausedOrPending ? 'btn-active' : ''}" title="Пауза (F9 / P)"><span>${isPausedOrPending ? '▶' : '⏸'}</span><span class="kbd">F9</span></button>`
             : ''
         }
-        <button id="co-help" class="btn btn-icon-kbd btn-help" title="Правила и обучение (H)"><span style="font-weight:900;font-size:12px;">? Правила</span></button>
-        <button id="co-leave" class="btn btn-icon-kbd btn-leave" title="Выйти в главное меню"><span style="font-size:11px;font-weight:800;">Выход</span></button>
+        <div class="top-menu-wrap">
+          <button id="co-menu-btn" class="btn btn-icon-kbd ${this.menuOpen ? 'btn-active' : ''}" title="Меню и настройки"><span>⚙ Меню</span></button>
+          ${
+            this.menuOpen
+              ? `<div class="panel top-menu-dropdown">
+                  <button type="button" id="co-mute" class="top-menu-item">
+                    <span>${this.cb.isMuted() ? '🔇 Звук: Выкл' : '🔊 Звук: Вкл'}</span>
+                  </button>
+                  <button type="button" id="co-edge-pan" class="top-menu-item">
+                    <span>🖱 Прокрутка у краёв: <strong>${edgePanOn ? 'Вкл' : 'Выкл'}</strong></span>
+                  </button>
+                  ${
+                    !isSpectator
+                      ? `<button type="button" id="co-emote-dance" class="top-menu-item">
+                          <span>🕺 Танец / Эмоция</span><span class="kbd">T</span>
+                        </button>`
+                      : ''
+                  }
+                  <button type="button" id="co-help" class="top-menu-item">
+                    <span>? Правила и обучение</span><span class="kbd">H</span>
+                  </button>
+                  <div class="top-menu-sep"></div>
+                  <button type="button" id="co-leave" class="top-menu-item is-danger">
+                    <span>🚪 Выйти в главное меню</span>
+                  </button>
+                </div>`
+              : ''
+          }
+        </div>
       </div>
 
       <div class="top-group players-strip ${snapshot.players.length >= 4 ? 'players-4' : ''}">
@@ -909,11 +978,40 @@ export class PlanningHUD {
       </div>
     `;
 
-    this.topEl.querySelector('#co-mute')?.addEventListener('click', () => this.cb.onToggleMute());
+    this.topEl.querySelector('#co-menu-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.menuOpen = !this.menuOpen;
+      this.topKey = '';
+      if (this.lastSnapshot) {
+        this.renderTopBar(this.lastSnapshot, watched);
+      }
+    });
+    this.topEl.querySelector('#co-mute')?.addEventListener('click', () => {
+      this.cb.onToggleMute();
+      this.topKey = '';
+      if (this.lastSnapshot) this.renderTopBar(this.lastSnapshot, watched);
+    });
+    this.topEl.querySelector('#co-edge-pan')?.addEventListener('click', () => {
+      this.cb.onToggleEdgePan?.();
+      this.topKey = '';
+      if (this.lastSnapshot) this.renderTopBar(this.lastSnapshot, watched);
+    });
     this.topEl.querySelector('#co-pause-btn')?.addEventListener('click', () => this.cb.onTogglePause?.());
-    this.topEl.querySelector('#co-help')?.addEventListener('click', () => this.cb.onOpenOnboarding?.());
-    this.topEl.querySelector('#co-leave')?.addEventListener('click', () => this.cb.onLeaveMatch?.());
-    this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => this.cb.onEmoteDance?.());
+    this.topEl.querySelector('#co-help')?.addEventListener('click', () => {
+      this.menuOpen = false;
+      this.topKey = '';
+      this.cb.onOpenOnboarding?.();
+    });
+    this.topEl.querySelector('#co-leave')?.addEventListener('click', () => {
+      this.menuOpen = false;
+      this.topKey = '';
+      this.cb.onLeaveMatch?.();
+    });
+    this.topEl.querySelector('#co-emote-dance')?.addEventListener('click', () => {
+      this.menuOpen = false;
+      this.topKey = '';
+      this.cb.onEmoteDance?.();
+    });
     this.topEl.querySelector('#co-cam-home')?.addEventListener('click', () => this.cb.onFocusCastle());
     this.topEl.querySelector('#co-ready-btn')?.addEventListener('click', () => {
       this.cb.onCommand({ type: 'set_ready', ready: !snapshot.self.ready });
@@ -2315,34 +2413,6 @@ export class PlanningHUD {
       </div>
 
       <div class="dock-center">
-        <div class="panel squad-bar">
-          <span class="squad-bar-label">Отряды</span>
-          ${SQUAD_IDS.map((id) => {
-            const members = p.heroes
-              .filter((h) => h.slotIndex !== null && h.squadId === id)
-              .sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
-            const isActive = this.activeSquadId === id;
-            const color = SQUAD_COLORS[id];
-            const orderWp = p.squadOrders?.[id] ?? { kind: 'obelisk' as const };
-            const wpShort = formatShortWp(orderWp, snapshot);
-            const shownMembers = members.slice(0, 4);
-            const portraitsHtml = members.length > 0
-              ? `<span class="squad-chip-portraits">${shownMembers
-                  .map((m) => {
-                    const md = HERO_MAP[m.defId];
-                    return md ? this.portraitHtml(md.id, md.faction, 'squad-chip-avatar', 12) : '';
-                  })
-                  .join('')}</span>`
-              : '';
-            return `<button class="squad-chip ${members.length > 0 ? 'occupied' : 'empty'} ${isActive ? 'active' : ''}" style="--sq-color:${color}" data-squad-chip="${id}">
-              <span class="squad-chip-num" style="background:${members.length > 0 || isActive ? color : `${color}88`}">${id}</span>
-              <span class="squad-chip-empty-txt" style="color:${color}">${SQUAD_NAMES[id]}</span>
-              ${portraitsHtml}
-              <span class="squad-chip-wp">${wpShort}</span>
-              <span class="squad-chip-cnt">${members.length}/${BALANCE.maxSquadSize}</span>
-            </button>`;
-          }).join('')}
-        </div>
         <div class="panel bench-strip-panel">
           <div class="bench-strip-title">Резерв (${BALANCE.benchSlots})</div>
           <div class="bench-drop-hint">⬇ Перетащите сюда, чтобы убрать в резерв</div>
@@ -2529,19 +2599,6 @@ export class PlanningHUD {
     this.bottomEl.querySelector('#co-up-fort')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_fortifications' }));
     this.bottomEl.querySelector('#co-up-guild')?.addEventListener('click', () => this.cb.onCommand({ type: 'upgrade_guild' }));
     this.bottomEl.querySelector('#co-reroll')?.addEventListener('click', () => this.cb.onCommand({ type: 'reroll_shop' }));
-
-    this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-squad-chip]').forEach((btn) => {
-      const id = Number(btn.dataset.squadChip) as SquadId;
-      btn.addEventListener('click', () => {
-        this.popover.hide();
-        this.cb.onSelectSquad?.(id);
-      });
-      btn.addEventListener('mouseenter', () => {
-        if (!this.lastSnapshot) return;
-        this.popover.show(btn, this.buildSquadPopoverHtml(this.lastSnapshot, id));
-      });
-      btn.addEventListener('mouseleave', () => this.popover.hide());
-    });
 
     this.bottomEl.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((btn) => {
       btn.addEventListener('click', () =>
