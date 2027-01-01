@@ -102,7 +102,7 @@ function renderPauseOverlay(): void {
       ? `<div class="pause-dc-warn">⚠ Ожидание отключившегося игрока</div>`
       : '';
   const actionHtml = canUnpause
-    ? `<button id="co-resume-btn" class="btn btn-gold pause-resume-btn">▶ Продолжить <span class="kbd kbd-dark">F9</span></button>`
+    ? `<button id="co-resume-btn" class="btn btn-gold pause-resume-btn">▶ Продолжить <span class="kbd kbd-light">F9</span></button>`
     : `<div class="pause-lock-badge">🔒 Снять паузу можно через ${p.unpauseLockedSec}с</div>`;
 
   pauseOverlayEl.className = 'pause-overlay is-paused';
