@@ -12,9 +12,12 @@ import { LAYER_OVERLAY, LAYER_UNITS, LAYER_WORLD } from './SpriteRig.js';
 import { UnitManager } from './UnitMesh.js';
 import {
   CURSOR_ENEMY_INSPECT,
-  CURSOR_HELP_INFO,
-  CURSOR_ORDER_TARGET,
-  CURSOR_SQUAD_ADD,
+  CURSOR_ORDER_ASSIST,
+  CURSOR_ORDER_ATTACK,
+  CURSOR_ORDER_CAPTURE,
+  CURSOR_ORDER_PATROL,
+  CURSOR_ORDER_RETREAT,
+  CURSOR_ORDER_SIEGE,
   CURSOR_SQUAD_SELECT,
   CURSOR_UNIT_SELECT,
 } from '../ui/cursors.js';
@@ -79,8 +82,6 @@ export class SceneManager {
   // Uses physical KeyboardEvent.code (KeyW, KeyA, KeyS, KeyD, KeyQ, KeyE...) so Russian layout works!
   private codes = new Set<string>();
   private isPanDragging = false;
-  private isBoxSelecting = false;
-  private boxSelectEl: HTMLDivElement;
   private dragHeroUid: string | null = null;
   private dragMoved = false;
   private downMouse = { x: 0, y: 0 };
@@ -93,6 +94,7 @@ export class SceneManager {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private mouseNdc = new THREE.Vector2();
   private targetingMode: { kind: 'spell'; radius: number; color: number } | null = null;
+  private planningActiveSquadId: SquadId | null = null;
   private battleSelectedSquadId: SquadId | null = null;
   private lastSnapshot: ClientSnapshot | null = null;
   private lastBattleFrame: BattleFrame | null = null;
@@ -191,14 +193,13 @@ export class SceneManager {
       this.scene.add(this.newYear.group);
     }
 
-    this.boxSelectEl = document.createElement('div');
-    this.boxSelectEl.className = 'rts-selection-box';
-    this.boxSelectEl.style.display = 'none';
-    container.appendChild(this.boxSelectEl);
-
     this.bindEvents();
     this.updateCameraTransform();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  public setPlanningActiveSquad(squadId: SquadId | null): void {
+    this.planningActiveSquadId = squadId;
   }
 
   public setBattleSelectedSquad(squadId: SquadId | null): void {
@@ -469,8 +470,12 @@ export class SceneManager {
     }
   }
 
-  private tryHoverMapObjectOrCastle(clientX: number, clientY: number): boolean {
-    if (!this.lastSnapshot) return false;
+  private tryHoverMapObjectOrCastle(
+    clientX: number,
+    clientY: number,
+  ): 'obelisk' | 'map_object' | 'own_castle' | 'enemy_castle' | 'own_tower' | 'enemy_tower' | null {
+    if (!this.lastSnapshot) return null;
+    const selfIdx = this.lastSnapshot.self.playerIndex;
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
 
     const objHits = this.raycaster.intersectObjects(this.mapMesh.getMapObjectPickables(), false);
@@ -505,7 +510,7 @@ export class SceneManager {
             clientX,
             clientY,
           );
-          return true;
+          return 'map_object';
         }
       } else if (ud.isObelisk) {
         let ownerName: string | null = null;
@@ -542,7 +547,7 @@ export class SceneManager {
           clientX,
           clientY,
         );
-        return true;
+        return 'obelisk';
       }
     }
 
@@ -570,7 +575,7 @@ export class SceneManager {
             clientX,
             clientY,
           );
-          return true;
+          return p.playerIndex === selfIdx ? 'own_castle' : 'enemy_castle';
         }
       }
 
@@ -590,30 +595,40 @@ export class SceneManager {
               clientX,
               clientY,
             );
-            return true;
+            return t.playerIndex === selfIdx ? 'own_tower' : 'enemy_tower';
           }
         }
       }
     }
 
-    return false;
+    return null;
+  }
+
+  private resolveOrderCursorForStructure(
+    hoverKind: 'obelisk' | 'map_object' | 'own_castle' | 'enemy_castle' | 'own_tower' | 'enemy_tower',
+    hasSquad: boolean,
+  ): string {
+    if (!hasSquad) return 'pointer';
+    if (hoverKind === 'obelisk' || hoverKind === 'map_object') return CURSOR_ORDER_CAPTURE;
+    if (hoverKind === 'enemy_castle' || hoverKind === 'enemy_tower') return CURSOR_ORDER_SIEGE;
+    return CURSOR_ORDER_RETREAT;
   }
 
   private refreshBattleHover(clientX: number, clientY: number): void {
     this.updateMouseNdc(clientX, clientY);
     this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const hasSquad = Boolean(this.lastSnapshot?.self.alive && this.battleSelectedSquadId);
     const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
     if (bHits.length > 0) {
       this.callbacks.onHoverMapObject?.(null, 0, 0);
       const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+      const hitSqId = bHits[0].object.userData.squadId as SquadId | null | undefined;
       if (info?.isEnemy) {
-        this.renderer.domElement.style.cursor = CURSOR_ENEMY_INSPECT;
+        this.renderer.domElement.style.cursor = hasSquad ? CURSOR_ORDER_ATTACK : CURSOR_ENEMY_INSPECT;
+      } else if (hasSquad && hitSqId && hitSqId !== this.battleSelectedSquadId) {
+        this.renderer.domElement.style.cursor = CURSOR_ORDER_ASSIST;
       } else {
-        const ownHero =
-          info && this.lastSnapshot
-            ? this.lastSnapshot.self.heroes.find((h) => h.uid === info.heroUid)
-            : undefined;
-        this.renderer.domElement.style.cursor = ownHero?.squadId ? CURSOR_SQUAD_SELECT : CURSOR_UNIT_SELECT;
+        this.renderer.domElement.style.cursor = hitSqId ? CURSOR_SQUAD_SELECT : CURSOR_UNIT_SELECT;
       }
       if (info) {
         const p = this.projectObjectTop(bHits[0].object);
@@ -624,12 +639,19 @@ export class SceneManager {
       return;
     }
     this.callbacks.onHoverUnit?.(null, 0, 0);
-    if (this.tryHoverMapObjectOrCastle(clientX, clientY)) {
-      this.renderer.domElement.style.cursor = CURSOR_HELP_INFO;
+    const hoverKind = this.tryHoverMapObjectOrCastle(clientX, clientY);
+    if (hoverKind) {
+      this.renderer.domElement.style.cursor = this.resolveOrderCursorForStructure(hoverKind, hasSquad);
       return;
     }
     this.callbacks.onHoverMapObject?.(null, 0, 0);
-    this.renderer.domElement.style.cursor = 'default';
+    if (hasSquad) {
+      const pt = this.raycastGround();
+      this.renderer.domElement.style.cursor =
+        pt && Math.hypot(pt.x, pt.z) <= BALANCE.arenaRadius ? CURSOR_ORDER_PATROL : 'default';
+    } else {
+      this.renderer.domElement.style.cursor = 'default';
+    }
   }
 
   private computeCastleYaw(castlePos: { x: number; z: number }): number {
@@ -734,9 +756,8 @@ export class SceneManager {
     this.lastSnapshot = null;
     this.lastBattleFrame = null;
     this.selectedHeroUids.clear();
+    this.planningActiveSquadId = null;
     this.battleSelectedSquadId = null;
-    this.isBoxSelecting = false;
-    this.boxSelectEl.style.display = 'none';
     this.dragHeroUid = null;
     this.setTargetingMode(null);
     this.effects.clearAll();
@@ -768,8 +789,6 @@ export class SceneManager {
     window.addEventListener('blur', () => {
       this.codes.clear();
       this.isPanDragging = false;
-      this.isBoxSelecting = false;
-      this.boxSelectEl.style.display = 'none';
       this.callbacks.onHoverUnit?.(null, 0, 0);
       this.callbacks.onHoverMapObject?.(null, 0, 0);
       this.callbacks.onFieldDragState?.(null, false);
@@ -831,31 +850,13 @@ export class SceneManager {
         if (this.currentPhase === 'PLANNING') {
           this.raycaster.setFromCamera(this.mouseNdc, this.camera);
           const heroHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
-          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
-          if (heroHits.length > 0 && !isMultiMod) {
+          if (heroHits.length > 0) {
             const data = heroHits[0].object.userData as { heroUid: string };
             this.dragHeroUid = data.heroUid;
             return;
           }
-          if (heroHits.length > 0 && isMultiMod) {
-            const data = heroHits[0].object.userData as { heroUid: string };
-            this.callbacks.onSelectHeroes([data.heroUid], true);
-            return;
-          }
-          if (isMultiMod && this.lastSnapshot) {
-            const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-            if (slotHits.length > 0) {
-              const slotIdx = (slotHits[0].object.userData as { slotIndex: number }).slotIndex;
-              const slotHero = this.lastSnapshot.self.heroes.find((h) => h.slotIndex === slotIdx);
-              if (slotHero) {
-                this.callbacks.onSelectHeroes([slotHero.uid], true);
-                return;
-              }
-            }
-          }
-          // RTS drag-box selection on empty terrain in Planning!
-          this.isBoxSelecting = true;
-          this.boxSelectEl.style.display = 'none';
+          // Fixed 3-zone squads: LKM-drag on empty terrain pans camera smoothly (no box select)
+          this.isPanDragging = true;
         } else {
           this.isPanDragging = true;
         }
@@ -864,54 +865,6 @@ export class SceneManager {
 
     window.addEventListener('mouseup', (e) => {
       this.updateMouseNdc(e.clientX, e.clientY);
-
-      if (this.isBoxSelecting && this.lastSnapshot) {
-        this.isBoxSelecting = false;
-        this.boxSelectEl.style.display = 'none';
-        if (this.dragMoved) {
-          const minX = Math.min(this.downMouse.x, e.clientX);
-          const maxX = Math.max(this.downMouse.x, e.clientX);
-          const minY = Math.min(this.downMouse.y, e.clientY);
-          const maxY = Math.max(this.downMouse.y, e.clientY);
-          const corner = this.lastSnapshot.map.corners[this.lastSnapshot.self.playerIndex];
-          const hits: string[] = [];
-          if (corner) {
-            for (const h of this.lastSnapshot.self.heroes) {
-              if (h.slotIndex === null) continue;
-              const slot = corner.slots[h.slotIndex];
-              if (!slot) continue;
-              const v = new THREE.Vector3(slot.x, 1.4, slot.z).project(this.camera);
-              const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
-              const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
-              if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) hits.push(h.uid);
-            }
-          }
-          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
-          this.callbacks.onSelectHeroes(hits, isMultiMod);
-        } else if (e.button === 0 || (e.button === 2 && this.downButton === 0)) {
-          const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
-          // Plain click on empty ground: inspect enemy ghost, click hex slot, or clear selection
-          this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-          const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
-          if (allHits.length > 0) {
-            const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
-            if (info && info.isEnemy) {
-              this.callbacks.onInspectUnit(info);
-              this.isPanDragging = false;
-              return;
-            }
-          }
-          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
-          if (slotHits.length > 0 && !isMultiMod) {
-            this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
-          } else if (!isMultiMod) {
-            this.callbacks.onSelectHero(null);
-            this.callbacks.onInspectUnit(null);
-          }
-        }
-        this.isPanDragging = false;
-        return;
-      }
 
       if (this.dragHeroUid && this.lastSnapshot) {
         const uid = this.dragHeroUid;
@@ -930,8 +883,6 @@ export class SceneManager {
               this.units.resetDraggedHeroPosition(uid, this.lastSnapshot);
             }
           }
-        } else if (e.ctrlKey || e.metaKey || e.shiftKey) {
-          this.callbacks.onSelectHeroes([uid], true);
         } else {
           this.callbacks.onSelectHero(uid);
         }
@@ -951,7 +902,7 @@ export class SceneManager {
             return;
           }
         }
-        if (this.selectedHeroUids.size > 0) {
+        if (this.planningActiveSquadId !== null || this.selectedHeroUids.size > 0) {
           const target = this.resolveWaypointUnderCursor();
           if (target) {
             this.callbacks.onRightClickWaypoint?.(target, false);
@@ -977,7 +928,25 @@ export class SceneManager {
 
       if (this.isPanDragging && !this.dragMoved && e.button === 0 && !this.targetingMode) {
         this.raycaster.setFromCamera(this.mouseNdc, this.camera);
-        if (this.currentPhase === 'BATTLE') {
+        if (this.currentPhase === 'PLANNING' && this.lastSnapshot) {
+          const allHits = this.raycaster.intersectObjects(this.units.getPickableUnits('PLANNING'), false);
+          if (allHits.length > 0) {
+            const info = allHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
+            if (info && info.isEnemy) {
+              this.callbacks.onInspectUnit(info);
+              this.isPanDragging = false;
+              this.downButton = -1;
+              return;
+            }
+          }
+          const slotHits = this.raycaster.intersectObjects(this.mapMesh.getSlotPickables(), false);
+          if (slotHits.length > 0) {
+            this.callbacks.onClickSlot((slotHits[0].object.userData as { slotIndex: number }).slotIndex);
+          } else {
+            this.callbacks.onSelectHero(null);
+            this.callbacks.onInspectUnit(null);
+          }
+        } else if (this.currentPhase === 'BATTLE') {
           const bHits = this.raycaster.intersectObjects(this.units.getPickableUnits('BATTLE'), false);
           if (bHits.length > 0) {
             const info = bHits[0].object.userData.inspectInfo as InspectedUnitInfo | undefined;
@@ -1001,22 +970,6 @@ export class SceneManager {
       const distMoved = Math.hypot(e.clientX - this.downMouse.x, e.clientY - this.downMouse.y);
       const threshold = this.downButton === 2 ? 8 : 5;
       if (distMoved > threshold) this.dragMoved = true;
-
-      if (this.isBoxSelecting && this.dragMoved) {
-        this.callbacks.onHoverUnit?.(null, 0, 0);
-        this.callbacks.onHoverMapObject?.(null, 0, 0);
-        const minX = Math.min(this.downMouse.x, e.clientX);
-        const minY = Math.min(this.downMouse.y, e.clientY);
-        const w = Math.abs(e.clientX - this.downMouse.x);
-        const h = Math.abs(e.clientY - this.downMouse.y);
-        this.boxSelectEl.style.display = 'block';
-        this.boxSelectEl.style.left = `${minX}px`;
-        this.boxSelectEl.style.top = `${minY}px`;
-        this.boxSelectEl.style.width = `${w}px`;
-        this.boxSelectEl.style.height = `${h}px`;
-        dom.style.cursor = 'crosshair';
-        return;
-      }
 
       if (this.dragHeroUid && this.dragMoved) {
         this.callbacks.onHoverUnit?.(null, 0, 0);
@@ -1082,6 +1035,9 @@ export class SceneManager {
       const singleSelected = this.selectedHeroUids.size === 1;
       this.raycaster.setFromCamera(this.mouseNdc, this.camera);
       if (this.currentPhase === 'PLANNING') {
+        const hasOrderSquad = Boolean(
+          this.lastSnapshot?.self.alive && (this.planningActiveSquadId !== null || this.selectedHeroUids.size > 0),
+        );
         const ownHits = this.raycaster.intersectObjects(this.units.getPickableHeroes(), false);
         if (ownHits.length > 0) {
           this.callbacks.onHoverMapObject?.(null, 0, 0);
@@ -1091,12 +1047,7 @@ export class SceneManager {
             info && this.lastSnapshot
               ? this.lastSnapshot.self.heroes.find((h) => h.uid === info.heroUid)
               : undefined;
-          dom.style.cursor =
-            e.shiftKey || e.ctrlKey || e.metaKey
-              ? CURSOR_SQUAD_ADD
-              : ownHero?.squadId
-                ? CURSOR_SQUAD_SELECT
-                : CURSOR_UNIT_SELECT;
+          dom.style.cursor = ownHero?.squadId ? CURSOR_SQUAD_SELECT : CURSOR_UNIT_SELECT;
           if (info) {
             const p = this.projectObjectTop(ownHits[0].object);
             this.callbacks.onHoverUnit?.(info, p.x, p.y);
@@ -1121,8 +1072,9 @@ export class SceneManager {
         }
         this.callbacks.onHoverUnit?.(null, 0, 0);
 
-        if (this.tryHoverMapObjectOrCastle(e.clientX, e.clientY)) {
-          dom.style.cursor = this.selectedHeroUids.size > 0 ? CURSOR_ORDER_TARGET : CURSOR_HELP_INFO;
+        const hoverKind = this.tryHoverMapObjectOrCastle(e.clientX, e.clientY);
+        if (hoverKind) {
+          dom.style.cursor = this.resolveOrderCursorForStructure(hoverKind, hasOrderSquad);
           return;
         }
         this.callbacks.onHoverMapObject?.(null, 0, 0);
@@ -1135,7 +1087,13 @@ export class SceneManager {
           return;
         }
         this.mapMesh.setHoveredSlot(null, singleSelected);
-        dom.style.cursor = 'default';
+        if (hasOrderSquad) {
+          const pt = this.raycastGround();
+          dom.style.cursor =
+            pt && Math.hypot(pt.x, pt.z) <= BALANCE.arenaRadius ? CURSOR_ORDER_PATROL : 'default';
+        } else {
+          dom.style.cursor = 'default';
+        }
       } else if (this.currentPhase === 'BATTLE') {
         this.refreshBattleHover(e.clientX, e.clientY);
       } else {
