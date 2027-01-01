@@ -221,4 +221,103 @@ describe('GameRoom lobby ready & rematch flow', () => {
     room.stopLoop();
     assert.equal(room.engine?.getPlayer(hostId)?.citadelFaction, 'arcane');
   });
+
+  it('supports instant solo pause/resume and freezes planning & battle timers and commands', () => {
+    const { room, hostId, hostSock } = createRoomWithHost(2, 'light');
+    assert.equal(room.addBot(hostId), null);
+    assert.equal(room.startMatch(hostId), null);
+    room.stopLoop();
+
+    const timerBefore = room.engine!.state.phaseTimerSec;
+    room.handleTogglePause(hostId);
+    const p1 = room.getPauseState();
+    assert.equal(p1.status, 'paused');
+    assert.equal(p1.mode, 'solo');
+    assert.equal(p1.pausedByPlayerId, hostId);
+
+    // Planning timer frozen & planning command blocked
+    for (let i = 0; i < 40; i++) room.advanceTick(0.05);
+    assert.equal(room.engine!.state.phaseTimerSec, timerBefore);
+    room.handlePlanningCmd(hostId, { type: 'reroll_shop' });
+    assert.ok(hostSock.messages.some((m) => m.type === 'toast' && m.text.includes('паузе')));
+
+    // Instant resume
+    room.handleTogglePause(hostId);
+    assert.equal(room.getPauseState().status, 'running');
+    room.advanceTick(0.05);
+    assert.ok(room.engine!.state.phaseTimerSec < timerBefore);
+
+    // Battle timer frozen while paused
+    room.engine!.applyPlanningCommand(hostId, { type: 'set_ready', ready: true });
+    room.engine!.startBattleIfReady();
+    assert.equal(room.engine!.state.phase, 'BATTLE');
+    room.advanceTick(0.05);
+    const battleElapsed = room.engine!.state.battle!.elapsedSec;
+    room.handleTogglePause(hostId);
+    assert.equal(room.getPauseState().status, 'paused');
+    for (let i = 0; i < 20; i++) room.advanceTick(0.05);
+    assert.equal(room.engine!.state.battle!.elapsedSec, battleElapsed);
+  });
+
+  it('supports online Dota-style pause with 3s countdown, 10s unpause lock, 3s resume, and 90s cooldown', () => {
+    const { room, hostId, hostSock } = createRoomWithHost(2, 'light');
+    const { guestId, sock: guestSock } = addGuest(room, 'Alice', 'tok_alice', 'dark');
+    assert.equal(room.setLobbyReady(guestId, true), null);
+    assert.equal(room.startMatch(hostId), null);
+    room.stopLoop();
+
+    // Host initiates pause -> 3s counting_down
+    room.handleTogglePause(hostId);
+    assert.equal(room.getPauseState().status, 'counting_down');
+    assert.equal(room.getPauseState().countdownSec, 3);
+    assert.equal(room.getPauseState().mode, 'online');
+
+    // Advance 3.05s -> enters paused with 10s lock
+    for (let i = 0; i < 61; i++) room.advanceTick(0.05);
+    assert.equal(room.getPauseState().status, 'paused');
+    assert.equal(room.getPauseState().unpauseLockedSec, 10);
+
+    // Alice tries to unpause at t=2s -> rejected
+    for (let i = 0; i < 40; i++) room.advanceTick(0.05);
+    room.handleTogglePause(guestId);
+    assert.equal(room.getPauseState().status, 'paused');
+    assert.ok(guestSock.messages.some((m) => m.type === 'toast' && m.text.includes('Снять паузу можно через')));
+
+    // Advance past 10s -> unlocked, Alice resumes -> 3s resuming countdown
+    for (let i = 0; i < 170; i++) room.advanceTick(0.05);
+    assert.equal(room.getPauseState().unpauseLockedSec, 0);
+    room.handleTogglePause(guestId);
+    assert.equal(room.getPauseState().status, 'resuming');
+    assert.equal(room.getPauseState().countdownSec, 3);
+
+    // Advance 3.05s -> back to running
+    for (let i = 0; i < 61; i++) room.advanceTick(0.05);
+    assert.equal(room.getPauseState().status, 'running');
+
+    // Host immediately tries to pause again -> blocked by 90s cooldown
+    room.handleTogglePause(hostId);
+    assert.equal(room.getPauseState().status, 'running');
+    assert.ok(hostSock.messages.some((m) => m.type === 'toast' && m.text.includes('перезарядке')));
+  });
+
+  it('extends online unpause lock to 30s on disconnect while allowing pauser to unpause immediately', () => {
+    const { room, hostId } = createRoomWithHost(2, 'light');
+    const { guestId, sock: guestSock } = addGuest(room, 'Alice', 'tok_alice', 'dark');
+    assert.equal(room.setLobbyReady(guestId, true), null);
+    assert.equal(room.startMatch(hostId), null);
+    room.stopLoop();
+
+    // Disconnect guest and pause
+    room.detachSocket(guestSock.ws);
+    room.handleTogglePause(hostId);
+    for (let i = 0; i < 61; i++) room.advanceTick(0.05);
+    const st = room.getPauseState();
+    assert.equal(st.status, 'paused');
+    assert.equal(st.hasDisconnectedHuman, true);
+    assert.equal(st.unpauseLockedSec, 30);
+
+    // Pauser (host) can still initiate resume immediately
+    room.handleTogglePause(hostId);
+    assert.equal(room.getPauseState().status, 'resuming');
+  });
 });

@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import type { CitadelFactionId } from '@crown/data';
 import { BATTLE_DT, MatchEngine } from '@crown/core';
 import type { BattleCommand, PlanningCommand } from '@crown/core';
-import type { LobbyPlayerSlot, LobbyState, S2CMessage } from './protocol.js';
+import type { LobbyPlayerSlot, LobbyState, PauseState, S2CMessage } from './protocol.js';
 
 interface ConnectedClient {
   ws: WebSocket;
@@ -34,6 +34,14 @@ function sanitizeFaction(raw: unknown, fallback: CitadelFactionId): CitadelFacti
 const BOT_NAMES = ['Барон Железный', 'Магистр Рок', 'Граф Пепел', 'Владыка Буря'];
 const EMOTE_PHRASES = ['ИЗИ!', 'ФЛЕКС!', 'СЮДА!', 'КТО ТУТ БАТЯ?', 'GG WP!', 'НА ЧИЛЛЕ!', 'ТАНЦУЕМ!', 'БАЗА!'];
 
+const ONLINE_PAUSE_COUNTDOWN_SEC = 3.0;
+const ONLINE_RESUME_COUNTDOWN_SEC = 3.0;
+const ONLINE_PAUSE_COOLDOWN_SEC = 90.0;
+const ONLINE_UNPAUSE_LOCK_CONNECTED_SEC = 10.0;
+const ONLINE_UNPAUSE_LOCK_DISCONNECTED_SEC = 30.0;
+const ONLINE_MAX_PAUSE_CONNECTED_SEC = 120.0;
+const ONLINE_MAX_PAUSE_DISCONNECTED_SEC = 300.0;
+
 export class GameRoom {
   public readonly roomCode: string;
   public playerCount: number;
@@ -44,6 +52,16 @@ export class GameRoom {
   private emoteCooldowns = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   private snapshotAccum = 0;
+  private pauseStatus: PauseState['status'] = 'running';
+  private pausedByPlayerId: string | null = null;
+  private pausedByName: string | null = null;
+  private pauseCountdownSec = 0;
+  private pausedElapsedSec = 0;
+  private unpauseLockedSec = 0;
+  private maxPauseRemainingSec = 0;
+  private roomMatchClockSec = 0;
+  private pauseCooldownUntil = new Map<string, number>();
+  private pauseBroadcastAccum = 0;
 
   constructor(roomCode: string, playerCount: number, hostId: string, hostName: string, hostToken: string, hostFaction?: CitadelFactionId) {
     this.roomCode = roomCode;
@@ -120,6 +138,17 @@ export class GameRoom {
         }
         const p = this.engine?.getPlayer(pid);
         if (p) p.connected = false;
+        if (this.engine && this.pauseStatus === 'paused' && !this.isSoloMatch()) {
+          this.unpauseLockedSec = Math.max(
+            this.unpauseLockedSec,
+            Math.max(0, ONLINE_UNPAUSE_LOCK_DISCONNECTED_SEC - this.pausedElapsedSec),
+          );
+          this.maxPauseRemainingSec = Math.max(
+            this.maxPauseRemainingSec,
+            Math.max(0, ONLINE_MAX_PAUSE_DISCONNECTED_SEC - this.pausedElapsedSec),
+          );
+          this.broadcastPauseState();
+        }
         this.broadcastLobby();
         break;
       }
@@ -182,6 +211,11 @@ export class GameRoom {
     if (this.engine.state.phase === 'PLANNING') {
       this.engine.runBotsPlanning();
       this.engine.startBattleIfReady();
+    }
+    if (this.pauseStatus !== 'running' && (this.isSoloMatch() || this.pausedByPlayerId === playerId)) {
+      this.unpauseLockedSec = 0;
+      if (this.isSoloMatch()) this.maxPauseRemainingSec = 0;
+      this.broadcastPauseState();
     }
     this.broadcast({
       type: 'toast',
@@ -463,6 +497,7 @@ export class GameRoom {
       slot.ready = slot.isBot;
     }
 
+    this.resetPauseState();
     this.engine = new MatchEngine(
       this.slots.map((s) => ({
         id: s.playerId!,
@@ -475,6 +510,7 @@ export class GameRoom {
 
     this.broadcastLobby();
     this.broadcastSnapshots();
+    this.broadcastPauseState();
     this.startLoop();
     return null;
   }
@@ -488,6 +524,7 @@ export class GameRoom {
         return 'Вернуться в лобби можно только после завершения матча.';
       }
       this.stopLoop();
+      this.resetPauseState();
       this.engine = null;
       for (const s of this.slots) {
         if (s.isBot) {
@@ -511,8 +548,134 @@ export class GameRoom {
     return this.returnToLobby(requesterId);
   }
 
+  private isSoloMatch(): boolean {
+    return this.slots.filter((s) => s.playerId !== null && !s.isBot).length <= 1;
+  }
+
+  private hasDisconnectedHuman(): boolean {
+    return this.slots.some((s) => s.playerId !== null && !s.isBot && !s.connected);
+  }
+
+  private resetPauseState(): void {
+    this.pauseStatus = 'running';
+    this.pausedByPlayerId = null;
+    this.pausedByName = null;
+    this.pauseCountdownSec = 0;
+    this.pausedElapsedSec = 0;
+    this.unpauseLockedSec = 0;
+    this.maxPauseRemainingSec = 0;
+    this.roomMatchClockSec = 0;
+    this.pauseCooldownUntil.clear();
+    this.pauseBroadcastAccum = 0;
+  }
+
+  public getPauseState(): PauseState {
+    return {
+      status: this.pauseStatus,
+      mode: this.isSoloMatch() ? 'solo' : 'online',
+      pausedByPlayerId: this.pausedByPlayerId,
+      pausedByName: this.pausedByName,
+      countdownSec: Math.max(0, Math.ceil(this.pauseCountdownSec)),
+      pausedElapsedSec: Math.max(0, Math.floor(this.pausedElapsedSec)),
+      unpauseLockedSec: Math.max(0, Math.ceil(this.unpauseLockedSec)),
+      maxPauseRemainingSec: Math.max(0, Math.ceil(this.maxPauseRemainingSec)),
+      hasDisconnectedHuman: this.hasDisconnectedHuman(),
+    };
+  }
+
+  public broadcastPauseState(): void {
+    this.broadcast({ type: 'pause_state', pause: this.getPauseState() });
+  }
+
+  public sendPauseStateTo(playerId: string): void {
+    this.sendTo(playerId, { type: 'pause_state', pause: this.getPauseState() });
+  }
+
+  public handleTogglePause(playerId: string): void {
+    if (!this.engine || this.engine.state.phase === 'GAME_OVER') return;
+    const slot = this.slots.find((s) => s.playerId === playerId && !s.isBot);
+    if (!slot) return;
+
+    if (this.isSoloMatch()) {
+      if (this.pauseStatus === 'running') {
+        this.pauseStatus = 'paused';
+        this.pausedByPlayerId = playerId;
+        this.pausedByName = slot.name;
+        this.pauseCountdownSec = 0;
+        this.pausedElapsedSec = 0;
+        this.unpauseLockedSec = 0;
+        this.maxPauseRemainingSec = 0;
+        this.pauseBroadcastAccum = 0;
+        this.broadcastPauseState();
+      } else {
+        this.pauseStatus = 'running';
+        this.pausedByPlayerId = null;
+        this.pausedByName = null;
+        this.pauseCountdownSec = 0;
+        this.pausedElapsedSec = 0;
+        this.unpauseLockedSec = 0;
+        this.maxPauseRemainingSec = 0;
+        this.pauseBroadcastAccum = 0;
+        this.broadcastPauseState();
+        this.broadcastSnapshots();
+      }
+      return;
+    }
+
+    // Online Dota-2-style pause
+    if (this.pauseStatus === 'running') {
+      const cdUntil = this.pauseCooldownUntil.get(playerId) ?? 0;
+      if (this.roomMatchClockSec < cdUntil) {
+        this.sendTo(playerId, {
+          type: 'toast',
+          level: 'warn',
+          text: `Пауза на перезарядке (ещё ${Math.ceil(cdUntil - this.roomMatchClockSec)}с)`,
+        });
+        return;
+      }
+      this.pauseStatus = 'counting_down';
+      this.pausedByPlayerId = playerId;
+      this.pausedByName = slot.name;
+      this.pauseCountdownSec = ONLINE_PAUSE_COUNTDOWN_SEC;
+      this.pauseCooldownUntil.set(playerId, this.roomMatchClockSec + ONLINE_PAUSE_COOLDOWN_SEC);
+      this.broadcast({ type: 'toast', level: 'info', text: `⏸ ${slot.name} ставит паузу...` });
+      this.broadcastPauseState();
+    } else if (this.pauseStatus === 'counting_down') {
+      if (playerId === this.pausedByPlayerId) {
+        this.pauseStatus = 'running';
+        this.pausedByPlayerId = null;
+        this.pausedByName = null;
+        this.pauseCountdownSec = 0;
+        this.pauseCooldownUntil.delete(playerId);
+        this.broadcast({ type: 'toast', level: 'info', text: `${slot.name} отменил паузу` });
+        this.broadcastPauseState();
+      }
+    } else if (this.pauseStatus === 'paused') {
+      if (playerId !== this.pausedByPlayerId && this.unpauseLockedSec > 0) {
+        this.sendTo(playerId, {
+          type: 'toast',
+          level: 'warn',
+          text: `Снять паузу можно через ${Math.ceil(this.unpauseLockedSec)}с`,
+        });
+        return;
+      }
+      this.pauseStatus = 'resuming';
+      this.pauseCountdownSec = ONLINE_RESUME_COUNTDOWN_SEC;
+      this.broadcast({ type: 'toast', level: 'info', text: `▶ ${slot.name} снимает паузу...` });
+      this.broadcastPauseState();
+    }
+  }
+
   public handlePlanningCmd(playerId: string, cmd: PlanningCommand): void {
     if (!this.engine) return;
+    if (this.pauseStatus === 'paused' || this.pauseStatus === 'resuming') {
+      this.sendTo(playerId, {
+        type: 'toast',
+        level: 'warn',
+        text: 'Игра на паузе — нажмите F9 для продолжения',
+      });
+      return;
+    }
     const res = this.engine.applyPlanningCommand(playerId, cmd);
     if (!res.ok && res.error) {
       this.sendTo(playerId, { type: 'toast', level: 'warn', text: res.error });
@@ -523,6 +686,14 @@ export class GameRoom {
 
   public handleBattleCmd(playerId: string, cmd: BattleCommand): void {
     if (!this.engine) return;
+    if (this.pauseStatus === 'paused' || this.pauseStatus === 'resuming') {
+      this.sendTo(playerId, {
+        type: 'toast',
+        level: 'warn',
+        text: 'Игра на паузе — нажмите F9 для продолжения',
+      });
+      return;
+    }
     const res = this.engine.applyBattleCommand(playerId, cmd);
     if (!res.ok && res.error) {
       this.sendTo(playerId, { type: 'toast', level: 'warn', text: res.error });
@@ -605,20 +776,82 @@ export class GameRoom {
   }
 
   private tick(): void {
+    this.advanceTick(BATTLE_DT);
+  }
+
+  public advanceTick(dt = BATTLE_DT): void {
     if (!this.engine) return;
+
+    if (this.pauseStatus === 'counting_down') {
+      const prevWhole = Math.ceil(this.pauseCountdownSec);
+      this.pauseCountdownSec = Math.max(0, this.pauseCountdownSec - dt);
+      const nextWhole = Math.ceil(this.pauseCountdownSec);
+      if (this.pauseCountdownSec <= 0) {
+        const dc = this.hasDisconnectedHuman();
+        this.pauseStatus = 'paused';
+        this.pauseCountdownSec = 0;
+        this.pausedElapsedSec = 0;
+        this.unpauseLockedSec = dc ? ONLINE_UNPAUSE_LOCK_DISCONNECTED_SEC : ONLINE_UNPAUSE_LOCK_CONNECTED_SEC;
+        this.maxPauseRemainingSec = dc ? ONLINE_MAX_PAUSE_DISCONNECTED_SEC : ONLINE_MAX_PAUSE_CONNECTED_SEC;
+        this.pauseBroadcastAccum = 0;
+        this.broadcastPauseState();
+        return;
+      }
+      if (nextWhole !== prevWhole) this.broadcastPauseState();
+    } else if (this.pauseStatus === 'paused') {
+      const prevElapsed = Math.floor(this.pausedElapsedSec);
+      this.pausedElapsedSec += dt;
+      if (!this.isSoloMatch()) {
+        this.unpauseLockedSec = Math.max(0, this.unpauseLockedSec - dt);
+        this.maxPauseRemainingSec = Math.max(0, this.maxPauseRemainingSec - dt);
+        if (this.maxPauseRemainingSec <= 0) {
+          this.pauseStatus = 'resuming';
+          this.pauseCountdownSec = ONLINE_RESUME_COUNTDOWN_SEC;
+          this.broadcast({ type: 'toast', level: 'info', text: 'Время паузы истекло — продолжение игры...' });
+          this.broadcastPauseState();
+          return;
+        }
+      }
+      this.pauseBroadcastAccum += dt;
+      if (Math.floor(this.pausedElapsedSec) !== prevElapsed || this.pauseBroadcastAccum >= 1.0) {
+        this.pauseBroadcastAccum = 0;
+        this.broadcastPauseState();
+      }
+      return;
+    } else if (this.pauseStatus === 'resuming') {
+      const prevWhole = Math.ceil(this.pauseCountdownSec);
+      this.pauseCountdownSec = Math.max(0, this.pauseCountdownSec - dt);
+      const nextWhole = Math.ceil(this.pauseCountdownSec);
+      if (this.pauseCountdownSec <= 0) {
+        this.pauseStatus = 'running';
+        this.pausedByPlayerId = null;
+        this.pausedByName = null;
+        this.pauseCountdownSec = 0;
+        this.pausedElapsedSec = 0;
+        this.unpauseLockedSec = 0;
+        this.maxPauseRemainingSec = 0;
+        this.broadcastPauseState();
+        this.broadcastSnapshots();
+        return;
+      }
+      if (nextWhole !== prevWhole) this.broadcastPauseState();
+      return;
+    }
+
+    this.roomMatchClockSec += dt;
     const prevPhase = this.engine.state.phase;
 
     if (prevPhase === 'PLANNING') {
       const prevWhole = Math.ceil(this.engine.state.phaseTimerSec);
-      const changed = this.engine.tickPlanning(BATTLE_DT);
+      const changed = this.engine.tickPlanning(dt);
       const nextWhole = Math.ceil(this.engine.state.phaseTimerSec);
-      this.snapshotAccum += BATTLE_DT;
+      this.snapshotAccum += dt;
       if (changed || nextWhole !== prevWhole || this.snapshotAccum >= 1.0) {
         this.snapshotAccum = 0;
         this.broadcastSnapshots();
       }
     } else if (prevPhase === 'BATTLE') {
-      const frame = this.engine.tickBattle(BATTLE_DT);
+      const frame = this.engine.tickBattle(dt);
       if (frame) {
         this.broadcast({ type: 'battle_frame', frame });
       }
@@ -626,12 +859,14 @@ export class GameRoom {
         this.broadcastSnapshots();
       }
     } else if (prevPhase === 'ROUND_SUMMARY') {
-      const changed = this.engine.tickSummary(BATTLE_DT);
+      const changed = this.engine.tickSummary(dt);
       if (changed) {
         this.engine.runBotsPlanning();
         this.broadcastSnapshots();
       }
     } else if (prevPhase === 'GAME_OVER') {
+      this.resetPauseState();
+      this.broadcastPauseState();
       this.stopLoop();
     }
   }
@@ -706,6 +941,7 @@ export class RoomManager {
         });
         room.broadcastLobby();
         room.sendSnapshotTo(existing.playerId);
+        room.sendPauseStateTo(existing.playerId);
         return;
       }
     }

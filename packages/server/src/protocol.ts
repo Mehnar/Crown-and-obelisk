@@ -21,6 +21,18 @@ export interface LobbyState {
   slots: LobbyPlayerSlot[];
 }
 
+export interface PauseState {
+  status: 'running' | 'counting_down' | 'paused' | 'resuming';
+  mode: 'solo' | 'online';
+  pausedByPlayerId: string | null;
+  pausedByName: string | null;
+  countdownSec: number;
+  pausedElapsedSec: number;
+  unpauseLockedSec: number;
+  maxPauseRemainingSec: number;
+  hasDisconnectedHuman: boolean;
+}
+
 export type C2SMessage =
   | { type: 'create_room'; name: string; playerCount: 2 | 3 | 4; faction?: CitadelFactionId; sessionToken?: string }
   | { type: 'join_room'; roomCode: string; name: string; faction?: CitadelFactionId; sessionToken?: string }
@@ -37,6 +49,7 @@ export type C2SMessage =
   | { type: 'planning_cmd'; cmd: PlanningCommand }
   | { type: 'battle_cmd'; cmd: BattleCommand }
   | { type: 'emote_dance' }
+  | { type: 'toggle_pause' }
   | { type: 'leave_room' }
   | { type: 'ping' };
 
@@ -46,6 +59,7 @@ export type S2CMessage =
   | { type: 'snapshot'; snapshot: ClientSnapshot }
   | { type: 'battle_frame'; frame: BattleFrame }
   | { type: 'emote_dance'; playerId: string; playerIndex: number; playerName: string; danceIndex: number; phrase: string }
+  | { type: 'pause_state'; pause: PauseState }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'reconnect_expired' }
   | { type: 'pong' };

@@ -3,7 +3,7 @@ import './scene/theme.css';
 import { BALANCE, HERO_MAP, MAP_OBJECT_MAP, SPELL_BY_FACTION } from '@crown/data';
 import type { WaypointTarget } from '@crown/data';
 import { SoundEngine } from './audio.js';
-import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, LobbyState, SquadId } from './clientTypes.js';
+import type { BattleFrame, ClientSnapshot, InspectedUnitInfo, LobbyState, PauseState, SquadId } from './clientTypes.js';
 import { NetClient } from './net.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { createHeroPortraits, initVisualAssets } from './scene/visualBootstrap.js';
@@ -34,6 +34,7 @@ let lastBattleSquadTapId: SquadId | null = null;
 let lastBattleSquadTapMs = 0;
 let inspectedUnit: InspectedUnitInfo | null = null;
 let activeBattleSpellMode = false;
+let currentPauseState: PauseState | null = null;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
 let spectatePlayerId: string | null = null;
@@ -58,10 +59,72 @@ const mapObjTipEl = document.createElement('div');
 mapObjTipEl.className = 'map-obj-tip';
 mapObjTipEl.style.display = 'none';
 
+const pauseOverlayEl = document.createElement('div');
+pauseOverlayEl.id = 'co-pause-overlay';
+pauseOverlayEl.style.display = 'none';
+
+function formatPauseClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function renderPauseOverlay(): void {
+  const p = currentPauseState;
+  if (!p || p.status === 'running' || !currentSnapshot || currentSnapshot.phase === 'GAME_OVER') {
+    pauseOverlayEl.style.display = 'none';
+    pauseOverlayEl.innerHTML = '';
+    return;
+  }
+
+  pauseOverlayEl.style.display = 'flex';
+  if (p.status === 'counting_down' || p.status === 'resuming') {
+    pauseOverlayEl.className = 'pause-overlay is-banner';
+    const text =
+      p.status === 'counting_down'
+        ? `⏸ ${p.pausedByName ?? 'Игрок'} ставит паузу через ${p.countdownSec}...`
+        : `▶ Возобновление через ${p.countdownSec}...`;
+    pauseOverlayEl.innerHTML = `<div class="panel pause-banner">${text}</div>`;
+    return;
+  }
+
+  const isSolo = p.mode === 'solo';
+  const isPauser = currentSnapshot.self.id === p.pausedByPlayerId;
+  const canUnpause = isSolo || isPauser || p.unpauseLockedSec <= 0;
+  const detailLine = isSolo
+    ? 'Соло-матч • Таймеры и бой остановлены'
+    : `Поставил: <strong>${p.pausedByName ?? 'Игрок'}</strong> • ${formatPauseClock(p.pausedElapsedSec)}${
+        p.maxPauseRemainingSec > 0 ? ` • авто-пуск через ${formatPauseClock(p.maxPauseRemainingSec)}` : ''
+      }`;
+  const dcLine =
+    !isSolo && p.hasDisconnectedHuman
+      ? `<div class="pause-dc-warn">⚠ Ожидание отключившегося игрока</div>`
+      : '';
+  const actionHtml = canUnpause
+    ? `<button id="co-resume-btn" class="btn btn-gold pause-resume-btn">▶ Продолжить <span class="kbd kbd-dark">F9</span></button>`
+    : `<div class="pause-lock-badge">🔒 Снять паузу можно через ${p.unpauseLockedSec}с</div>`;
+
+  pauseOverlayEl.className = 'pause-overlay is-paused';
+  pauseOverlayEl.innerHTML = `
+    <div class="panel pause-card">
+      <div class="pause-title">⏸ ПАУЗА</div>
+      <div class="pause-sub">${detailLine}</div>
+      ${dcLine}
+      <div class="pause-hint">Камеру и карту можно спокойно осматривать</div>
+      ${actionHtml}
+    </div>
+  `;
+  pauseOverlayEl.querySelector('#co-resume-btn')?.addEventListener('click', () => {
+    sound.click();
+    net.togglePause();
+  });
+}
+
 const HINT_PLANNING =
-  'Перетащите героев в зоны Отрядов 1–3 • ПКМ по карте: стартовая цель отряда • R: Реролл • F: Ратуша • G: Готов • H: Правила';
+  'Перетащите героев в зоны Отрядов 1–3 • ПКМ по карте: цель отряда • R: Реролл • F: Ратуша • G: Готов • F9: Пауза • H: Правила';
 const HINT_BATTLE =
-  '1–3: Выбор отряда (×2 фокус) • ПКМ по карте: Приказ (общие заряды) • R: Магия Цитадели • WASD/ПКМ-драг: Камера • H: Правила';
+  '1–3: Выбор отряда (×2 фокус) • ПКМ по карте: Приказ • R: Магия Цитадели • WASD/ЛКМ/ПКМ: Камера • F9: Пауза • H: Правила';
 const HINT_SPECTATOR =
   '👁 Режим наблюдения • Наведите на игрока сверху: синергии • Клик: камера и состав • WASD/ПКМ-драг: камера • H: правила';
 
@@ -93,6 +156,7 @@ function selectSquad(squadId: SquadId): void {
   selectedHeroUids = new Set(uids);
   inspectedUnit = null;
   sound.click();
+  (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(activeSquadId);
   scene.applySnapshot(currentSnapshot, selectedHeroUids);
   syncHud();
 }
@@ -233,26 +297,20 @@ const scene = new SceneManager(canvasRoot, {
   onSelectHero(uid) {
     if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
     activeSquadId = null;
+    (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
     selectedHeroUids = uid ? new Set([uid]) : new Set();
     if (uid) inspectedUnit = null;
     sound.click();
     scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
   },
-  onSelectHeroes(uids) {
-    if (!currentSnapshot || currentSnapshot.phase !== 'PLANNING') return;
-    activeSquadId = null;
-    selectedHeroUids = new Set(uids.slice(0, 1));
-    if (selectedHeroUids.size > 0) inspectedUnit = null;
-    sound.click();
-    scene.applySnapshot(currentSnapshot, selectedHeroUids);
-    syncHud();
-  },
+  onSelectHeroes() {},
   onSelectBattleSquad(squadId) {
     selectBattleSquad(squadId, false);
   },
   onRightClickBattleOrder(x, z, target) {
     if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !currentSnapshot.self.alive) return;
+    if (currentPauseState && (currentPauseState.status === 'paused' || currentPauseState.status === 'resuming')) return;
     if (activeBattleSpellMode) return;
     if (!battleSelectedSquadId) return;
     sound.horn();
@@ -357,6 +415,7 @@ const scene = new SceneManager(canvasRoot, {
   },
   onClickGround(x, z) {
     if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !activeBattleSpellMode) return;
+    if (currentPauseState && (currentPauseState.status === 'paused' || currentPauseState.status === 'resuming')) return;
     sound.spell();
     net.sendBattle({ type: 'cast_spell', x, z });
     setTargeting(false);
@@ -403,9 +462,13 @@ function resetMatchViewState(): void {
   lastBattleFrame = null;
   selectedHeroUids.clear();
   activeSquadId = null;
+  (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
   battleSelectedSquadId = null;
   inspectedUnit = null;
   activeBattleSpellMode = false;
+  currentPauseState = null;
+  planningHud.setPauseState(null);
+  renderPauseOverlay();
   cameraCenteredForPlayer = false;
   prevPhase = 'LOBBY';
   spectatePlayerId = null;
@@ -528,6 +591,7 @@ const planningHud = new PlanningHUD(
     },
     onSelectHero(uid) {
       activeSquadId = null;
+      (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
       selectedHeroUids = uid ? new Set([uid]) : new Set();
       if (uid) inspectedUnit = null;
       if (currentSnapshot) {
@@ -535,14 +599,7 @@ const planningHud = new PlanningHUD(
         syncHud();
       }
     },
-    onSelectHeroes(uids) {
-      activeSquadId = null;
-      selectedHeroUids = new Set(uids);
-      if (currentSnapshot) {
-        scene.applySnapshot(currentSnapshot, selectedHeroUids);
-        syncHud();
-      }
-    },
+    onSelectHeroes() {},
     onSelectSquad(squadId) {
       selectSquad(squadId);
     },
@@ -597,6 +654,10 @@ const planningHud = new PlanningHUD(
     },
     onOpenOnboarding() {
       onboarding.showGuide('map');
+    },
+    onTogglePause() {
+      sound.click();
+      net.togglePause();
     },
     onLeaveMatch() {
       leaveToMainMenu(false);
@@ -704,6 +765,7 @@ uiRoot.appendChild(onboarding.getElement());
 uiRoot.appendChild(popover.getElement());
 uiRoot.appendChild(targetPreviewEl);
 uiRoot.appendChild(mapObjTipEl);
+uiRoot.appendChild(pauseOverlayEl);
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
 
@@ -717,6 +779,17 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!currentSnapshot) return;
+
+  if (
+    (e.code === 'F9' || e.code === 'Pause' || e.code === 'KeyP') &&
+    currentSnapshot.phase !== 'GAME_OVER' &&
+    currentSnapshot.self.alive
+  ) {
+    e.preventDefault();
+    sound.click();
+    net.togglePause();
+    return;
+  }
 
   if (e.code === 'KeyC') {
     if (!currentSnapshot.self.alive) {
@@ -740,6 +813,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (selectedHeroUids.size > 0 || inspectedUnit || activeSquadId !== null) {
       activeSquadId = null;
+      (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
       selectedHeroUids.clear();
       inspectedUnit = null;
       scene.applySnapshot(currentSnapshot, selectedHeroUids);
@@ -826,6 +900,14 @@ net.onStatus((ok) => {
 });
 
 net.onMessage((msg) => {
+  if (msg.type === 'pause_state') {
+    currentPauseState = msg.pause;
+    planningHud.setPauseState(currentPauseState);
+    renderPauseOverlay();
+    if (currentSnapshot) syncHud();
+    return;
+  }
+
   if (msg.type === 'toast') {
     if (msg.text.includes('Лимит героев:')) {
       planningHud.triggerFieldFullWarning();
@@ -900,6 +982,7 @@ net.onMessage((msg) => {
       if (currentSnapshot.phase === 'BATTLE') {
         lastBattleFrame = null;
         activeSquadId = null;
+        (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
         selectedHeroUids.clear();
         activeBattleSpellMode = false;
         battleSelectedSquadId = null;
@@ -917,7 +1000,11 @@ net.onMessage((msg) => {
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         lastBattleFrame = null;
         activeSquadId = null;
+        (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
         battleSelectedSquadId = null;
+        currentPauseState = null;
+        planningHud.setPauseState(null);
+        renderPauseOverlay();
         viewingGameOver = true;
         sound.victory();
         onboardingOfferedForMatch = false;
@@ -1019,6 +1106,7 @@ net.onMessage((msg) => {
 
     scene.applySnapshot(currentSnapshot, selectedHeroUids);
     syncHud();
+    renderPauseOverlay();
     battleHud.updateFromSnapshot(currentSnapshot);
     if (currentSnapshot.phase === 'GAME_OVER') {
       battleHud.updateGameOverLobbyHint(currentLobby, net.playerId);

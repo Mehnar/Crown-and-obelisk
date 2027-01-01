@@ -185,6 +185,8 @@ wss.on('connection', (ws) => {
       room.handleBattleCmd(playerId, msg.cmd);
     } else if (msg.type === 'emote_dance') {
       room.handleEmoteDance(playerId);
+    } else if (msg.type === 'toggle_pause') {
+      room.handleTogglePause(playerId);
     }
   });
 
