@@ -653,7 +653,7 @@ export class PlanningHUD {
           : owner
             ? owner.id === selfId
               ? 'Ваш'
-              : owner.name.slice(0, 8)
+              : owner.name.slice(0, 12)
             : 'Нейтр.';
         row.style.color = mo.contested ? '#fbbf24' : owner ? owner.color : '#94a3b8';
         row.innerHTML = `<span class="color-dot" style="background:${dotColor};margin-right:0;width:7px;height:7px;"></span> ${label}`;
@@ -1623,7 +1623,7 @@ export class PlanningHUD {
                 const d = HERO_MAP[h.defId];
                 if (!d) return '';
                 const evo = needsEvolutionChoice(h) ? '<span class="plan-sq-evo" title="Доступна эволюция">⚡</span>' : '';
-                return `<div class="plan-sq-unit" title="${d.name} ${mergeStars(h.star)}">
+                return `<div class="plan-sq-unit" title="${d.name} ${'★'.repeat(h.star)}">
                   ${this.portraitHtml(d.id, d.faction, 'plan-sq-avatar', 16)}
                   <span class="plan-sq-star">${mergeStars(h.star)}</span>
                   ${evo}
