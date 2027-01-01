@@ -59,7 +59,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
       'Перетащите героя мышкой на нужную зону — он автоматически становится частью этого отряда. Никаких лишних хоткеев для сборки!',
       'У каждого отряда в планировании ровно <strong>1 стартовая цель</strong> (по умолчанию — <strong>🔷 Обелиск</strong>). Поменять: нажмите <strong>1–3</strong> и кликните <strong>ПКМ по карте</strong> (или кнопку в панели).',
     ],
-    highlightSelectors: ['.squad-bar'],
+    highlightSelectors: ['.right-inspector'],
     cardPlacement: 'top',
   },
   {
@@ -330,6 +330,8 @@ export class OnboardingModal {
           <div class="guide-kbd-row"><code>C / Space</code><span>Фокус на замок / на Обелиск</span></div>
           <div class="guide-kbd-row"><code>F / G / X / Tab</code><span>Ратуша / Готов / Продать / След. эволюция</span></div>
           <div class="guide-kbd-row"><code>F9 / P</code><span>Пауза (мгновенная в соло, 3–2–1 в онлайне)</span></div>
+          <div class="guide-kbd-row"><code>Миникарта (бой)</code><span>ЛКМ — камера • ПКМ — приказ отряду</span></div>
+          <div class="guide-kbd-row"><code>⚙ Меню</code><span>Звук, Edge-Pan (прокрутка у краёв), правила, выход</span></div>
           <div class="guide-kbd-row"><code>H / Esc</code><span>Правила / отмена</span></div>
         </div>
       </div>

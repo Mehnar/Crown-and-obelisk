@@ -57,7 +57,7 @@ describe('Tactical Squad-RTS System', () => {
             expect(Math.hypot(s.x - tp.x, s.z - tp.z)).toBeGreaterThanOrEqual(8);
           }
           for (const obs of map.obstacles) {
-            expect(Math.hypot(s.x - obs.x, s.z - obs.z)).toBeGreaterThanOrEqual(obs.radius + 1.2);
+            expect(Math.hypot(s.x - obs.x, s.z - obs.z)).toBeGreaterThanOrEqual(5.0);
           }
         }
         expect(bySq[1].length).toBe(5);
@@ -185,6 +185,8 @@ describe('Tactical Squad-RTS System', () => {
     }
     expect(objState.ownerPlayerId).toBe('p0');
     expect(battle.controls.p0.commandCharges).toBe(2);
+    expect(battle.vfxQueue.some((e) => e.type === 'charge_gain' && e.playerId === 'p0')).toBe(true);
+    battle.vfxQueue = [];
 
     // Capturing Obelisk while at 2 -> capped at 3 and timer cleared
     sq0.order = { kind: 'obelisk', x: battle.obelisk.x, z: battle.obelisk.z, issuedAtSec: 0, burstUntilSec: 0, disengageUntilSec: 0 };

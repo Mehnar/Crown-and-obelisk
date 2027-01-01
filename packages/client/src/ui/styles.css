@@ -378,7 +378,7 @@ html, body {
 .player-pill.is-self { border-color: var(--gold); border-width: 1.5px; }
 .player-pill.is-spectating { border-color: var(--gold); border-width: 1.5px; box-shadow: 0 0 0 2px rgba(245, 197, 66, 0.25); }
 .player-pill.is-dead { opacity: 0.55; text-decoration: line-through; }
-.pill-name { font-weight: 800; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 122px; }
+.pill-name { font-weight: 800; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 158px; }
 .pill-lvl { font-size: 10px; color: var(--text-muted); font-weight: 700; }
 .pill-stats { font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .hp-mini { color: #fca5a5; font-weight: 800; }
@@ -399,6 +399,7 @@ html, body {
   pointer-events: auto;
 }
 .left-rail::-webkit-scrollbar { display: none; }
+.left-rail.is-battle-phase { max-height: calc(100vh - 252px); }
 .evo-banner-btn {
   padding: 9px 11px;
   display: flex;
@@ -1671,6 +1672,8 @@ html, body {
 .horn-cursor-tip.mode-siege .hct-label { color: #ffedd5; }
 .horn-cursor-tip.mode-focus { border-color: #ef4444; box-shadow: 0 0 16px rgba(239, 68, 68, 0.45); }
 .horn-cursor-tip.mode-focus .hct-label { color: #fee2e2; }
+.horn-cursor-tip.is-no-charge { border-color: #f87171; box-shadow: 0 0 14px rgba(248, 113, 113, 0.5); }
+.horn-cursor-tip.is-no-charge .hct-sub { color: #fca5a5; font-weight: 800; }
 
 /* ─── Update 0.01: RTS Box Selection, Flying Badges, Map Objects & 2-Waypoints ─── */
 .rts-selection-box {
@@ -3431,4 +3434,193 @@ html, body {
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
   padding: 6px 12px;
+}
+
+/* Top-bar compact Menu Dropdown */
+.top-menu-wrap {
+  position: relative;
+}
+.top-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 235px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 90;
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+}
+.top-menu-item {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  transition: background 0.1s ease;
+}
+.top-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.top-menu-item.is-danger {
+  color: #fca5a5;
+}
+.top-menu-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.18);
+}
+.top-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+/* Interactive Tactical Minimap (Battle bottom-left) */
+.minimap-wrap {
+  position: fixed;
+  left: 14px;
+  bottom: 30px;
+  z-index: 38;
+  padding: 6px 6px 4px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+  border: 1px solid var(--border-gold);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+}
+.minimap-canvas {
+  display: block;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.minimap-hint {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Cinematic Battle Start Phase Banner */
+.phase-banner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.phase-banner-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 36px;
+  border: 1.5px solid var(--border-gold);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.88));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 28px rgba(251, 191, 36, 0.25);
+}
+.phase-banner-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  text-shadow: 0 2px 14px rgba(251, 191, 36, 0.4);
+}
+.phase-banner-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.phase-banner-overlay.is-playing .phase-banner-card {
+  animation: phaseBannerInOut 1.6s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+@keyframes phaseBannerInOut {
+  0% { opacity: 0; transform: scale(0.84) translateY(10px); }
+  16% { opacity: 1; transform: scale(1.03) translateY(0); }
+  74% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(1.06) translateY(-10px); }
+}
+
+/* Round Summary MVP Highlight Card */
+.summary-mvp-card {
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-gold);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(15, 23, 42, 0.85));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.summary-mvp-badge {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+.summary-mvp-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.summary-mvp-portrait {
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  object-fit: cover;
+  object-position: center top;
+  border: 1.5px solid var(--gold);
+  flex-shrink: 0;
+}
+.summary-mvp-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.summary-mvp-name {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--text);
+}
+.summary-mvp-owner {
+  font-size: 11px;
+  font-weight: 700;
+}
+.summary-mvp-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--gold);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.summary-mvp-stats span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+/* Command Charge +1⚡ Gain Flash */
+.cmd-charges.is-charge-flash {
+  animation: chargeFlashPulse 0.85s ease-out;
+}
+@keyframes chargeFlashPulse {
+  0% { box-shadow: 0 0 0 0 rgba(253, 224, 71, 0.85); border-color: #fde047; transform: scale(1.06); }
+  50% { box-shadow: 0 0 22px 6px rgba(251, 191, 36, 0.45); border-color: #fbbf24; transform: scale(1.03); }
+  100% { box-shadow: none; transform: scale(1); }
 }

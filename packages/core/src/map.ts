@@ -438,7 +438,7 @@ export function generateArenaMap(
         forbiddenForObs.add(k);
       }
       for (const sl of c.slots) {
-        if (distToPoint(t.x, t.z, sl.x, sl.z) <= 3.6) {
+        if (distToPoint(t.x, t.z, sl.x, sl.z) <= 5.5) {
           forbiddenForObs.add(k);
         }
       }

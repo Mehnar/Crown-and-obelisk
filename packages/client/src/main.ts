@@ -11,6 +11,8 @@ import { ArtifactModal } from './ui/ArtifactModal.js';
 import { BattleHUD } from './ui/BattleHUD.js';
 import { HeroHoverTag } from './ui/HeroHoverTag.js';
 import { LobbyUI } from './ui/LobbyUI.js';
+import { Minimap } from './ui/Minimap.js';
+import type { MinimapCameraState } from './ui/Minimap.js';
 import { OnboardingModal } from './ui/OnboardingModal.js';
 import { PlanningHUD } from './ui/PlanningHUD.js';
 import { HoverPopover } from './ui/Popover.js';
@@ -35,6 +37,8 @@ let lastBattleSquadTapMs = 0;
 let inspectedUnit: InspectedUnitInfo | null = null;
 let activeBattleSpellMode = false;
 let currentPauseState: PauseState | null = null;
+let edgePanEnabled = localStorage.getItem('co_edge_pan') === '1';
+let phaseBannerTimer: number | null = null;
 let cameraCenteredForPlayer = false;
 let prevPhase: string = 'LOBBY';
 let spectatePlayerId: string | null = null;
@@ -62,6 +66,65 @@ mapObjTipEl.style.display = 'none';
 const pauseOverlayEl = document.createElement('div');
 pauseOverlayEl.id = 'co-pause-overlay';
 pauseOverlayEl.style.display = 'none';
+
+const phaseBannerEl = document.createElement('div');
+phaseBannerEl.id = 'co-phase-banner';
+phaseBannerEl.className = 'phase-banner-overlay';
+phaseBannerEl.style.display = 'none';
+
+function showPhaseBanner(title: string, sub?: string): void {
+  phaseBannerEl.innerHTML = `<div class="panel phase-banner-card"><div class="phase-banner-title">${title}</div>${sub ? `<div class="phase-banner-sub">${sub}</div>` : ''}</div>`;
+  phaseBannerEl.style.display = 'flex';
+  phaseBannerEl.classList.remove('is-playing');
+  void phaseBannerEl.offsetWidth;
+  phaseBannerEl.classList.add('is-playing');
+  if (phaseBannerTimer !== null) window.clearTimeout(phaseBannerTimer);
+  phaseBannerTimer = window.setTimeout(() => {
+    phaseBannerTimer = null;
+    phaseBannerEl.style.display = 'none';
+    phaseBannerEl.classList.remove('is-playing');
+  }, 1650);
+}
+
+type SceneExtras = {
+  setPlanningActiveSquad?: (sq: SquadId | null) => void;
+  setEdgePanEnabled?: (enabled: boolean) => void;
+  focusBattleOpening?: (playerIndex: number, snapshot: ClientSnapshot) => void;
+  getCameraMinimapState?: () => MinimapCameraState;
+  triggerCameraShake?: (intensity: number) => void;
+  triggerCritFlash?: (x: number, z: number) => void;
+};
+
+function getSceneExtras(): SceneExtras {
+  return scene as unknown as SceneExtras;
+}
+
+function getBattleChargesLeft(): number {
+  if (!currentSnapshot) return 0;
+  const ctrl = lastBattleFrame?.controls[currentSnapshot.self.id] ?? currentSnapshot.battleControls?.[currentSnapshot.self.id];
+  return ctrl?.commandCharges ?? 0;
+}
+
+function playOrderSound(targetKind?: string): void {
+  switch (targetKind) {
+    case 'unit':
+      sound.orderAttack();
+      break;
+    case 'tower':
+    case 'castle':
+      sound.orderSiege();
+      break;
+    case 'ally_squad':
+      sound.orderAssist();
+      break;
+    case 'own_castle':
+      sound.orderRetreat();
+      break;
+    default:
+      sound.orderMove();
+      break;
+  }
+}
 
 function formatPauseClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -313,7 +376,7 @@ const scene = new SceneManager(canvasRoot, {
     if (currentPauseState && (currentPauseState.status === 'paused' || currentPauseState.status === 'resuming')) return;
     if (activeBattleSpellMode) return;
     if (!battleSelectedSquadId) return;
-    sound.horn();
+    playOrderSound(target?.targetKind);
     net.sendBattle({
       type: 'order_squad',
       squadId: battleSelectedSquadId,
@@ -425,8 +488,14 @@ const scene = new SceneManager(canvasRoot, {
       targetPreviewEl.style.display = 'none';
       return;
     }
-    targetPreviewEl.className = `horn-cursor-tip mode-${preview.mode}`;
-    targetPreviewEl.innerHTML = `<div class="hct-label">${preview.label}</div><div class="hct-sub">${preview.sub}</div>`;
+    const noCharges =
+      currentSnapshot?.phase === 'BATTLE' &&
+      !activeBattleSpellMode &&
+      preview.mode !== 'spell' &&
+      getBattleChargesLeft() <= 0;
+    targetPreviewEl.className = `horn-cursor-tip mode-${preview.mode}${noCharges ? ' is-no-charge' : ''}`;
+    const subText = noCharges ? '⚡ Нет зарядов приказов!' : preview.sub;
+    targetPreviewEl.innerHTML = `<div class="hct-label">${preview.label}</div><div class="hct-sub">${subText}</div>`;
     targetPreviewEl.style.display = 'flex';
     const left = Math.min(window.innerWidth - 250, Math.max(12, preview.x + 18));
     const top = Math.min(window.innerHeight - 64, Math.max(12, preview.y - 54));
@@ -482,6 +551,12 @@ function resetMatchViewState(): void {
   heroHoverTag.hide();
   mapObjTipEl.style.display = 'none';
   targetPreviewEl.style.display = 'none';
+  phaseBannerEl.style.display = 'none';
+  if (phaseBannerTimer !== null) {
+    window.clearTimeout(phaseBannerTimer);
+    phaseBannerTimer = null;
+  }
+  minimap.hide();
   onboarding.close();
   planningHud.hideAll();
   battleHud.hideAll();
@@ -659,6 +734,13 @@ const planningHud = new PlanningHUD(
       sound.click();
       net.togglePause();
     },
+    onToggleEdgePan() {
+      edgePanEnabled = !edgePanEnabled;
+      localStorage.setItem('co_edge_pan', edgePanEnabled ? '1' : '0');
+      getSceneExtras().setEdgePanEnabled?.(edgePanEnabled);
+      sound.click();
+    },
+    isEdgePanEnabled: () => edgePanEnabled,
     onLeaveMatch() {
       leaveToMainMenu(false);
     },
@@ -751,6 +833,27 @@ function setTargeting(active: boolean): void {
   });
 }
 
+const minimap = new Minimap({
+  onPanToWorld(x, z) {
+    scene.focusWorldPoint?.(x, z);
+  },
+  onOrderAtWorld(x, z) {
+    if (!currentSnapshot || currentSnapshot.phase !== 'BATTLE' || !currentSnapshot.self.alive) return;
+    if (currentPauseState && (currentPauseState.status === 'paused' || currentPauseState.status === 'resuming')) return;
+    if (!battleSelectedSquadId) return;
+    sound.orderMove();
+    net.sendBattle({ type: 'order_squad', squadId: battleSelectedSquadId, x, z });
+  },
+});
+
+getSceneExtras().setEdgePanEnabled?.(edgePanEnabled);
+
+window.setInterval(() => {
+  if (currentSnapshot && currentSnapshot.phase === 'BATTLE') {
+    minimap.update(currentSnapshot, lastBattleFrame, battleSelectedSquadId, getSceneExtras().getCameraMinimapState?.() ?? null);
+  }
+}, 120);
+
 // Mount UI layers
 uiRoot.appendChild(scene.floatingText.getElement());
 uiRoot.appendChild(heroHoverTag.getElement());
@@ -760,11 +863,13 @@ for (const el of planningHud.getElements()) {
   uiRoot.appendChild(el);
 }
 for (const el of battleHud.getElements()) uiRoot.appendChild(el);
+uiRoot.appendChild(minimap.getElement());
 uiRoot.appendChild(artifactModal.getElement());
 uiRoot.appendChild(onboarding.getElement());
 uiRoot.appendChild(popover.getElement());
 uiRoot.appendChild(targetPreviewEl);
 uiRoot.appendChild(mapObjTipEl);
+uiRoot.appendChild(phaseBannerEl);
 uiRoot.appendChild(pauseOverlayEl);
 uiRoot.appendChild(toastContainer);
 uiRoot.appendChild(hintBar);
@@ -901,7 +1006,12 @@ net.onStatus((ok) => {
 
 net.onMessage((msg) => {
   if (msg.type === 'pause_state') {
+    const prevStatus = currentPauseState?.status ?? 'running';
     currentPauseState = msg.pause;
+    if (prevStatus !== msg.pause.status) {
+      if (msg.pause.status === 'paused' || msg.pause.status === 'counting_down') sound.pauseCue(true);
+      else if (msg.pause.status === 'running') sound.pauseCue(false);
+    }
     planningHud.setPauseState(currentPauseState);
     renderPauseOverlay();
     if (currentSnapshot) syncHud();
@@ -994,14 +1104,20 @@ net.onMessage((msg) => {
         }
         battleHud.setSelectedSquad(battleSelectedSquadId);
         scene.setBattleSelectedSquad?.(battleSelectedSquadId);
+        minimap.show();
         onboarding.close();
         battleHud.clearLogs();
-        sound.horn();
+        sound.roundBanner();
+        showPhaseBanner(`⚔ РАУНД ${currentSnapshot.round} — В БОЙ!`, '1–3: отряд • ПКМ: приказ • R: магия');
+        if (currentSnapshot.self.alive) {
+          getSceneExtras().focusBattleOpening?.(currentSnapshot.self.playerIndex, currentSnapshot);
+        }
       } else if (currentSnapshot.phase === 'GAME_OVER') {
         lastBattleFrame = null;
         activeSquadId = null;
         (scene as { setPlanningActiveSquad?: (sq: SquadId | null) => void }).setPlanningActiveSquad?.(null);
         battleSelectedSquadId = null;
+        minimap.hide();
         currentPauseState = null;
         planningHud.setPauseState(null);
         renderPauseOverlay();
@@ -1011,6 +1127,8 @@ net.onMessage((msg) => {
         spectatePlayerId = null;
         prevSelfAlive = true;
         net.clearSavedRoom();
+      } else {
+        minimap.hide();
       }
       prevPhase = currentSnapshot.phase;
     }
@@ -1135,6 +1253,7 @@ net.onMessage((msg) => {
     scene.applyBattleFrame(msg.frame, battleSelectedSquadId);
     planningHud.updateLiveBattleStats(msg.frame);
     battleHud.updateFromBattleFrame(currentSnapshot, msg.frame);
+    minimap.update(currentSnapshot, msg.frame, battleSelectedSquadId, getSceneExtras().getCameraMinimapState?.() ?? null);
 
     // Keep live HP synced if inspecting a battle unit
     if (inspectedUnit && inspectedUnit.unitId) {
@@ -1155,7 +1274,19 @@ net.onMessage((msg) => {
     for (const ev of msg.frame.events) {
       if (ev.type === 'obelisk_lightning') {
         sound.lightning();
+        getSceneExtras().triggerCameraShake?.(0.35);
         battleHud.pushLog(`⚡ Обелиск ударил (-${Math.round(ev.amount ?? 0)} HP)`);
+      } else if (ev.type === 'damage_num' && ev.isCrit) {
+        getSceneExtras().triggerCritFlash?.(ev.x, ev.z);
+      } else if (ev.type === 'charge_gain' && ev.playerId === currentSnapshot.self.id) {
+        sound.chargeGain();
+        battleHud.flashChargeGain();
+        battleHud.pushLog('⚡ +1 заряд приказа за захват!');
+        scene.floatingText.spawn(ev.text ?? '+1⚡ Приказ', ev.x, 4.4, ev.z, {
+          color: '#fde047',
+          size: 'lg',
+          duration: 1.6,
+        });
       } else if (ev.type === 'hero_died') {
         sound.deathBell();
         battleHud.pushLog(`☠ Герой пал!`);
@@ -1166,6 +1297,7 @@ net.onMessage((msg) => {
         battleHud.pushLog(`🛡 ${ev.text ?? 'Щит замка'}`);
       } else if (ev.type === 'player_eliminated') {
         sound.boom();
+        getSceneExtras().triggerCameraShake?.(1.2);
         battleHud.pushLog(`🔥 Замок разрушен!`);
       } else if (ev.type === 'object_captured' && ev.text) {
         sound.coin();
@@ -1182,6 +1314,7 @@ net.onMessage((msg) => {
         });
       } else if (ev.type === 'spell_cast') {
         sound.spell();
+        getSceneExtras().triggerCameraShake?.(0.55);
         battleHud.pushLog(ev.text ?? '✨ Применена глобальная магия!');
         scene.floatingText.spawn(ev.text ?? '✨ МАГИЯ!', ev.x, 7.2, ev.z, {
           color: ev.color ?? '#fde047',
@@ -1190,6 +1323,7 @@ net.onMessage((msg) => {
         });
       } else if (ev.type === 'explosion' && ev.text) {
         battleHud.pushLog(ev.text);
+        getSceneExtras().triggerCameraShake?.(0.7);
         scene.floatingText.spawn(ev.text, ev.x, 4.8, ev.z, {
           color: ev.color ?? '#ef5350',
           size: 'lg',

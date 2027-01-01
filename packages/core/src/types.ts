@@ -493,6 +493,7 @@ export type VfxEventType =
   | 'summon'
   | 'castle_hit'
   | 'castle_shield'
+  | 'charge_gain'
   | 'heal_pulse'
   | 'gold_gain'
   | 'player_eliminated'

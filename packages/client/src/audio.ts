@@ -86,6 +86,71 @@ export class SoundEngine {
     });
   }
 
+  public orderMove(): void {
+    this.tone(320, 210, 0.08, 'triangle', 0.08);
+    setTimeout(() => this.tone(640, 560, 0.05, 'sine', 0.04), 25);
+  }
+
+  public orderAttack(): void {
+    this.tone(1180, 740, 0.11, 'sawtooth', 0.055);
+    setTimeout(() => this.tone(1680, 1280, 0.09, 'triangle', 0.045), 30);
+  }
+
+  public orderSiege(): void {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const freq of [185, 277.18]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 0.96, now + 0.34);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.05, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 620;
+      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.42);
+    }
+  }
+
+  public orderAssist(): void {
+    this.tone(523.25, 587.33, 0.09, 'sine', 0.07);
+    setTimeout(() => this.tone(659.25, 783.99, 0.12, 'sine', 0.06), 55);
+  }
+
+  public orderRetreat(): void {
+    this.tone(640, 520, 0.09, 'triangle', 0.075);
+    setTimeout(() => this.tone(440, 340, 0.12, 'triangle', 0.065), 65);
+  }
+
+  public chargeGain(): void {
+    this.tone(783.99, 987.77, 0.08, 'sine', 0.075);
+    setTimeout(() => this.tone(1174.66, 1318.5, 0.09, 'sine', 0.07), 55);
+    setTimeout(() => this.tone(1567.98, 1760, 0.16, 'sine', 0.065), 110);
+  }
+
+  public pauseCue(paused: boolean): void {
+    if (paused) {
+      this.tone(520, 340, 0.14, 'triangle', 0.07);
+    } else {
+      this.tone(360, 560, 0.14, 'triangle', 0.07);
+    }
+  }
+
+  public roundBanner(): void {
+    this.tone(110, 48, 0.28, 'triangle', 0.14);
+    this.noiseBurst(0.14, 0.055);
+    setTimeout(() => {
+      this.tone(261.63, 268, 0.42, 'triangle', 0.075);
+      this.tone(392.0, 400, 0.42, 'triangle', 0.065);
+    }, 60);
+  }
+
   public countdownTick(secondsLeft: number): void {
     if (secondsLeft > 3) {
       this.tone(660, 620, 0.08, 'triangle', 0.09);

@@ -2266,13 +2266,25 @@ export function stepBattle(
   }
 }
 
-function grantCaptureCommandCharge(battle: BattleState, playerId: string): void {
+function grantCaptureCommandCharge(battle: BattleState, playerId: string, x: number, z: number): void {
   const ctrl = battle.controls[playerId];
   const bonus = BALANCE.commandOrders.captureBonusCharge;
   if (!ctrl || bonus <= 0) return;
-  ctrl.commandCharges = Math.min(ctrl.maxCommandCharges, ctrl.commandCharges + bonus);
+  const prev = ctrl.commandCharges;
+  ctrl.commandCharges = Math.min(ctrl.maxCommandCharges, prev + bonus);
   if (ctrl.commandCharges >= ctrl.maxCommandCharges) {
     ctrl.commandRechargeTimer = 0;
+  }
+  if (ctrl.commandCharges > prev) {
+    battle.vfxQueue.push({
+      type: 'charge_gain',
+      playerId,
+      x,
+      z,
+      amount: ctrl.commandCharges - prev,
+      color: '#fde047',
+      text: `+${ctrl.commandCharges - prev}⚡ Приказ`,
+    });
   }
 }
 
@@ -2327,7 +2339,7 @@ function updateMapObjects(
         obj.ownerPlayerId = pid;
         obj.capturingPlayerId = null;
         obj.capturedAtRound = battle.round;
-        grantCaptureCommandCharge(battle, pid);
+        grantCaptureCommandCharge(battle, pid, obj.x, obj.z);
         const owner = players.find((p) => p.id === pid);
         const def = MAP_OBJECT_MAP[obj.kind];
         battle.vfxQueue.push({
@@ -2384,7 +2396,7 @@ function updateObelisk(
       ob.capturingPlayerId = null;
       ob.progress = 1;
       ob.strikeTimer = BALANCE.obeliskStrikeIntervalSec;
-      grantCaptureCommandCharge(battle, pid);
+      grantCaptureCommandCharge(battle, pid, ob.x, ob.z);
       // Award immediate +2g on capture completion (respecting max cap per round)
       const owner = players.find((p) => p.id === pid);
       const earned = ob.goldEarnedThisRound[pid] ?? 0;
